@@ -132,7 +132,11 @@ jobs:
       - name: Show native binaries
         run: find third_party/bin -type f | sort
       - name: Build release APK + unit tests, debug + androidTest APKs
-        run: ./gradlew --no-daemon assembleRelease testReleaseUnitTest assembleDebug assembleDebugAndroidTest
+        # The commit goes into versionName (not versionCode), so each rolling `latest` build says which
+        # commit it is in Android's app info and Selkie's About screen (#189).
+        env:
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: ./gradlew --no-daemon "-Pselkie.buildMetadata=g${COMMIT::7}" assembleRelease testReleaseUnitTest assembleDebug assembleDebugAndroidTest
       - name: Check release signing with key rotation (throwaway release key)
         # Runs .github/scripts/sign-rotated.sh, which release.yml uses on real releases, against a
         # throwaway key, so a broken rotation fails here and not on the first release (#189).
@@ -158,8 +162,11 @@ jobs:
         # Kover line coverage of the release unit tests in :app and :wear. Report-only: it never fails the job.
         continue-on-error: true
         shell: bash
+        env:
+          # The same version name as the build step, so the release unit tests stay up to date.
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          ./gradlew --no-daemon koverXmlReportRelease koverHtmlReportRelease koverLogRelease | tee coverage.log
+          ./gradlew --no-daemon "-Pselkie.buildMetadata=g${COMMIT::7}" koverXmlReportRelease koverHtmlReportRelease koverLogRelease | tee coverage.log
           mkdir -p coverage-totals
           # Line coverage per module from Kover's XML (JaCoCo format): the report's own LINE counter.
           python3 - > coverage-totals/totals.json <<'PY'

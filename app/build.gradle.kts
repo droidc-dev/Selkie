@@ -13,6 +13,10 @@ val appVersion = (findProperty("selkie.version") as String?) ?: selkieVersion
 // major * 1,000,000 + minor * 1,000 + patch, so each release installs over the one before. selkieVersion is 1.
 val appVersionCode = Regex("""(\d+)\.(\d+)\.(\d+)""").matchEntire(appVersion)?.destructured
     ?.let { (major, minor, patch) -> major.toInt() * 1_000_000 + minor.toInt() * 1_000 + patch.toInt() } ?: 1
+// CI passes the commit as -Pselkie.buildMetadata, so a rolling build's version name says which commit it
+// is (0.1.0-mvp.1+g455770d). It is SemVer build metadata: versionCode ignores it.
+val buildMetadata = (findProperty("selkie.buildMetadata") as String?)?.takeIf { it.isNotBlank() }
+val appVersionName = if (buildMetadata != null) "$appVersion+$buildMetadata" else appVersion
 // A private release key that only the release workflow has (from the GitHub environment `release`).
 // Without it, release builds keep the public MVP test key in keystore/, as debug and CI builds always do.
 val releaseKeystore: String? = System.getenv("SELKIE_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
@@ -73,7 +77,7 @@ android {
         minSdk = 29
         targetSdk = 35
         versionCode = appVersionCode
-        versionName = appVersion
+        versionName = appVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += abis }
         buildConfigField("String", "PROOT_SOURCE_URL",
