@@ -1,0 +1,33 @@
+Subject: [PATCH] seccomp: run a blocked creat(2) as openat(2)
+
+Android's seccomp policy for apps blocks creat on x86_64, so proot gets
+SIGSYS for it. proot already restarts a blocked open as openat, but
+creat fell through to ENOSYS, so GNU tar (which creates the archive
+with creat) failed with "Cannot open: Function not implemented" on
+x86_64 Android, such as the emulator. arm64 has no creat syscall.
+
+License: GPL-2.0-or-later
+---
+diff --git a/src/tracee/seccomp.c b/src/tracee/seccomp.c
+index 7c30d9b..3e15521 100644
+--- a/src/tracee/seccomp.c
++++ b/src/tracee/seccomp.c
+@@ -165,6 +165,18 @@ static int handle_seccomp_event_common(Tracee *tracee)
+ 		restart_syscall_after_seccomp(tracee);
+ 		break;
+ 
++	case PR_creat:
++		/* creat(path, mode) is openat(AT_FDCWD, path,
++		 * O_CREAT|O_WRONLY|O_TRUNC, mode).  Android's app seccomp
++		 * policy blocks creat on x86_64.  */
++		set_sysnum(tracee, PR_openat);
++		poke_reg(tracee, SYSARG_4, peek_reg(tracee, CURRENT, SYSARG_2));
++		poke_reg(tracee, SYSARG_3, O_CREAT | O_WRONLY | O_TRUNC);
++		poke_reg(tracee, SYSARG_2, peek_reg(tracee, CURRENT, SYSARG_1));
++		poke_reg(tracee, SYSARG_1, AT_FDCWD);
++		restart_syscall_after_seccomp(tracee);
++		break;
++
+ 	case PR_accept:
+ 		set_sysnum(tracee, PR_accept4);
+ 		poke_reg(tracee, SYSARG_4, 0);

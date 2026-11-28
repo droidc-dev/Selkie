@@ -145,6 +145,17 @@ class EngineE2ETest {
         assertEquals("id output: $id", 0, c4)
         val (c5, root) = inGuest(b.command(listOf("/usr/bin/id", "-u"), rootMode = true))
         assertEquals("root id output: $root", 0, c5); assertEquals("0", root.trim())
+        // Selkie #195: tar's openat2(RESOLVE_BENEATH), and the raw call, under proot (CentOS's glibc here;
+        // GlibcGuestE2ETest runs the same in a glibc 2.43 guest).
+        val (tarExit, tar) = inGuest(b.command(listOf("/bin/sh", "-c", GuestRepros.TAR)))
+        log("tar repro exit=$tarExit\n$tar")
+        assertEquals("tar repro output: $tar", 0, tarExit)
+        assertTrue("tar repro output: $tar", tar.contains("TAR-REPRO-OK") || tar.contains("TAR-MISSING"))
+        val (oa2Exit, oa2) = inGuest(b.command(listOf("/bin/sh", "-c", GuestRepros.OPENAT2)))
+        log("openat2 exit=$oa2Exit\n$oa2")
+        if (!oa2.contains("PYTHON-MISSING")) {
+            assertTrue("openat2 output: $oa2", oa2.contains("openat2 ok") && oa2.contains("openat2 exdev ok"))
+        }
         // Network interfaces (droidc's ifshim): supervise preloads it, so getifaddrs/if_nameindex
         // answer even where Android denies netlink to apps.
         val ifScript = "echo \"preload=\$LD_PRELOAD\"; " +

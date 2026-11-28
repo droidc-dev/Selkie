@@ -1,0 +1,506 @@
+Subject: [PATCH] syscall: honour openat2 RESOLVE_BENEATH, RESOLVE_NO_SYMLINKS
+ and RESOLVE_NO_MAGICLINKS
+
+DroidDeck's 0019 emulates openat2(2) through a translated openat(2) but
+answers ENOSYS as soon as how.resolve is non-zero.  GNU tar with the
+CVE-2025-45582 fix opens every member's parent with
+openat2(..., RESOLVE_BENEATH), and with glibc 2.43 exporting openat2
+gnulib's fallback is gone, so tar can't extract anything (Selkie #195).
+
+Walk the path from the guest point of view before restarting the call
+as openat(2), with the kernel's semantics (openat2(2)):
+
+ - RESOLVE_BENEATH: an absolute path, an absolute symlink, a ".." above
+   dirfd or a magic link fails with EXDEV.
+ - RESOLVE_NO_SYMLINKS: any followed symlink fails with ELOOP.
+ - RESOLVE_NO_MAGICLINKS: a magic link (below /proc/<pid>/) fails with
+   ELOOP.
+
+link2symlink's emulated hard links aren't symlinks to the guest and are
+not checked.  RESOLVE_CACHED keeps failing with EAGAIN (allowed at any
+time), RESOLVE_IN_ROOT and RESOLVE_NO_XDEV keep failing with ENOSYS.
+The struct checks now follow the kernel: a larger struct is accepted
+when its unknown tail is zero (E2BIG otherwise), and a mode with bits
+outside 07777 fails with EINVAL.  The argument checks live in
+syscall/openat2.h so they can be unit tested.
+
+Also map openat2 (437) and fchmodat2 (452) on x86_64 and i386: they were
+only in the arm tables, so on x86_64 both reached the kernel with the
+untranslated guest path.
+
+License: GPL-2.0-or-later, like the proot sources it modifies.
+---
+ src/path/canon.c             | 199 +++++++++++++++++++++++++++++++++++++++++++
+ src/path/canon.h             |   4 +
+ src/syscall/enter.c          |  64 ++++++++------
+ src/syscall/openat2.h        | 113 ++++++++++++++++++++++++
+ src/syscall/sysnums-i386.h   |   2 +
+ src/syscall/sysnums-x86_64.h |   2 +
+ 6 files changed, 359 insertions(+), 25 deletions(-)
+diff --git a/src/path/canon.c b/src/path/canon.c
+index cabd0c0..a8e80be 100644
+--- a/src/path/canon.c
++++ b/src/path/canon.c
+@@ -465,3 +465,202 @@ int canonicalize(Tracee *tracee, const char *user_path, bool deref_final,
+ 
+ 	return 0;
+ }
++
++/**
++ * Tell whether @target, the content of a symlink, is one of the
++ * links the link2symlink extension makes to emulate a hard link.
++ */
++static bool is_l2s_link(const char *target)
++{
++	const char *name = strrchr(target, '/');
++
++	name = (name != NULL ? name + 1 : target);
++	return strncmp(name, ".l2s.", strlen(".l2s.")) == 0
++		|| strncmp(name, ".proot.l2s.", strlen(".proot.l2s.")) == 0;
++}
++
++/**
++ * Walk @user_path, relative to @dir_fd, component by component from
++ * the guest point of view, the way the kernel walks it for openat2(2)
++ * with the RESOLVE_BENEATH, RESOLVE_NO_SYMLINKS and
++ * RESOLVE_NO_MAGICLINKS bits of @resolve.  @deref_final tells whether
++ * a final symlink is followed (no O_NOFOLLOW, and not O_CREAT|O_EXCL).
++ * This function returns the error the kernel would report for the
++ * walk (-EXDEV for an escape, -ELOOP for a refused or circular link,
++ * -ENOENT or -ENOTDIR for a missing or non-directory intermediate
++ * component), otherwise 0, in which case the open itself is left to
++ * the translated openat(2).
++ *
++ * With RESOLVE_BENEATH, no component of the resolution may leave the
++ * directory @dir_fd refers to: an absolute path, an absolute symlink,
++ * a ".." above that directory or a magic link (the symlinks below
++ * /proc/<pid>/) all fail with EXDEV.  Hard links emulated by
++ * link2symlink are not symlinks to the guest, so they aren't checked.
++ */
++int resolve_openat2(Tracee *tracee, int dir_fd, const char *user_path,
++		    bool deref_final, uint64_t resolve)
++{
++	bool beneath     = (resolve & 0x08) != 0;
++	bool no_symlinks = (resolve & 0x04) != 0;
++	bool no_magic    = (resolve & 0x02) != 0 || no_symlinks;
++	char guest_path[PATH_MAX];
++	char scratch_path[PATH_MAX];
++	char host_path[PATH_MAX];
++	char target[PATH_MAX];
++	char work[PATH_MAX];
++	unsigned int nb_links = 0;
++	unsigned int depth = 0;
++	const char *cursor;
++	Finality finality;
++	int status;
++
++	if (user_path[0] == '\0')
++		return 0; /* ENOENT, from openat(2).  */
++
++	if (user_path[0] == '/') {
++		if (beneath)
++			return -EXDEV;
++		strcpy(guest_path, "/");
++	}
++	else if (dir_fd != AT_FDCWD) {
++		status = readlink_proc_pid_fd(tracee->pid, dir_fd, guest_path);
++		if (status < 0)
++			return status;
++		if (guest_path[0] != '/')
++			return -ENOTDIR;
++		status = detranslate_path(tracee, guest_path, NULL);
++		if (status < 0)
++			return status;
++	}
++	else {
++		status = getcwd2(tracee, guest_path);
++		if (status < 0)
++			return status;
++	}
++
++	if (strlen(user_path) >= PATH_MAX)
++		return -ENAMETOOLONG;
++	strcpy(work, user_path);
++	cursor = work;
++
++	finality = NOT_FINAL;
++	while (!IS_FINAL(finality)) {
++		char component[NAME_MAX];
++		bool follow;
++
++		finality = next_component(component, &cursor);
++		status = (int) finality;
++		if (status < 0)
++			return status;
++
++		if (component[0] == '\0' || strcmp(component, ".") == 0)
++			continue;
++
++		if (strcmp(component, "..") == 0) {
++			if (beneath) {
++				if (depth == 0)
++					return -EXDEV;
++				depth--;
++			}
++			pop_component(guest_path);
++			continue;
++		}
++
++		status = join_paths(2, scratch_path, guest_path, component);
++		if (status < 0)
++			return status;
++
++		/* A trailing slash asks for a directory, so it follows a
++		 * final symlink whatever the flags say.  */
++		follow = !IS_FINAL(finality) || finality == FINAL_SLASH || deref_final;
++
++		status = substitute_binding_stat(tracee, finality, true, 0, scratch_path, host_path);
++		if (status < 0)
++			return status;
++
++		if (status == 0 || !follow) {
++			/* Not a symlink, or a final one that isn't
++			 * followed: openat(2) deals with it.  */
++			strcpy(guest_path, scratch_path);
++			depth++;
++			continue;
++		}
++
++		/* A symlink below "/proc/<pid>/" is a magic link: the
++		 * kernel jumps to its object instead of reading a
++		 * path.  The ones right in "/proc" ("self",
++		 * "thread-self", "mounts", ...) are plain links.
++		 * RESOLVE_NO_SYMLINKS refuses any symlink before it is
++		 * read (pick_link()), hence before EXDEV.  */
++		switch (compare_paths("/proc", guest_path)) {
++		case PATH1_IS_PREFIX:
++			/* The walk only runs with RESOLVE_BENEATH or
++			 * RESOLVE_NO_MAGICLINKS (implied by
++			 * RESOLVE_NO_SYMLINKS), and both refuse magic
++			 * links; ELOOP is checked first, as in the
++			 * kernel's nd_jump_link().  */
++			return (no_magic ? -ELOOP : -EXDEV);
++
++		case PATHS_ARE_EQUAL:
++			if (no_symlinks)
++				return -ELOOP;
++			status = readlink_proc(tracee, target, guest_path, component, PATHS_ARE_EQUAL);
++			if (status == CANONICALIZE) {
++				/* PRoot answers "/proc/<pid>" for the
++				 * kernel's relative "<pid>".  */
++				if (strncmp(target, "/proc/", strlen("/proc/")) == 0)
++					memmove(target, target + strlen("/proc/"),
++						strlen(target + strlen("/proc/")) + 1);
++				break;
++			}
++			if (status < 0)
++				return status;
++			/* Fall through.  */
++
++		default:
++			status = readlink(host_path, target, sizeof(target));
++			if (status < 0)
++				return -errno;
++			if ((size_t) status >= sizeof(target))
++				return -ENAMETOOLONG;
++			target[status] = '\0';
++
++			/* A hard link emulated by link2symlink: a
++			 * regular file to the guest.  */
++			if (is_l2s_link(target)) {
++				if (!IS_FINAL(finality))
++					return -ENOTDIR;
++				return 0;
++			}
++
++			if (no_symlinks)
++				return -ELOOP;
++
++			status = detranslate_path(tracee, target, host_path);
++			if (status < 0)
++				return status;
++			break;
++		}
++
++		if (++nb_links > MAXSYMLINKS)
++			return -ELOOP;
++
++		if (target[0] == '/') {
++			if (beneath)
++				return -EXDEV;
++			strcpy(guest_path, "/");
++		}
++
++		/* Walk the target, then what was left of the path.  */
++		status = snprintf(scratch_path, PATH_MAX, "%s%s%s", target,
++				  (*cursor != '\0' || finality == FINAL_SLASH) ? "/" : "",
++				  cursor);
++		if (status < 0 || status >= PATH_MAX)
++			return -ENAMETOOLONG;
++		strcpy(work, scratch_path);
++		cursor = work;
++		finality = NOT_FINAL;
++	}
++
++	return 0;
++}
+diff --git a/src/path/canon.h b/src/path/canon.h
+index fa6546f..88cb381 100644
+--- a/src/path/canon.h
++++ b/src/path/canon.h
+@@ -25,10 +25,14 @@
+ 
+ #include <stdbool.h>
+ #include <limits.h>
++#include <stdint.h>
+ 
+ #include "tracee/tracee.h"
+ 
+ extern int canonicalize(Tracee *tracee, const char *user_path, bool deref_final,
+ 			char guest_path[PATH_MAX], unsigned int nb_recursion);
+ 
++extern int resolve_openat2(Tracee *tracee, int dir_fd, const char *user_path,
++			   bool deref_final, uint64_t resolve);
++
+ #endif /* CANON_H */
+diff --git a/src/syscall/enter.c b/src/syscall/enter.c
+index c73551e..1209e6a 100644
+--- a/src/syscall/enter.c
++++ b/src/syscall/enter.c
+@@ -35,6 +35,7 @@
+ #include "syscall/syscall.h"
+ #include "syscall/sysnum.h"
+ #include "syscall/socket.h"
++#include "syscall/openat2.h"
+ #include "ptrace/ptrace.h"
+ #include "ptrace/wait.h"
+ #include "syscall/heap.h"
+@@ -559,31 +560,34 @@ int translate_syscall_enter(Tracee *tracee)
+ 		break;
+ 
+ 	case PR_openat2: {
+-		struct { uint64_t flags; uint64_t mode; uint64_t resolve; } how;
++		struct openat2_how how = { 0, 0, 0 };
+ 		word_t size = peek_reg(tracee, CURRENT, SYSARG_4);
++		bool tail_is_zero = true;
++		bool deref_final;
+ 
+-		if (size < sizeof(how) || size > 4096) {
+-			status = size < sizeof(how) ? -EINVAL : -E2BIG;
+-			break;
+-		}
+-		status = read_data(tracee, &how, peek_reg(tracee, CURRENT, SYSARG_3), sizeof(how));
+-		if (status < 0)
+-			break;
+-		if ((how.resolve & ~(uint64_t) 0x3f) != 0
+-		    || ((how.resolve & 0x08) != 0 && (how.resolve & 0x10) != 0)
+-		    || (how.mode != 0 && (how.flags & (O_CREAT | __O_TMPFILE)) == 0)
+-		    || (how.flags >> 32) != 0) {
+-			status = -EINVAL;
+-			break;
++		if (size >= OPENAT2_HOW_SIZE_VER0) {
++			status = read_data(tracee, &how, peek_reg(tracee, CURRENT, SYSARG_3), sizeof(how));
++			if (status < 0)
++				break;
+ 		}
+-		if ((how.resolve & 0x20) != 0) {
+-			status = -EAGAIN;
+-			break;
++		/* Like copy_struct_from_user(): a larger struct is
++		 * accepted as long as the part PRoot doesn't know is
++		 * zero.  */
++		if (size > OPENAT2_HOW_SIZE_VER0 && size <= OPENAT2_HOW_SIZE_MAX) {
++			uint8_t tail[OPENAT2_HOW_SIZE_MAX - OPENAT2_HOW_SIZE_VER0];
++			word_t i;
++
++			status = read_data(tracee, tail, peek_reg(tracee, CURRENT, SYSARG_3) + OPENAT2_HOW_SIZE_VER0,
++					   size - OPENAT2_HOW_SIZE_VER0);
++			if (status < 0)
++				break;
++			for (i = 0; i < size - OPENAT2_HOW_SIZE_VER0; i++)
++				tail_is_zero = tail_is_zero && tail[i] == 0;
+ 		}
+-		if ((how.resolve & 0x1f) != 0) {
+-			status = -ENOSYS;
++
++		status = openat2_check_how(&how, size, tail_is_zero);
++		if (status < 0)
+ 			break;
+-		}
+ #ifdef __ANDROID__
+ 		if ((how.flags & __O_TMPFILE) != 0) {
+ 			status = -EOPNOTSUPP;
+@@ -591,15 +595,25 @@ int translate_syscall_enter(Tracee *tracee)
+ 		}
+ #endif
+ 		dirfd = peek_reg(tracee, CURRENT, SYSARG_1);
++		status2 = status;
+ 		status = get_sysarg_path(tracee, path, SYSARG_2);
+ 		if (status < 0)
+ 			break;
+ 
+-		if (   ((how.flags & O_NOFOLLOW) != 0)
+-			|| ((how.flags & O_EXCL) != 0 && (how.flags & O_CREAT) != 0))
+-			status = translate_path2(tracee, dirfd, path, SYSARG_2, SYMLINK);
+-		else
+-			status = translate_path2(tracee, dirfd, path, SYSARG_2, REGULAR);
++		deref_final = !(   ((how.flags & O_NOFOLLOW) != 0)
++				 || ((how.flags & O_EXCL) != 0 && (how.flags & O_CREAT) != 0));
++
++		/* RESOLVE_BENEATH, RESOLVE_NO_SYMLINKS and
++		 * RESOLVE_NO_MAGICLINKS: check the walk from the guest
++		 * point of view, then open the translated path with
++		 * openat(2).  */
++		if (status2 > 0) {
++			status = resolve_openat2(tracee, dirfd, path, deref_final, how.resolve);
++			if (status < 0)
++				break;
++		}
++
++		status = translate_path2(tracee, dirfd, path, SYSARG_2, deref_final ? REGULAR : SYMLINK);
+ 		if (status < 0)
+ 			break;
+ 
+diff --git a/src/syscall/openat2.h b/src/syscall/openat2.h
+new file mode 100644
+index 0000000..61b844e
+--- /dev/null
++++ b/src/syscall/openat2.h
+@@ -0,0 +1,113 @@
++/* -*- c-set-style: "K&R"; c-basic-offset: 8 -*-
++ *
++ * This file is part of PRoot.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License as
++ * published by the Free Software Foundation; either version 2 of the
++ * License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA
++ * 02110-1301 USA.
++ */
++
++/* Checks of the openat2(2) arguments that don't depend on the file
++ * system, kept free of tracee state so they can be unit tested.  The
++ * order of the checks follows the kernel (fs/open.c, build_open_flags
++ * and do_sys_openat2), see openat2(2).  */
++
++#ifndef SYSCALL_OPENAT2_H
++#define SYSCALL_OPENAT2_H
++
++#include <stdint.h>  /* uint64_t, */
++#include <stdbool.h> /* bool, */
++#include <errno.h>   /* E*, */
++#include <fcntl.h>   /* O_*, */
++
++/* struct open_how as of Linux 5.6 (OPEN_HOW_SIZE_VER0).  */
++struct openat2_how {
++	uint64_t flags;
++	uint64_t mode;
++	uint64_t resolve;
++};
++
++#define OPENAT2_HOW_SIZE_VER0	24
++#define OPENAT2_HOW_SIZE_MAX	4096	/* the kernel's limit is PAGE_SIZE */
++
++#define OPENAT2_RESOLVE_NO_XDEV		0x01
++#define OPENAT2_RESOLVE_NO_MAGICLINKS	0x02
++#define OPENAT2_RESOLVE_NO_SYMLINKS	0x04
++#define OPENAT2_RESOLVE_BENEATH		0x08
++#define OPENAT2_RESOLVE_IN_ROOT		0x10
++#define OPENAT2_RESOLVE_CACHED		0x20
++#define OPENAT2_RESOLVE_VALID		0x3f
++
++/* Resolve flags PRoot honours by walking the path itself before it
++ * restarts the call as openat(2).  */
++#define OPENAT2_RESOLVE_WALKED	(OPENAT2_RESOLVE_NO_MAGICLINKS	\
++				 | OPENAT2_RESOLVE_NO_SYMLINKS	\
++				 | OPENAT2_RESOLVE_BENEATH)
++
++#ifndef __O_TMPFILE
++#define __O_TMPFILE 020000000
++#endif
++
++/**
++ * Check @how, of @size bytes (@tail_is_zero tells whether the bytes
++ * past OPENAT2_HOW_SIZE_VER0 are all zero).  This function returns
++ * -errno when the call has to fail without being restarted, otherwise
++ * 0 when the path doesn't need to be walked before openat(2), or 1
++ * when it does (see OPENAT2_RESOLVE_WALKED).
++ *
++ * The kernel's EINVAL for open flags it doesn't know isn't
++ * reproduced: openat(2) ignores them.
++ */
++static inline int openat2_check_how(const struct openat2_how *how, uint64_t size, bool tail_is_zero)
++{
++	bool will_create;
++
++	if (size < OPENAT2_HOW_SIZE_VER0)
++		return -EINVAL;
++	if (size > OPENAT2_HOW_SIZE_MAX)
++		return -E2BIG;
++	if (!tail_is_zero)
++		return -E2BIG;
++
++	if ((how->flags >> 32) != 0)
++		return -EINVAL;
++	if ((how->resolve & ~(uint64_t) OPENAT2_RESOLVE_VALID) != 0)
++		return -EINVAL;
++	if ((how->resolve & OPENAT2_RESOLVE_BENEATH) != 0
++	    && (how->resolve & OPENAT2_RESOLVE_IN_ROOT) != 0)
++		return -EINVAL;
++
++	will_create = (how->flags & (O_CREAT | __O_TMPFILE)) != 0;
++	if (will_create) {
++		if ((how->mode & ~(uint64_t) 07777) != 0)
++			return -EINVAL;
++	}
++	else if (how->mode != 0)
++		return -EINVAL;
++
++	/* "The kernel may fail with EAGAIN at any time when
++	 * RESOLVE_CACHED is given; callers retry without it", so
++	 * refusing it is always correct.  */
++	if ((how->resolve & OPENAT2_RESOLVE_CACHED) != 0)
++		return -EAGAIN;
++
++	/* Not emulated yet: callers that probe openat2(2) treat ENOSYS
++	 * as "unsupported" and fall back to their own resolution.  */
++	if ((how->resolve & (OPENAT2_RESOLVE_IN_ROOT | OPENAT2_RESOLVE_NO_XDEV)) != 0)
++		return -ENOSYS;
++
++	return (how->resolve & OPENAT2_RESOLVE_WALKED) != 0 ? 1 : 0;
++}
++
++#endif /* SYSCALL_OPENAT2_H */
+diff --git a/src/syscall/sysnums-i386.h b/src/syscall/sysnums-i386.h
+index 2c2d328..f30f969 100644
+--- a/src/syscall/sysnums-i386.h
++++ b/src/syscall/sysnums-i386.h
+@@ -382,5 +382,7 @@ static const Sysnum sysnums_i386[] = {
+ 	[ 382 ] = PR_pkey_free,
+ 	[ 383 ] = PR_statx,
+ 	[ 435 ] = PR_clone3,
++	[ 437 ] = PR_openat2,
+ 	[ 439 ] = PR_faccessat2,
++	[ 452 ] = PR_fchmodat2,
+ };
+diff --git a/src/syscall/sysnums-x86_64.h b/src/syscall/sysnums-x86_64.h
+index a79edd0..5bec0e0 100644
+--- a/src/syscall/sysnums-x86_64.h
++++ b/src/syscall/sysnums-x86_64.h
+@@ -335,5 +335,7 @@ static const Sysnum sysnums_x86_64[] = {
+ 	[ 331 ] = PR_pkey_free,
+ 	[ 332 ] = PR_statx,
+         [ 435 ] = PR_clone3,
++	[ 437 ] = PR_openat2,
+ 	[ 439 ] = PR_faccessat2,
++	[ 452 ] = PR_fchmodat2,
+ };
