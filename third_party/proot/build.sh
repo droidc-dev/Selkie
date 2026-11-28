@@ -63,7 +63,11 @@ case $ABI in
 #define ASHMEM_SET_SIZE _IOW(0x77, 3, size_t)
 #define ASHMEM_GET_SIZE _IO(0x77, 4)
 SHIM
-    EXTRA_CPP="$EXTRA_CPP -I$WORK/shim"
+    # Newer glibc (2.43 here) defines SYS_SECCOMP as an enum constant in <signal.h>, and
+    # compat.h's fallback #define, when seen first, breaks that enum. So include <signal.h>
+    # first, in hosted C only (not the freestanding loader).
+    printf '#if !defined(__ASSEMBLER__) && __STDC_HOSTED__\n#include <signal.h>\n#endif\n' > "$WORK/shim/selkie-host-pre.h"
+    EXTRA_CPP="$EXTRA_CPP -I$WORK/shim -include $WORK/shim/selkie-host-pre.h"
     OUT_PROOT=proot; OUT_LOADER=proot-loader
     ;;
   *) usage ;;
