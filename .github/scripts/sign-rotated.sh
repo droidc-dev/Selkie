@@ -43,7 +43,10 @@ for apk in "$@"; do
     --rotation-min-sdk-version 28 --out "$work/signed.apk" "$apk"
   certs=$("$apksigner" verify -v --print-certs "$work/signed.apk")
   echo "$certs"
-  signer=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<<"$certs" | head -1)
+  # apksigner names the signer by the block Android reads: "V3.0 Signer: certificate SHA-256 digest: ..."
+  # (older apksigners print "Signer #1 certificate ..."). The v3.0 block is what API 28 and up use.
+  [ "$(sed -n 's/^Number of signers: //p' <<<"$certs")" = 1 ] || { echo "::error::$apk: expected one signer" >&2; exit 1; }
+  signer=$(sed -nE 's/^(V3\.0 Signer|Signer #1): certificate SHA-256 digest: //p; s/^Signer #1 certificate SHA-256 digest: //p' <<<"$certs" | head -1)
   if [ "$signer" != "$rel" ]; then
     echo "::error::$apk: Android would see signer $signer, not the release key $rel" >&2
     exit 1
