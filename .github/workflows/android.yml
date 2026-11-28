@@ -130,7 +130,11 @@ jobs:
       - name: Show native binaries
         run: find third_party/bin -type f | sort
       - name: Build release APK + unit tests, debug + androidTest APKs
-        run: ./gradlew --no-daemon assembleRelease testReleaseUnitTest assembleDebug assembleDebugAndroidTest
+        # The commit goes into versionName (not versionCode), so each rolling `latest` build says which
+        # commit it is in Android's app info and Selkie's About screen (#189).
+        env:
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: ./gradlew --no-daemon "-Pselkie.buildMetadata=g${COMMIT::7}" assembleRelease testReleaseUnitTest assembleDebug assembleDebugAndroidTest
       - name: Verify UI screenshots
         # Renders every @Preview with Robolectric and compares it to app/screenshots/ (docs/ui-previews.md).
         # If a change is intended, re-record with recordRoborazziDebug and commit the new PNGs.
