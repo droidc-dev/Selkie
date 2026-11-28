@@ -4,6 +4,7 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.roborazzi)
+    alias(libs.plugins.kover)
 }
 
 val selkieVersion = "0.1.0-mvp.1"
@@ -142,6 +143,36 @@ roborazzi {
         enable = true
         packages = listOf("io.github.keplersj.selkie.ui")
         robolectricConfig = mapOf("sdk" to "[35]")
+    }
+}
+
+// Line coverage of the unit tests: ./gradlew koverHtmlReportRelease (CI's "Coverage" step reports it).
+// @Preview functions only exist to be drawn by the screenshot tests, so they don't count.
+kover {
+    reports {
+        filters {
+            excludes {
+                annotatedBy("androidx.compose.ui.tooling.preview.Preview")
+                classes("*.BuildConfig", "*.ComposableSingletons*")
+            }
+        }
+    }
+}
+
+// Mutation testing of the unit tests (PIT), which the nightly workflow runs:
+//   ./gradlew -Pselkie.pitest=true -Pselkie.allowMissingNative=true :app:pitestDebug
+// Applied only with that property, so ordinary builds don't configure it.
+if ((findProperty("selkie.pitest") as String?) == "true") {
+    apply(plugin = "pl.droidsonroids.pitest")
+    extensions.configure<pl.droidsonroids.gradle.pitest.PitestPluginExtension> {
+        targetClasses.set(setOf("io.github.keplersj.selkie.*"))
+        excludedClasses.set(setOf("*.BuildConfig", "*.ComposableSingletons*", "*.R", "*.R$*"))
+        // Roborazzi's screenshot tests check pixels, not logic, and are slow under PIT.
+        excludedTestClasses.set(setOf("*Roborazzi*", "*Screenshot*"))
+        threads.set(4)
+        outputFormats.set(setOf("XML", "HTML"))
+        timestampedReports.set(false)
+        timeoutConstInMillis.set(10_000)
     }
 }
 
