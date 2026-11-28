@@ -280,6 +280,10 @@ object GuestFiles {
     fun guestEnv(env: EngineEnv, spec: ShellSpec): Map<String, String> = buildMap {
         if (isZoneId(env.timeZone)) put("TZ", env.timeZone)
         put("LANG", guestLang(File(spec.rootfs), env.locale))
+        // droidc's hostnamed stand-in reads these when the image's /etc/machine-info doesn't say.
+        env.device.chassis.takeIf { it.isNotEmpty() }?.let { put("DROIDC_CHASSIS", it) }
+        env.device.vendor.takeIf { it.isNotEmpty() }?.let { put("DROIDC_HARDWARE_VENDOR", it) }
+        env.device.model.takeIf { it.isNotEmpty() }?.let { put("DROIDC_HARDWARE_MODEL", it) }
     }
 
     fun guestLang(rootfs: File, locale: String): String {

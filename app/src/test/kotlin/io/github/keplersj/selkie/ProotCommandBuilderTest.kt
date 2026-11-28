@@ -201,6 +201,11 @@ class ProotCommandBuilderTest {
         assertFalse("no tzdata for it" , "/etc/localtime" in work)
         assertEquals(mapOf("TZ" to "Mars/Olympus", "LANG" to "C.UTF-8"),
             GuestFiles.guestEnv(env.forContainer("work").copy(timeZone = "Mars/Olympus"), s))
+        val tab = env.copy(device = io.github.keplersj.selkie.engine.DeviceInfo("tablet", "Samsung", "SM-X930"))
+        assertEquals(
+            mapOf("TZ" to "America/Denver", "LANG" to "C.UTF-8", "DROIDC_CHASSIS" to "tablet",
+                "DROIDC_HARDWARE_VENDOR" to "Samsung", "DROIDC_HARDWARE_MODEL" to "SM-X930"),
+            GuestFiles.guestEnv(tab, s))
         dir.deleteRecursively()
     }
 
