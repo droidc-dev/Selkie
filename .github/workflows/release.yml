@@ -64,6 +64,23 @@ jobs:
             exit 1
           fi
           echo "id=$RUN_ID" >> "$GITHUB_OUTPUT"
+      - name: Check that the Latest release has an APK (report-only)
+        # GitHub marks the newest non-prerelease as Latest, including one made by hand in the web UI.
+        # If that one has nothing to install, say so on every run until it is fixed (#189).
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          latest=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2>/dev/null || true)
+          if [ -z "$latest" ]; then
+            echo "No release is marked Latest yet." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          apks=$(gh release view "$latest" -R "$GITHUB_REPOSITORY" --json assets --jq '[.assets[].name | select(endswith(".apk"))] | length')
+          if [ "$apks" = "0" ]; then
+            echo "::warning::$latest is marked Latest on GitHub but has no APK. Mark it a prerelease, or delete its release and keep the tag."
+            echo "**$latest** is marked Latest but has no APK: mark it a prerelease, or delete its release and keep the tag." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Put the tested commit on main
         # semantic-release releases the checked-out branch, and skips if main has moved on since.
         run: git checkout -B main "$SHA"
@@ -77,8 +94,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if ! git describe --tags --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude '*-*' --abbrev=0 >/dev/null 2>&1; then
-            echo "::warning::no v* release tag yet, so semantic-release would start at 1.0.0. Tag the starting point (v0.1.0) first."
-            echo "No \`v*\` release tag yet: tag the starting point (v0.1.0) before the first release." >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::no v* release tag yet, so semantic-release would start at 1.0.0. Push a starting tag (v0.1.0) first: a bare git tag, with no GitHub release."
+            echo "No \`v*\` release tag yet: push the starting point as a bare tag (\`git tag v0.1.0 <sha> && git push origin v0.1.0\`) before the first release. Don't create a GitHub release for it: nothing builds or attaches an APK to it, and GitHub would show it as Latest." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           args=()
@@ -201,7 +218,22 @@ jobs:
       - uses: actions/attest-build-provenance@96278af6caaf10aea03fd8d33a09a777ca52d62f # v3.2.0
         with:
           subject-path: dist/*
-      - name: Upload and publish
+      - name: Upload the assets to the draft
+        run: gh release upload "$TAG" dist/* --clobber
+      - name: Check the draft has its APKs
+        # A release is only published (and marked Latest) once GitHub lists both APKs on it, so the
+        # Releases page and releases/latest never point at a release with nothing to install (#189).
+        env:
+          VERSION: ${{ needs.release.outputs.version }}
         run: |
-          gh release upload "$TAG" dist/* --clobber
-          gh release edit "$TAG" --draft=false --latest
+          set -euo pipefail
+          assets=$(gh release view "$TAG" --json assets --jq '.assets[] | select(.state == "uploaded") | .name')
+          echo "$assets"
+          for want in "selkie-$VERSION.apk" "selkie-watch-$VERSION.apk"; do
+            if ! grep -qxF "$want" <<<"$assets"; then
+              echo "::error::$TAG has no $want, so it stays a draft"
+              exit 1
+            fi
+          done
+      - name: Publish
+        run: gh release edit "$TAG" --draft=false --latest
