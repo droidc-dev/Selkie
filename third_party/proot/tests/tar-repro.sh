@@ -8,7 +8,12 @@ set -eu
 echo "glibc: $(getconf GNU_LIBC_VERSION 2>/dev/null || echo unknown)"
 tar --version | head -n 1
 cd "$(mktemp -d)"
-mkdir d && echo hi > d/f && tar czf t.tgz d && rm -r d && tar xzf t.tgz
+# One command per line: set -e ignores a failure inside an && list.
+mkdir d
+echo hi > d/f
+tar czf t.tgz d
+rm -r d
+tar xzf t.tgz
 [ "$(cat d/f)" = hi ]
 if [ -n "${1:-}" ]; then
   # d/f, d/e/g (a hard link to d/f) and d/e/link -> ../f

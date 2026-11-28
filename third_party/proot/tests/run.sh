@@ -12,7 +12,8 @@
 #     PROOT_L2S_DIR as Selkie sets it, in a rootfs
 #     that is not "/" so untranslated paths would fail;
 #  3. given a rootfs with glibc >= 2.43 and GNU tar (Fedora 44 or later), the
-#     tar repro from Selkie #195 under proot --link2symlink.
+#     tar repro from Selkie #195 under proot --link2symlink, then again with
+#     creat(2) blocked by seccomp, as Android does on x86_64.
 set -euo pipefail
 OUT=$(cd "${1:?usage: $0 <outdir> [rootfs]}" && pwd)
 ROOTFS=${2:-}
@@ -61,6 +62,12 @@ if [[ -n $ROOTFS ]]; then
   tar -czf "$ROOTFS/tmp/selkie-t.tgz" -C "$WORK/mk" d
   cp "$HERE/tar-repro.sh" "$ROOTFS/tmp/selkie-tar-repro.sh"
   "$PROOT" --link2symlink -w / -r "$ROOTFS" -b /proc -b /dev \
+      /bin/sh /tmp/selkie-tar-repro.sh /tmp/selkie-t.tgz || rc=1
+
+  # tar makes the archive with creat(2), which Android's app seccomp policy blocks on x86_64.
+  echo "== tar again, with creat(2) blocked by seccomp as on x86_64 Android"
+  "$CC" -O2 -Wall -Wextra -Werror -o "$WORK/trap-creat" "$HERE/trap-creat.c"
+  "$WORK/trap-creat" "$PROOT" --link2symlink -w / -r "$ROOTFS" -b /proc -b /dev \
       /bin/sh /tmp/selkie-tar-repro.sh /tmp/selkie-t.tgz || rc=1
 fi
 
