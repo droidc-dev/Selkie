@@ -9,11 +9,12 @@
 #     (src/syscall/openat2.h in the patched tree);
 #  2. openat2-resolve natively (the kernel is the reference), then under proot,
 #     without and with --link2symlink (Selkie always passes it), also with
-#     PROOT_L2S_DIR as Selkie sets it, in a rootfs
+#     PROOT_L2S_DIR as Selkie sets it, and with creat(2) and openat2(2) blocked
+#     by seccomp as Android does on x86_64 (android-seccomp.c), in a rootfs
 #     that is not "/" so untranslated paths would fail;
 #  3. given a rootfs with glibc >= 2.43 and GNU tar (Fedora 44 or later), the
-#     tar repro from Selkie #195 under proot --link2symlink, then again with
-#     creat(2) blocked by seccomp, as Android does on x86_64.
+#     tar repro from Selkie #195 under proot --link2symlink, then again under
+#     android-seccomp.
 set -euo pipefail
 OUT=$(cd "${1:?usage: $0 <outdir> [rootfs]}" && pwd)
 ROOTFS=${2:-}
@@ -36,21 +37,24 @@ echo "== openat2-resolve (native)"
 "$CC" -static -O2 -Wall -Wextra -Werror -o "$WORK/openat2-resolve" "$HERE/openat2-resolve.c"
 mkdir "$WORK/native"
 "$WORK/openat2-resolve" "$WORK/native" || rc=1
+"$CC" -O2 -Wall -Wextra -Werror -o "$WORK/android-seccomp" "$HERE/android-seccomp.c"
 
 # Selkie also sets PROOT_L2S_DIR, a host directory outside the rootfs. It is bound here at its own
 # path, because link2symlink's files must be reachable from the guest (Selkie #168).
-for mode in plain l2s l2s-dir; do
+for mode in plain l2s l2s-dir android; do
   echo "== openat2-resolve (proot, $mode)"
   R=$WORK/rootfs-$mode
   mkdir -p "$R/proc" "$R/tmp/s"
   cp "$WORK/openat2-resolve" "$R/"
   args=(-w / -r "$R" -b /proc)
+  run=("$PROOT")
   case $mode in
     l2s) args+=(--link2symlink) ;;
+    android) args+=(--link2symlink); run=("$WORK/android-seccomp" "$PROOT") ;;
     l2s-dir) mkdir -p "$WORK/l2s"; args+=(--link2symlink -b "$WORK/l2s") ;;
   esac
   PROOT_L2S_DIR=$([[ $mode == l2s-dir ]] && echo "$WORK/l2s") \
-    "$PROOT" "${args[@]}" /openat2-resolve /tmp/s --proot || rc=1
+    "${run[@]}" "${args[@]}" /openat2-resolve /tmp/s --proot || rc=1
 done
 
 if [[ -n $ROOTFS ]]; then
@@ -64,10 +68,9 @@ if [[ -n $ROOTFS ]]; then
   "$PROOT" --link2symlink -w / -r "$ROOTFS" -b /proc -b /dev \
       /bin/sh /tmp/selkie-tar-repro.sh /tmp/selkie-t.tgz || rc=1
 
-  # tar makes the archive with creat(2), which Android's app seccomp policy blocks on x86_64.
-  echo "== tar again, with creat(2) blocked by seccomp as on x86_64 Android"
-  "$CC" -O2 -Wall -Wextra -Werror -o "$WORK/trap-creat" "$HERE/trap-creat.c"
-  "$WORK/trap-creat" "$PROOT" --link2symlink -w / -r "$ROOTFS" -b /proc -b /dev \
+  # Android's app seccomp policy blocks creat(2), which makes the archive, and openat2(2) on x86_64.
+  echo "== tar again, with creat(2) and openat2(2) blocked by seccomp as on x86_64 Android"
+  "$WORK/android-seccomp" "$PROOT" --link2symlink -w / -r "$ROOTFS" -b /proc -b /dev \
       /bin/sh /tmp/selkie-tar-repro.sh /tmp/selkie-t.tgz || rc=1
 fi
 

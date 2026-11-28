@@ -62,15 +62,16 @@ The build's version string ends in `-selkie<N>`, the number of them applied.
 |-------|--------------|
 | `0001-openat2-resolve-flags.patch` | `openat2(2)` with `RESOLVE_BENEATH`, `RESOLVE_NO_SYMLINKS` and `RESOLVE_NO_MAGICLINKS`: proot walks the path in the guest's view and gives the kernel's answers (`EXDEV`, `ELOOP`), then makes the call as `openat`. `RESOLVE_CACHED` gives `EAGAIN` (callers retry without it); `RESOLVE_IN_ROOT` and `RESOLVE_NO_XDEV` give `ENOSYS`. Faked hard links (`--link2symlink`) count as hard links. Also adds `openat2` and `fchmodat2` to the x86 syscall tables. GNU tar in glibc 2.43 guests needs it (Selkie #195). |
 | `0002-seccomp-creat.patch` | Runs a `creat(2)` that seccomp blocked as `openat(2)`, as proot already does for `open(2)`. Android's app seccomp policy blocks `creat` on x86_64 (the emulator); before this, GNU tar couldn't create an archive there. |
+| `0003-seccomp-openat2.patch` | Runs an `openat2(2)` that seccomp blocked: the checks from 0001 run in the SIGSYS handler, which answers their error or makes the call as `openat`. Android's app seccomp policy blocks `openat2` (seen on the x86_64 emulator, API 34); before this, the call got `ENOSYS` there, and GNU tar in a glibc 2.43 guest still failed. |
 
 ## Tests
 
 `tests/run.sh <outdir> [<rootfs>]` tests a `host` build on the machine's own
 kernel: a unit test of the `openat2` argument checks, then `openat2-resolve.c`
 natively (the kernel is the reference) and under proot with and without
-`--link2symlink`, then, given a glibc 2.43 rootfs such as Fedora 44, the tar
-repro from Selkie #195, also with `creat(2)` blocked by seccomp as on x86_64
-Android (`trap-creat.c`). The `host-test` job in `.github/workflows/proot.yml`
+`--link2symlink`, and with `creat(2)` and `openat2(2)` blocked by seccomp as on
+x86_64 Android (`android-seccomp.c`), then, given a glibc 2.43 rootfs such as
+Fedora 44, the tar repro from Selkie #195, also under `android-seccomp.c`. The `host-test` job in `.github/workflows/proot.yml`
 runs it, and the app's emulator tests run the same tar and `openat2` checks in
 the CentOS guest and in Pinniped OS Monk 45 (`GlibcGuestE2ETest`).
 

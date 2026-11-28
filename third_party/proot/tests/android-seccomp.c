@@ -1,8 +1,8 @@
 /*
- * trap-creat <program> [args...]: run <program> under a seccomp filter
- * that answers creat(2) with SIGSYS, the way Android's seccomp policy
- * for apps does on x86_64, so proot's SIGSYS handling of it is tested
- * on a host.
+ * android-seccomp <program> [args...]: run <program> under a seccomp
+ * filter that answers creat(2) and openat2(2) with SIGSYS, the way
+ * Android's seccomp policy for apps does on x86_64 (seen on the API 34
+ * emulator), so proot's SIGSYS handling of them is tested on a host.
  */
 #include <linux/audit.h>
 #include <linux/filter.h>
@@ -13,11 +13,16 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
+#ifndef __NR_openat2
+#define __NR_openat2 437
+#endif
+
 int main(int argc, char **argv)
 {
 	struct sock_filter filter[] = {
 		BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
-		BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_creat, 0, 1),
+		BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_creat, 1, 0),
+		BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_openat2, 0, 1),
 		BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP),
 		BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
 	};
