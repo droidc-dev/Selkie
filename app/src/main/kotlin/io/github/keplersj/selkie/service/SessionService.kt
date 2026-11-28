@@ -533,8 +533,9 @@ class SessionService : Service() {
     private var uptimeJob: Job? = null
 
     /**
-     * Keeps each running container's fake `/proc/uptime` current (Selkie#15): Android hides the real
-     * one, and a file written once per launch made `uptime` stand still. Stops when nothing runs.
+     * Keeps each running container's fake `/proc/uptime`, `/proc/vmstat` and `/proc/swaps` current
+     * (Selkie#15): Android hides the real ones, and files written once per launch stood still. Stops
+     * when nothing runs.
      */
     private fun keepUptimeCurrent() {
         if (uptimeJob?.isActive == true) return
@@ -548,7 +549,8 @@ class SessionService : Service() {
                 val envs = containers.map { newEnv(it) }
                 withContext(Dispatchers.IO) {
                     val up = SystemClock.elapsedRealtime() / 1000.0
-                    for (e in envs) GuestFiles.refreshUptime(e, up, cpus)
+                    val host = GuestFiles.hostFacts(cpus)
+                    for (e in envs) GuestFiles.refresh(e, up, cpus, host)
                 }
                 delay(UPTIME_REFRESH_MS)
             }
