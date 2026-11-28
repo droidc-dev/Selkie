@@ -201,6 +201,27 @@ class ProotCommandBuilderTest {
         assertFalse("no tzdata for it" , "/etc/localtime" in work)
         assertEquals(mapOf("TZ" to "Mars/Olympus", "LANG" to "C.UTF-8"),
             GuestFiles.guestEnv(env.forContainer("work").copy(timeZone = "Mars/Olympus"), s))
+        val tab = env.copy(device = io.github.keplersj.selkie.engine.DeviceInfo("tablet", "Samsung", "SM-X930"))
+        assertEquals(
+            mapOf("TZ" to "America/Denver", "LANG" to "C.UTF-8", "DROIDC_CHASSIS" to "tablet",
+                "DROIDC_HARDWARE_VENDOR" to "Samsung", "DROIDC_HARDWARE_MODEL" to "SM-X930"),
+            GuestFiles.guestEnv(tab, s))
+        dir.deleteRecursively()
+    }
+
+    @Test fun localeConfIsSeededOnceFromTheDevice() {
+        val dir = Files.createTempDirectory("selkie").toFile()
+        val rootfs = File(dir, "rootfs").apply { File(this, "etc").mkdirs() }
+        File(rootfs, "usr/lib/locale/de_DE.utf8").mkdirs()
+        val s = spec.copy(rootfs = rootfs.path)
+        val conf = File(rootfs, "etc/locale.conf")
+        assertFalse("no de_AT in the image", GuestFiles.seedLocaleConf(s, "de_AT"))
+        assertFalse(conf.exists())
+        assertTrue(GuestFiles.seedLocaleConf(s, "de_DE"))
+        assertEquals("LANG=de_DE.UTF-8\n", conf.readText())
+        conf.writeText("LANG=fr_FR.UTF-8\n")
+        assertFalse("the guest's own choice stands", GuestFiles.seedLocaleConf(s, "de_DE"))
+        assertEquals("LANG=fr_FR.UTF-8\n", conf.readText())
         dir.deleteRecursively()
     }
 

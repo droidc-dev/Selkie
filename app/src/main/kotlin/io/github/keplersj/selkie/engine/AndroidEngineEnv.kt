@@ -1,7 +1,9 @@
 package io.github.keplersj.selkie.engine
 
 import android.content.Context
+import android.content.res.Configuration
 import android.net.ConnectivityManager
+import android.os.Build
 import android.os.Process
 
 /** Android-specific construction of [EngineEnv] for [container], with that container's root mode setting. */
@@ -26,6 +28,13 @@ fun engineEnvFrom(
         su = RootShell.findSu(),
         timeZone = java.util.TimeZone.getDefault().id,
         locale = java.util.Locale.getDefault().let { if (it.country.isEmpty()) it.language else "${it.language}_${it.country}" },
+        device = app.resources.configuration.let { c ->
+            DeviceInfo(
+                chassis = DeviceInfo.chassisOf(c.uiMode and Configuration.UI_MODE_TYPE_MASK, c.smallestScreenWidthDp),
+                vendor = DeviceInfo.vendorOf(Build.MANUFACTURER.orEmpty()),
+                model = DeviceInfo.clean(Build.MODEL.orEmpty()),
+            )
+        },
     )
 }
 

@@ -50,6 +50,7 @@ import io.github.keplersj.selkie.link.Appearance
 import io.github.keplersj.selkie.link.AppearanceWatcher
 import io.github.keplersj.selkie.link.BatteryWatcher
 import io.github.keplersj.selkie.link.FilePicker
+import io.github.keplersj.selkie.link.PowerSaveWatcher
 import io.github.keplersj.selkie.link.GuestLink
 import io.github.keplersj.selkie.link.GuestLinkMessage
 import io.github.keplersj.selkie.link.GuestNotification
@@ -661,6 +662,7 @@ class SessionService : Service() {
     /** The guest's notifications in Android's shade (and so on a paired watch). */
     private val guestNotifier by lazy { GuestNotifier(this) }
     private var batteryWatcher: BatteryWatcher? = null
+    private var powerSaveWatcher: PowerSaveWatcher? = null
     /** Hands the guest the USB devices Android granted (fastboot, adb). */
     private var usbBridge: UsbBridge? = null
     private var networkWatcher: NetworkWatcher? = null
@@ -882,6 +884,8 @@ class SessionService : Service() {
                 appearanceWatcher = AppearanceWatcher(this@SessionService) { sendAppearance() }.apply { start() }
             if (batteryWatcher == null)
                 batteryWatcher = BatteryWatcher(this@SessionService) { line -> sendToLinks(line) }.apply { start() }
+            if (powerSaveWatcher == null)
+                powerSaveWatcher = PowerSaveWatcher(this@SessionService) { line -> sendToLinks(line) }.apply { start() }
             if (networkWatcher == null)
                 networkWatcher = NetworkWatcher(this@SessionService) { line -> sendToLinks(line) }.apply { start() }
             if (sensorWatcher == null)
@@ -904,6 +908,7 @@ class SessionService : Service() {
                     // Android locks and blanks the device; GNOME's own lock would be a second one.
                     l.send("""{"kind":"screen-lock","by_android":true}""")
                     batteryWatcher?.current?.let { l.send(it) }
+                    powerSaveWatcher?.current?.let { l.send(it) }
                     networkWatcher?.current?.let { l.send(it) }
                     sensorWatcher?.let { l.send(it.current) }
                 }
@@ -1122,12 +1127,13 @@ class SessionService : Service() {
         stopLinkWatchersIfIdle()
     }
 
-    /** Stops following Android's look, battery, network and sensors once no container's host-link runs. */
+    /** Stops following Android's look, battery, battery saver, network and sensors once no container's host-link runs. */
     private fun stopLinkWatchersIfIdle() {
         if (synchronized(services) { services.isEmpty() })
             scope.launch(Dispatchers.Main) {
                 appearanceWatcher?.stop(); appearanceWatcher = null
                 batteryWatcher?.stop(); batteryWatcher = null
+                powerSaveWatcher?.stop(); powerSaveWatcher = null
                 networkWatcher?.stop(); networkWatcher = null
                 sensorWatcher?.stop(); sensorWatcher = null
             }

@@ -1,0 +1,208 @@
+Subject: [PATCH] seccomp: run a blocked openat2(2) as openat(2)
+
+Android's seccomp policy for apps blocks openat2 (seen on the x86_64
+API 34 emulator). The policy's SIGSYS wins over proot's own seccomp
+filter, so the call never reached proot's syscall-entry translation,
+and the SIGSYS handler answered ENOSYS. GNU tar in a glibc 2.43 or
+newer guest then failed with "Cannot open: Function not implemented".
+
+The checks that openat2's syscall-entry translation makes before the
+path is translated (the open_how argument and the resolve flags' walk,
+from Selkie's openat2 patch) move to prepare_openat2(). The SIGSYS
+handler runs them too: it answers their error, or restarts the call
+as the openat(2) it becomes, whose path is then translated as usual.
+
+License: GPL-2.0-or-later
+---
+diff --git a/src/path/canon.h b/src/path/canon.h
+index 88cb381..08f830c 100644
+--- a/src/path/canon.h
++++ b/src/path/canon.h
+@@ -35,4 +35,8 @@ extern int canonicalize(Tracee *tracee, const char *user_path, bool deref_final,
+ extern int resolve_openat2(Tracee *tracee, int dir_fd, const char *user_path,
+ 			   bool deref_final, uint64_t resolve);
+ 
++struct openat2_how;
++extern int prepare_openat2(Tracee *tracee, char path[PATH_MAX], struct openat2_how *how,
++			   bool *deref_final);
++
+ #endif /* CANON_H */
+diff --git a/src/syscall/enter.c b/src/syscall/enter.c
+index 1209e6a..e7681d7 100644
+--- a/src/syscall/enter.c
++++ b/src/syscall/enter.c
+@@ -147,6 +147,69 @@ static int translate_sysarg(Tracee *tracee, Reg reg, Type type)
+ 	return translate_path2(tracee, AT_FDCWD, old_path, reg, type);
+ }
+ 
++/**
++ * The checks of openat2(2) that come before its path is translated:
++ * the open_how argument, then, for RESOLVE_BENEATH, RESOLVE_NO_SYMLINKS
++ * and RESOLVE_NO_MAGICLINKS, the walk from the guest point of view.
++ * Reads the call's arguments from the @tracee's CURRENT registers.  On
++ * success, @path is the guest path, @how holds the flags and mode for
++ * the openat(2) that replaces the call, and @deref_final tells whether
++ * its last component is dereferenced.  Otherwise this function returns
++ * -errno.  It is also used when Android's seccomp policy blocks the
++ * call (see tracee/seccomp.c).
++ */
++int prepare_openat2(Tracee *tracee, char path[PATH_MAX], struct openat2_how *how, bool *deref_final)
++{
++	word_t size = peek_reg(tracee, CURRENT, SYSARG_4);
++	bool tail_is_zero = true;
++	bool walk;
++	int status;
++
++	memset(how, 0, sizeof(*how));
++	if (size >= OPENAT2_HOW_SIZE_VER0) {
++		status = read_data(tracee, how, peek_reg(tracee, CURRENT, SYSARG_3), sizeof(*how));
++		if (status < 0)
++			return status;
++	}
++	/* Like copy_struct_from_user(): a larger struct is accepted as
++	 * long as the part PRoot doesn't know is zero.  */
++	if (size > OPENAT2_HOW_SIZE_VER0 && size <= OPENAT2_HOW_SIZE_MAX) {
++		uint8_t tail[OPENAT2_HOW_SIZE_MAX - OPENAT2_HOW_SIZE_VER0];
++		word_t i;
++
++		status = read_data(tracee, tail, peek_reg(tracee, CURRENT, SYSARG_3) + OPENAT2_HOW_SIZE_VER0,
++				   size - OPENAT2_HOW_SIZE_VER0);
++		if (status < 0)
++			return status;
++		for (i = 0; i < size - OPENAT2_HOW_SIZE_VER0; i++)
++			tail_is_zero = tail_is_zero && tail[i] == 0;
++	}
++
++	status = openat2_check_how(how, size, tail_is_zero);
++	if (status < 0)
++		return status;
++#ifdef __ANDROID__
++	if ((how->flags & __O_TMPFILE) != 0)
++		return -EOPNOTSUPP;
++#endif
++	walk = status > 0;
++
++	status = get_sysarg_path(tracee, path, SYSARG_2);
++	if (status < 0)
++		return status;
++
++	*deref_final = !(   ((how->flags & O_NOFOLLOW) != 0)
++			 || ((how->flags & O_EXCL) != 0 && (how->flags & O_CREAT) != 0));
++
++	if (walk) {
++		status = resolve_openat2(tracee, peek_reg(tracee, CURRENT, SYSARG_1), path,
++					 *deref_final, how->resolve);
++		if (status < 0)
++			return status;
++	}
++	return 0;
++}
++
+ /**
+  * Translate the input arguments of the current @tracee's syscall in the
+  * @tracee->pid process area. This function sets @tracee->status to
+@@ -560,59 +623,14 @@ int translate_syscall_enter(Tracee *tracee)
+ 		break;
+ 
+ 	case PR_openat2: {
+-		struct openat2_how how = { 0, 0, 0 };
+-		word_t size = peek_reg(tracee, CURRENT, SYSARG_4);
+-		bool tail_is_zero = true;
++		struct openat2_how how;
+ 		bool deref_final;
+ 
+-		if (size >= OPENAT2_HOW_SIZE_VER0) {
+-			status = read_data(tracee, &how, peek_reg(tracee, CURRENT, SYSARG_3), sizeof(how));
+-			if (status < 0)
+-				break;
+-		}
+-		/* Like copy_struct_from_user(): a larger struct is
+-		 * accepted as long as the part PRoot doesn't know is
+-		 * zero.  */
+-		if (size > OPENAT2_HOW_SIZE_VER0 && size <= OPENAT2_HOW_SIZE_MAX) {
+-			uint8_t tail[OPENAT2_HOW_SIZE_MAX - OPENAT2_HOW_SIZE_VER0];
+-			word_t i;
+-
+-			status = read_data(tracee, tail, peek_reg(tracee, CURRENT, SYSARG_3) + OPENAT2_HOW_SIZE_VER0,
+-					   size - OPENAT2_HOW_SIZE_VER0);
+-			if (status < 0)
+-				break;
+-			for (i = 0; i < size - OPENAT2_HOW_SIZE_VER0; i++)
+-				tail_is_zero = tail_is_zero && tail[i] == 0;
+-		}
+-
+-		status = openat2_check_how(&how, size, tail_is_zero);
++		status = prepare_openat2(tracee, path, &how, &deref_final);
+ 		if (status < 0)
+ 			break;
+-#ifdef __ANDROID__
+-		if ((how.flags & __O_TMPFILE) != 0) {
+-			status = -EOPNOTSUPP;
+-			break;
+-		}
+-#endif
+-		dirfd = peek_reg(tracee, CURRENT, SYSARG_1);
+-		status2 = status;
+-		status = get_sysarg_path(tracee, path, SYSARG_2);
+-		if (status < 0)
+-			break;
+-
+-		deref_final = !(   ((how.flags & O_NOFOLLOW) != 0)
+-				 || ((how.flags & O_EXCL) != 0 && (how.flags & O_CREAT) != 0));
+-
+-		/* RESOLVE_BENEATH, RESOLVE_NO_SYMLINKS and
+-		 * RESOLVE_NO_MAGICLINKS: check the walk from the guest
+-		 * point of view, then open the translated path with
+-		 * openat(2).  */
+-		if (status2 > 0) {
+-			status = resolve_openat2(tracee, dirfd, path, deref_final, how.resolve);
+-			if (status < 0)
+-				break;
+-		}
+ 
++		dirfd = peek_reg(tracee, CURRENT, SYSARG_1);
+ 		status = translate_path2(tracee, dirfd, path, SYSARG_2, deref_final ? REGULAR : SYMLINK);
+ 		if (status < 0)
+ 			break;
+diff --git a/src/tracee/seccomp.c b/src/tracee/seccomp.c
+index 3e15521..503cc21 100644
+--- a/src/tracee/seccomp.c
++++ b/src/tracee/seccomp.c
+@@ -17,6 +17,8 @@
+ #include "tracee/mem.h"
+ #include "tracee/statx.h"
+ #include "path/path.h"
++#include "path/canon.h"
++#include "syscall/openat2.h"
+ 
+ static int handle_seccomp_event_common(Tracee *tracee);
+ 
+@@ -177,6 +179,28 @@ static int handle_seccomp_event_common(Tracee *tracee)
+ 		restart_syscall_after_seccomp(tracee);
+ 		break;
+ 
++	case PR_openat2: {
++		/* Android's app seccomp policy blocks openat2 (seen on
++		 * x86_64, API 34), so the call never reached PRoot's
++		 * syscall-entry translation.  Do its checks here, then run
++		 * it as the openat(2) it becomes (see translate_syscall_enter),
++		 * whose path is translated when it's restarted.  */
++		struct openat2_how how;
++		char path[PATH_MAX];
++		bool deref_final;
++
++		ret = prepare_openat2(tracee, path, &how, &deref_final);
++		if (ret < 0) {
++			set_result_after_seccomp(tracee, ret);
++			break;
++		}
++		set_sysnum(tracee, PR_openat);
++		poke_reg(tracee, SYSARG_3, how.flags);
++		poke_reg(tracee, SYSARG_4, how.mode);
++		restart_syscall_after_seccomp(tracee);
++		break;
++	}
++
+ 	case PR_accept:
+ 		set_sysnum(tracee, PR_accept4);
+ 		poke_reg(tracee, SYSARG_4, 0);

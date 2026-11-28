@@ -12,6 +12,10 @@ plugins {
 val appVersion = (findProperty("selkie.version") as String?) ?: "0.1.0-mvp.1"
 val appVersionCode = Regex("""(\d+)\.(\d+)\.(\d+)""").matchEntire(appVersion)?.destructured
     ?.let { (major, minor, patch) -> major.toInt() * 1_000_000 + minor.toInt() * 1_000 + patch.toInt() } ?: 1
+// CI passes the commit as -Pselkie.buildMetadata, so a rolling build's version name says which commit it
+// is (0.1.0-mvp.1+g455770d). It is SemVer build metadata: versionCode ignores it.
+val buildMetadata = (findProperty("selkie.buildMetadata") as String?)?.takeIf { it.isNotBlank() }
+val appVersionName = if (buildMetadata != null) "$appVersion+$buildMetadata" else appVersion
 val releaseKeystore: String? = System.getenv("SELKIE_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
 
 android {
@@ -23,7 +27,7 @@ android {
         minSdk = 30
         targetSdk = 35
         versionCode = appVersionCode
-        versionName = appVersion
+        versionName = appVersionName
     }
 
     signingConfigs {
