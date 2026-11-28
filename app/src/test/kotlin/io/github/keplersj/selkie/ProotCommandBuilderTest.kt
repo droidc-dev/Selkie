@@ -204,6 +204,22 @@ class ProotCommandBuilderTest {
         dir.deleteRecursively()
     }
 
+    @Test fun localeConfIsSeededOnceFromTheDevice() {
+        val dir = Files.createTempDirectory("selkie").toFile()
+        val rootfs = File(dir, "rootfs").apply { File(this, "etc").mkdirs() }
+        File(rootfs, "usr/lib/locale/de_DE.utf8").mkdirs()
+        val s = spec.copy(rootfs = rootfs.path)
+        val conf = File(rootfs, "etc/locale.conf")
+        assertFalse("no de_AT in the image", GuestFiles.seedLocaleConf(s, "de_AT"))
+        assertFalse(conf.exists())
+        assertTrue(GuestFiles.seedLocaleConf(s, "de_DE"))
+        assertEquals("LANG=de_DE.UTF-8\n", conf.readText())
+        conf.writeText("LANG=fr_FR.UTF-8\n")
+        assertFalse("the guest's own choice stands", GuestFiles.seedLocaleConf(s, "de_DE"))
+        assertEquals("LANG=fr_FR.UTF-8\n", conf.readText())
+        dir.deleteRecursively()
+    }
+
     @Test fun tmpAndShmGetTheStickyBit() {
         val dir = Files.createTempDirectory("selkie").toFile()
         val env = TestEnv.env().copy(filesDir = File(dir, "files"), cacheDir = File(dir, "cache"))
