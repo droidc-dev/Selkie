@@ -167,6 +167,18 @@ jobs:
           SELKIE_KEY_ALIAS: ${{ secrets.SELKIE_KEY_ALIAS }}
           SELKIE_KEY_PASSWORD: ${{ secrets.SELKIE_KEY_PASSWORD }}
         run: ./gradlew --no-daemon "-Pselkie.version=$VERSION" :app:assembleRelease :wear:assembleRelease
+      - name: Add the key rotation from the MVP test key
+        # So a signed release installs over a `latest`, `mvp` or local build and keeps its containers
+        # (#189). docs/signing.md says what the lineage allows.
+        env:
+          SELKIE_KEYSTORE_FILE: ${{ runner.temp }}/release.jks
+          SELKIE_KEYSTORE_PASSWORD: ${{ secrets.SELKIE_KEYSTORE_PASSWORD }}
+          SELKIE_KEY_ALIAS: ${{ secrets.SELKIE_KEY_ALIAS }}
+          SELKIE_KEY_PASSWORD: ${{ secrets.SELKIE_KEY_PASSWORD }}
+        run: >-
+          .github/scripts/sign-rotated.sh
+          app/build/outputs/apk/release/app-release.apk
+          wear/build/outputs/apk/release/wear-release.apk
       - name: Check they're signed with the release key, not the MVP test key
         run: |
           set -euo pipefail

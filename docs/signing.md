@@ -11,10 +11,19 @@ Selkie has two signing keys.
   `release` environment's secrets (`SELKIE_KEYSTORE_BASE64`, `SELKIE_KEYSTORE_PASSWORD`,
   `SELKIE_KEY_ALIAS`, `SELKIE_KEY_PASSWORD`), and it refuses to publish an APK signed with the MVP key.
 
-Android never upgrades an app across signing keys. Installing a versioned release over a `latest`,
-`mvp` or local build fails with "package conflicts with an existing package", and the only way past it
-is to uninstall, which deletes every container in `files/` (Selkie sets `allowBackup="false"`). Until
-there is a migration path (#189, #146), say so in the first signed release's notes.
+Android only upgrades an app across signing keys when the new APK proves the rotation (APK Signature
+Scheme v3). So release APKs are signed by `.github/scripts/sign-rotated.sh`, which adds a signing
+lineage from the MVP key to the release key, with rotation from API 28 so every supported device
+(minSdk 29) sees the release key. A release therefore installs over a `latest`, `mvp` or local build and
+keeps its data, containers included.
+
+The lineage gives the MVP key no rollback, permission or auth capability. Once a device has a release,
+an MVP-signed APK (including the next `latest`) can't be installed over it: going back means
+uninstalling, which deletes every container in `files/` (Selkie sets `allowBackup="false"`). Android CI
+checks the rotation on every run against a throwaway release key.
+
+The application ID is expected to change once Selkie is stable. Android treats a new ID as a separate
+app with its own data, so that change needs a way to carry containers across; key rotation can't help.
 
 ## Releases
 

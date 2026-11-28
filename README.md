@@ -27,10 +27,10 @@ See [docs/architecture.md](docs/architecture.md).
 - **Latest `main`:** the [`latest` prerelease](https://github.com/droidc-dev/Selkie/releases/tag/latest) is replaced on every push to `main` that passes CI (unit tests and the emulator E2E). Grab `selkie-latest.apk` from it, and `selkie-watch-latest.apk` for a paired Wear OS watch; no GitHub login needed. It is signed with the public MVP test key, for testing only.
 - **Versioned releases:** `v*` releases on the [Releases](https://github.com/droidc-dev/Selkie/releases) page, tagged and published by semantic-release once `main` passes CI. They carry `selkie-<version>.apk` and `selkie-watch-<version>.apk`, signed with Selkie's private release key.
 
-> **Switching from `latest` to a versioned release deletes your containers.** The two are signed with
-> different keys, so Android refuses to install one over the other: you have to uninstall first, and
-> uninstalling deletes every container (images, `/var`, `/home`). There is no export yet (#146).
-> See [docs/signing.md](docs/signing.md).
+> **Moving from `latest` to a versioned release is one-way.** Releases carry a proof of key rotation
+> from the MVP key, so a release installs over a `latest` build and keeps your containers. After that,
+> a `latest` build won't install over the release: going back means uninstalling, which deletes every
+> container. See [docs/signing.md](docs/signing.md).
 
 ## Building
 
