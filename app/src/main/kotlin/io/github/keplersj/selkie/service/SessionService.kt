@@ -20,6 +20,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.termux.terminal.TerminalSession
 import com.termux.terminal.TerminalSessionClient
+import io.github.keplersj.selkie.FilePickerActivity
 import io.github.keplersj.selkie.MainActivity
 import io.github.keplersj.selkie.audio.GuestAudio
 import io.github.keplersj.selkie.engine.AppEntry
@@ -44,6 +45,7 @@ import io.github.keplersj.selkie.link.AdbRequests
 import io.github.keplersj.selkie.link.Appearance
 import io.github.keplersj.selkie.link.AppearanceWatcher
 import io.github.keplersj.selkie.link.BatteryWatcher
+import io.github.keplersj.selkie.link.FilePicker
 import io.github.keplersj.selkie.link.GuestLink
 import io.github.keplersj.selkie.link.GuestLinkMessage
 import io.github.keplersj.selkie.link.GuestNotification
@@ -831,7 +833,7 @@ class SessionService : Service() {
      */
     private fun startLink(b: ProotCommandBuilder, env: EngineEnv): GuestLink {
         val container = env.container
-        val link = GuestLink(b.hostLink(), env.hostLinkLog) { m -> onLinkMessage(container, m) }.apply { start() }
+        val link = GuestLink(b.hostLink(), env.hostLinkLog) { m -> onLinkMessage(container, env.guestRun, m) }.apply { start() }
         scope.launch(Dispatchers.Main) {
             if (appearanceWatcher == null)
                 appearanceWatcher = AppearanceWatcher(this@SessionService) { sendAppearance() }.apply { start() }
@@ -845,7 +847,7 @@ class SessionService : Service() {
 
     private fun linkOf(container: String): GuestLink? = synchronized(services) { services[container]?.link }
 
-    private fun onLinkMessage(container: String, m: GuestLinkMessage) {
+    private fun onLinkMessage(container: String, guestRun: java.io.File, m: GuestLinkMessage) {
         when (m.kind) {
             "ready" -> {
                 // A restarted link knows none of this container's notifications already up, so they can't be acted on.
@@ -867,7 +869,24 @@ class SessionService : Service() {
             }
             "close-notification" -> (m.body["key"] as? kotlinx.serialization.json.JsonPrimitive)?.content
                 ?.let { guestNotifier.cancel(GuestNotification.scopedKey(container, it)) }
+            "file-chooser" -> FilePicker.parse(m.body)?.let { r -> pickFile(container, guestRun, r) }
+            "file-saved" -> scope.launch(Dispatchers.IO) { FilePicker.saved(contentResolver, m.body) }
             else -> AdbRequests.handle(this, container, m) { line -> linkOf(container)?.send(line) }
+        }
+    }
+
+    /** Shows Android's document picker for a desktop dialog; the answer goes back on [container]'s link. */
+    private fun pickFile(container: String, guestRun: java.io.File, r: FilePicker.Request) {
+        val answer = { line: String -> linkOf(container)?.send(line); Unit }
+        if (!FilePicker.begin(guestRun, r, answer)) {
+            answer(FilePicker.errorLine(r.id, "not a directory Selkie writes picks to"))
+            return
+        }
+        scope.launch(Dispatchers.Main) {
+            FilePickerActivity.start(this@SessionService, r.id)
+            // Android may not let a background start through; the dialog shouldn't wait forever on that.
+            delay(PICKER_START_TIMEOUT_MS)
+            FilePicker.abandonUnshown(r.id, "Android didn't show the document picker")
         }
     }
 
@@ -1214,6 +1233,8 @@ class SessionService : Service() {
     }
 
     companion object {
+        /** How long the document picker has to come up before its dialog is answered with an error. */
+        private const val PICKER_START_TIMEOUT_MS = 15_000L
         const val ACTION_STOP = "io.github.keplersj.selkie.STOP"
         const val ACTION_MEDIA = "io.github.keplersj.selkie.MEDIA"
         const val EXTRA_VERB = "verb"
