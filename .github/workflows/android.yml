@@ -441,7 +441,7 @@ jobs:
             echo "\`selkie-watch-latest.apk\` is the Wear OS remote, signed with the same key. Install it on a watch paired with the phone (it needs Google Play services on both)."
             echo "\`proot-src-*.tar.gz\` is the corresponding source for the bundled proot (GPL-2). \`SHA256SUMS\` covers every asset."
             echo
-            echo "Versioned prereleases are tagged \`v*\`."
+            echo "Versioned releases are tagged \`v*\` and signed with Selkie's release key. Android won't install one over this build: switching means uninstalling, which deletes every container."
           } > notes.md
           cat notes.md
       - name: Replace the rolling release

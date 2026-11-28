@@ -24,10 +24,13 @@ See [docs/architecture.md](docs/architecture.md).
 
 ## Download
 
-- **Latest `main`:** the [`latest` prerelease](https://github.com/keplersj/Selkie/releases/tag/latest) is replaced on every push to `main` that passes CI (unit tests and the emulator E2E). Grab `selkie-latest.apk` from it, and `selkie-watch-latest.apk` for a paired Wear OS watch; no GitHub login needed.
-- **Versioned builds:** prereleases tagged `v*` (see [Releases](https://github.com/keplersj/Selkie/releases)).
+- **Latest `main`:** the [`latest` prerelease](https://github.com/droidc-dev/Selkie/releases/tag/latest) is replaced on every push to `main` that passes CI (unit tests and the emulator E2E). Grab `selkie-latest.apk` from it, and `selkie-watch-latest.apk` for a paired Wear OS watch; no GitHub login needed. It is signed with the public MVP test key, for testing only.
+- **Versioned releases:** `v*` releases on the [Releases](https://github.com/droidc-dev/Selkie/releases) page, tagged and published by semantic-release once `main` passes CI. They carry `selkie-<version>.apk` and `selkie-watch-<version>.apk`, signed with Selkie's private release key.
 
-Both are signed with the public MVP test key, for testing only (see [docs/signing.md](docs/signing.md)).
+> **Switching from `latest` to a versioned release deletes your containers.** The two are signed with
+> different keys, so Android refuses to install one over the other: you have to uninstall first, and
+> uninstalling deletes every container (images, `/var`, `/home`). There is no export yet (#146).
+> See [docs/signing.md](docs/signing.md).
 
 ## Building
 
