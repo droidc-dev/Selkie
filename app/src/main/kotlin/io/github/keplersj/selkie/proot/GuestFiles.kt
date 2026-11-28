@@ -254,7 +254,29 @@ object GuestFiles {
         val hostname = File(env.guestGenerated, "hostname").apply { writeText(env.hostname + "\n") }
         val out = linkedMapOf("/etc/passwd" to passwd, "/etc/group" to group, "/etc/hostname" to hostname)
         localtime(env, spec)?.let { out["/etc/localtime"] = it }
+        seedLocaleConf(spec, env.locale)
         return out
+    }
+
+    /**
+     * Writes the image's `/etc/locale.conf` with the device's `LANG` when the image has none, so
+     * `localectl` and GNOME's Region & Language page start from Android's language. Only when it is
+     * missing: after that it is the guest's own, and `localectl set-locale` changes it. Not a bind like
+     * the files above, because localed replaces the file. Returns whether it wrote one.
+     */
+    fun seedLocaleConf(spec: ShellSpec, locale: String): Boolean {
+        val rootfs = File(spec.rootfs)
+        val lang = guestLang(rootfs, locale)
+        if (lang == "C.UTF-8") return false
+        val conf = File(rootfs, "etc/locale.conf")
+        // exists() is false for a dangling link too, which a write would follow out of the image.
+        if (conf.exists() || java.nio.file.Files.isSymbolicLink(conf.toPath())) return false
+        return try {
+            conf.writeText("LANG=$lang\n")
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     /**
