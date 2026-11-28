@@ -10,10 +10,10 @@
 #
 # Everything is downloaded at build time: termux/proot at a pinned commit,
 # talloc, and the proot patches/headers from DroidDeck's tools/proot/ at a
-# pinned commit. See README.md. Environment overrides:
+# pinned commit. Selkie's own patches in patches/ go on top. See README.md. Environment overrides:
 #   NDK          Android NDK root (default /opt/android-ndk)
 #   PROOT_API    Android API level (default 26)
-#   PROOT_NO_PATCH=1  build plain termux/proot (no DroidDeck patches)
+#   PROOT_NO_PATCH=1  build plain termux/proot (no DroidDeck or Selkie patches)
 set -euo pipefail
 
 usage() { echo "usage: $0 <outdir> <arm64-v8a|x86_64|host>" >&2; exit 2; }
@@ -137,9 +137,17 @@ else
     patch -d "$PROOT_DIR" -p1 --forward --quiet < "$p"
     cp "$p" "$WORK/proot-src/patches/"
   done
+  # Selkie's own patches (GPL-2, in this directory), on top of DroidDeck's.
+  NSELKIE=0
+  for p in "$HERE"/patches/*.patch; do
+    [[ -e $p ]] || continue
+    patch -d "$PROOT_DIR" -p1 --forward --quiet < "$p"
+    cp "$p" "$WORK/proot-src/patches/selkie-$(basename "$p")"
+    NSELKIE=$((NSELKIE + 1))
+  done
   cp "$DDP/talloc-config.h" "$WORK/proot-src/talloc-config.h"
   PATCHED=yes
-  VERSION="${PROOT_COMMIT:0:8}-dd-${DD_COMMIT:0:8}"
+  VERSION="${PROOT_COMMIT:0:8}-dd-${DD_COMMIT:0:8}-selkie${NSELKIE}"
 fi
 if [[ ! -f $WORK/proot-src/talloc-config.h ]]; then
   # plain build: reuse the config.h from the patch set if available, else error

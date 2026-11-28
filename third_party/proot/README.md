@@ -36,6 +36,8 @@ build fails unless seccomp filtering and `process_vm` support were enabled.
 | patches | `https://github.com/Droid-Deck/DroidDeck`, directory `tools/proot/` (28 patches to proot, `statx_mnt_id.h`, `profile.h`, `talloc-config.h`) | commit `6fe7b4ec1109169c71c10b77c648eb649ee97423`; tarball `https://codeload.github.com/Droid-Deck/DroidDeck/tar.gz/<commit>` (sha256 not yet pinned, see below) |
 | talloc | `https://www.samba.org/ftp/talloc/talloc-2.4.3.tar.gz` | sha256 `dc46c40b9f46bb34dd97fe41f548b0e8b247b77a918576733c528e83abd854dd` (fallback: Samba git tag `talloc-2.4.3`, commit `77229f73c20af69ab0f3c96efbb229ff64a9dfe4`) |
 
+| Selkie patches | [`patches/`](patches) in this directory, applied after DroidDeck's | this repository |
+
 The DroidDeck repository is GPL-3.0 as a whole. Only its proot patches (which
 are derivative works of GPL-2 proot) and the small headers they need are used,
 and they are **downloaded at build time**, never copied into this repository.
@@ -49,6 +51,26 @@ integrity check. To pin DroidDeck's tarball hash, run
 and put it in `DD_SHA256`.
 
 Set `PROOT_NO_PATCH=1` to build plain termux/proot at the same commit.
+
+## Selkie's own patches
+
+Fixes Selkie needs that DroidDeck doesn't carry live in [`patches/`](patches),
+GPL-2.0-or-later like proot, and are applied in name order after DroidDeck's.
+The build's version string ends in `-selkie<N>`, the number of them applied.
+
+| Patch | What it does |
+|-------|--------------|
+| `0001-openat2-resolve-flags.patch` | `openat2(2)` with `RESOLVE_BENEATH`, `RESOLVE_NO_SYMLINKS` and `RESOLVE_NO_MAGICLINKS`: proot walks the path in the guest's view and gives the kernel's answers (`EXDEV`, `ELOOP`), then makes the call as `openat`. `RESOLVE_CACHED` gives `EAGAIN` (callers retry without it); `RESOLVE_IN_ROOT` and `RESOLVE_NO_XDEV` give `ENOSYS`. Faked hard links (`--link2symlink`) count as hard links. Also adds `openat2` and `fchmodat2` to the x86 syscall tables. GNU tar in glibc 2.43 guests needs it (Selkie #195). |
+
+## Tests
+
+`tests/run.sh <outdir> [<rootfs>]` tests a `host` build on the machine's own
+kernel: a unit test of the `openat2` argument checks, then `openat2-resolve.c`
+natively (the kernel is the reference) and under proot with and without
+`--link2symlink`, then, given a glibc 2.43 rootfs such as Fedora 44, the tar
+repro from Selkie #195. The `host-test` job in `.github/workflows/proot.yml`
+runs it, and the app's emulator tests run the same tar and `openat2` checks in
+the CentOS guest and in Pinniped OS Monk 45 (`GlibcGuestE2ETest`).
 
 ## Corresponding source
 

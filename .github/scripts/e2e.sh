@@ -105,6 +105,12 @@ if grep -q '^OK (' "$OUT/e2e.txt"; then
   root_mode || { echo "root mode checks failed"; rc=1; diag; }
 fi
 
+# Selkie #195: GNU tar and openat2(RESOLVE_BENEATH) in a glibc 2.43 guest (Pinniped OS Monk 45).
+# Replaces the CentOS deployment, so it runs after root mode.
+echo "== GlibcGuestE2ETest (pulls Monk 45 from ghcr.io)"
+timeout 3000 adb shell am instrument -w -e class $PKG.GlibcGuestE2ETest $RUNNER | tee "$OUT/glibc-guest.txt"
+grep -q '^OK (' "$OUT/glibc-guest.txt" || { echo "glibc guest test failed"; rc=1; diag; }
+
 adb shell df -h /data | tee "$OUT/df-after.txt"
 adb pull /sdcard/Android/data/$PKG/files/selkie_metric.txt "$OUT/" || true
 sleep 2; kill $LOGCAT 2>/dev/null || true
