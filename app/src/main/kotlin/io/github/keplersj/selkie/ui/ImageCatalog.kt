@@ -4,8 +4,24 @@ package io.github.keplersj.selkie.ui
 enum class DeviceClass { Phone, Foldable, Tablet, Desktop, Xr, Tv, Car, Watch }
 
 /**
- * An image the droidc project builds for Selkie. [ref] is null until the image is published; until then the
- * picker shows it as "Coming later" and it can't be chosen.
+ * Pinniped OS, the distro droidc-tuned images come from. Its factory (github.com/Pinniped-OS/factory) tags
+ * images `<image>:<release>[-<platform>]`: no suffix is the generic multi-arch UEFI image, and `-droidc` is the
+ * overlay tuned for droidc and Selkie, with aarch64 and x86_64 (the emulator) in one index.
+ */
+object PinnipedOs {
+    const val REGISTRY = "ghcr.io/pinniped-os"
+    /** Follows Fedora. */
+    const val RELEASE = "45"
+    const val PLATFORM = "droidc"
+
+    /** The droidc overlay of [image], such as `ghcr.io/pinniped-os/monk:45-droidc`. */
+    fun droidcRef(image: String): String = "$REGISTRY/$image:$RELEASE-$PLATFORM"
+}
+
+/**
+ * A droidc-tuned Pinniped OS image. [ref] is null until Selkie can pull it; until then the picker shows it as
+ * "Coming later" and it can't be chosen. [signed] is false until droidc's default policy trusts the image's
+ * signer, so the picker marks it Unsigned and asks before installing it unchecked.
  */
 data class TunedVariant(
     val name: String,
@@ -15,6 +31,7 @@ data class TunedVariant(
     val fits: Set<DeviceClass>,
     val ref: String?,
     val anyDevice: Boolean = false,
+    val signed: Boolean = false,
 ) {
     val ready: Boolean get() = ref != null
 }
@@ -30,13 +47,18 @@ sealed interface ImageSelection {
 }
 
 object ImageCatalog {
-    // Harbor and Monk are the first two to be built (droidc-dev images factory). None is published yet, so
-    // every ref is null; set one when its image ships and the picker offers it.
+    // Harbor, Monk and Hooded are Pinniped OS's droidc overlays, all published and signed with its cosign key,
+    // which the droidc pinned in droidc.ref trusts by default (droidc-dev/droidc#148). Ringed and the rest have
+    // no Pinniped OS image yet, so their refs stay null.
     val tuned: List<TunedVariant> = listOf(
-        TunedVariant("Harbor", "Bluefin LTS with GNOME", "Tablet, desktop window, XR panels, parked car",
-            setOf(DeviceClass.Foldable, DeviceClass.Tablet, DeviceClass.Desktop, DeviceClass.Xr, DeviceClass.Car), ref = null),
-        TunedVariant("Monk", "CentOS, terminal only", "Any device", emptySet(), ref = null, anyDevice = true),
-        TunedVariant("Ringed", "Phosh or Plasma Mobile", "Phone", setOf(DeviceClass.Phone, DeviceClass.Foldable), ref = null),
+        TunedVariant("Harbor", "Pinniped OS with GNOME", "Tablet, desktop window, XR panels, parked car",
+            setOf(DeviceClass.Foldable, DeviceClass.Tablet, DeviceClass.Desktop, DeviceClass.Xr, DeviceClass.Car),
+            ref = PinnipedOs.droidcRef("harbor"), signed = true),
+        TunedVariant("Monk", "Pinniped OS, terminal only", "Any device", emptySet(),
+            ref = PinnipedOs.droidcRef("monk"), signed = true, anyDevice = true),
+        TunedVariant("Hooded", "Pinniped OS with Phosh", "Phone", setOf(DeviceClass.Phone, DeviceClass.Foldable),
+            ref = PinnipedOs.droidcRef("hooded"), signed = true),
+        TunedVariant("Ringed", "Plasma Mobile", "Phone", setOf(DeviceClass.Phone, DeviceClass.Foldable), ref = null),
         TunedVariant("Elephant", "Plasma Bigscreen", "TV", setOf(DeviceClass.Tv), ref = null),
         TunedVariant("Baikal", "A watch-sized system", "Watch", setOf(DeviceClass.Watch), ref = null),
         TunedVariant("Weddell", "Immersive apps", "XR headset", setOf(DeviceClass.Xr), ref = null),
@@ -60,9 +82,13 @@ object ImageCatalog {
         return fit + any + otherReady + notReady
     }
 
-    /** The first ready variant in [orderedFor] order (Monk on a phone, once published), else Bluefin LTS. */
+    /**
+     * The first ready, signed variant in [orderedFor] order (Hooded on a phone), else
+     * Bluefin LTS. An unsigned variant can be chosen but is never preselected, since the preselection note
+     * promises a signature check.
+     */
     fun defaultSelection(device: DeviceClass, variants: List<TunedVariant> = tuned): ImageSelection =
-        orderedFor(device, variants).firstOrNull { it.ready }?.let { ImageSelection.Tuned(it.name) }
+        orderedFor(device, variants).firstOrNull { it.ready && it.signed }?.let { ImageSelection.Tuned(it.name) }
             ?: ImageSelection.Known(known.first { it.signed }.id)
 
     /** The selection that matches an image already in use, or a custom address. */
@@ -92,7 +118,7 @@ object ImageCatalog {
 
     fun resolve(selection: ImageSelection, customRef: String, variants: List<TunedVariant> = tuned): Resolved? = when (selection) {
         is ImageSelection.Tuned -> variants.firstOrNull { it.name == selection.name && it.ready }
-            ?.let { Resolved(it.name, it.ref!!, signed = true) }
+            ?.let { Resolved(it.name, it.ref!!, it.signed) }
         is ImageSelection.Known -> known.firstOrNull { it.id == selection.id }?.let { Resolved(it.title, it.ref, it.signed) }
         ImageSelection.Custom -> customRef.trim().takeIf { isPlausibleRef(it) }
             ?.let { Resolved(it.substringAfterLast('/').ifEmpty { it }, it, signed = true) }
