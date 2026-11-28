@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.text.format.DateFormat
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.buildJsonObject
@@ -16,7 +17,8 @@ import java.util.concurrent.Executor
 
 /**
  * Android's look, as `droidc host-link` takes it in an `appearance` line: GNOME follows dark mode, the
- * accent (as the nearest of GNOME's accents), font size, "Remove animations" and high contrast.
+ * accent (as the nearest of GNOME's accents), font size, "Remove animations", high contrast and the 12- or
+ * 24-hour clock.
  * A null field isn't sent, and the guest leaves that setting alone.
  */
 @Serializable
@@ -27,6 +29,8 @@ data class Appearance(
     @SerialName("text_scale") val textScale: Float? = null,
     val animations: Boolean? = null,
     @SerialName("high_contrast") val highContrast: Boolean? = null,
+    /** Android shows a 24-hour clock. */
+    @SerialName("clock_24h") val clock24h: Boolean? = null,
 ) {
     /** The line for `droidc host-link`'s stdin. */
     fun toLine(): String = buildJsonObject {
@@ -36,6 +40,7 @@ data class Appearance(
         textScale?.let { put("text_scale", it) }
         animations?.let { put("animations", it) }
         highContrast?.let { put("high_contrast", it) }
+        clock24h?.let { put("clock_24h", it) }
     }.toString()
 
     companion object {
@@ -59,6 +64,7 @@ data class Appearance(
                 textScale = config.fontScale.takeIf { it > 0f },
                 animations = animatorScale > 0f,
                 highContrast = contrast?.let { it >= 0.5f },
+                clock24h = runCatching { DateFormat.is24HourFormat(context) }.getOrNull(),
             )
         }
     }
@@ -66,7 +72,7 @@ data class Appearance(
 
 /**
  * Calls [onChange] when part of Android's look changes that doesn't arrive as a configuration change:
- * the animator scale and (Android 14+) the contrast level. Night mode, font size and the wallpaper
+ * the animator scale, the 12/24-hour setting and (Android 14+) the contrast level. Night mode, font size and the wallpaper
  * accent come through the service's `onConfigurationChanged`.
  */
 class AppearanceWatcher(private val context: Context, private val onChange: () -> Unit) {
@@ -80,6 +86,10 @@ class AppearanceWatcher(private val context: Context, private val onChange: () -
         runCatching {
             context.contentResolver.registerContentObserver(
                 Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, observer)
+        }
+        runCatching {
+            context.contentResolver.registerContentObserver(
+                Settings.System.getUriFor(Settings.System.TIME_12_24), false, observer)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             val ui = context.getSystemService(UiModeManager::class.java) ?: return

@@ -16,7 +16,10 @@ import org.junit.Test
 class GuestLinkTest {
     @Test fun appearanceLineCarriesOnlyWhatIsKnown() {
         val full = SelkieJson.parseToJsonElement(
-            Appearance(dark = true, accent = "#6750a4", textScale = 1.15f, animations = false, highContrast = true).toLine(),
+            Appearance(
+                dark = true, accent = "#6750a4", textScale = 1.15f, animations = false, highContrast = true,
+                clock24h = false,
+            ).toLine(),
         ) as JsonObject
         assertEquals("appearance", full["kind"]!!.jsonPrimitive.content)
         assertEquals("true", full["dark"]!!.jsonPrimitive.content)
@@ -24,6 +27,7 @@ class GuestLinkTest {
         assertEquals(1.15, full["text_scale"]!!.jsonPrimitive.content.toDouble(), 1e-4)
         assertEquals("false", full["animations"]!!.jsonPrimitive.content)
         assertEquals("true", full["high_contrast"]!!.jsonPrimitive.content)
+        assertEquals("false", full["clock_24h"]!!.jsonPrimitive.content)
 
         val some = SelkieJson.parseToJsonElement(Appearance(dark = false).toLine()) as JsonObject
         assertEquals(setOf("kind", "dark"), some.keys)
