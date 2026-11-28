@@ -26,7 +26,7 @@ class LockStateTest {
 
     @Test fun theWatcherFollowsTheScreenAndUnlocking() {
         val sent = mutableListOf<String>()
-        keyguard.setIsKeyguardLocked(false)
+        keyguard.setKeyguardLocked(false)
         power.setIsInteractive(true)
         val w = LockStateWatcher(ctx) { sent += it }
         w.start()
@@ -34,14 +34,14 @@ class LockStateTest {
 
         // The screen goes off and Android locks.
         power.setIsInteractive(false)
-        keyguard.setIsKeyguardLocked(true)
+        keyguard.setKeyguardLocked(true)
         ctx.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
         shadowOf(Looper.getMainLooper()).idle()
         // On again, still at the lock screen; then unlocked.
         power.setIsInteractive(true)
         ctx.sendBroadcast(Intent(Intent.ACTION_SCREEN_ON))
         shadowOf(Looper.getMainLooper()).idle()
-        keyguard.setIsKeyguardLocked(false)
+        keyguard.setKeyguardLocked(false)
         repeat(2) { ctx.sendBroadcast(Intent(Intent.ACTION_USER_PRESENT)) }
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(
