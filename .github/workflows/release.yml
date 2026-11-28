@@ -186,7 +186,9 @@ jobs:
           mvp=$(keytool -list -v -keystore keystore/selkie-mvp.jks -storepass selkie-mvp-insecure -alias selkie-mvp \
             | sed -n 's/^\s*SHA256: //p' | tr -d ':' | tr '[:upper:]' '[:lower:]')
           for apk in app/build/outputs/apk/release/app-release.apk wear/build/outputs/apk/release/wear-release.apk; do
-            cert=$("$apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+            # A rotated APK names its signer "V3.0 Signer:"; an unrotated one "Signer #1".
+            cert=$("$apksigner" verify --print-certs "$apk" \
+              | sed -nE 's/^(V3\.0 Signer: |Signer #1 )certificate SHA-256 digest: //p' | head -1)
             echo "$apk: $cert"
             [ -n "$cert" ] && [ "$cert" != "$mvp" ]
           done
