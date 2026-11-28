@@ -8,7 +8,8 @@
 #  1. openat2-how-test: unit test of the openat2 argument checks
 #     (src/syscall/openat2.h in the patched tree);
 #  2. openat2-resolve natively (the kernel is the reference), then under proot,
-#     with and without --link2symlink (Selkie always passes it), in a rootfs
+#     without and with --link2symlink (Selkie always passes it), also with
+#     PROOT_L2S_DIR as Selkie sets it, in a rootfs
 #     that is not "/" so untranslated paths would fail;
 #  3. given a rootfs with glibc >= 2.43 and GNU tar (Fedora 44 or later), the
 #     tar repro from Selkie #195 under proot --link2symlink.
@@ -35,12 +36,20 @@ echo "== openat2-resolve (native)"
 mkdir "$WORK/native"
 "$WORK/openat2-resolve" "$WORK/native" || rc=1
 
-for l2s in "" "--link2symlink"; do
-  echo "== openat2-resolve (proot ${l2s:-without --link2symlink})"
-  R=$WORK/rootfs${l2s:+-l2s}
+# Selkie also sets PROOT_L2S_DIR, a host directory outside the rootfs. It is bound here at its own
+# path, because link2symlink's files must be reachable from the guest (Selkie #168).
+for mode in plain l2s l2s-dir; do
+  echo "== openat2-resolve (proot, $mode)"
+  R=$WORK/rootfs-$mode
   mkdir -p "$R/proc" "$R/tmp/s"
   cp "$WORK/openat2-resolve" "$R/"
-  "$PROOT" $l2s -w / -r "$R" -b /proc /openat2-resolve /tmp/s --proot || rc=1
+  args=(-w / -r "$R" -b /proc)
+  case $mode in
+    l2s) args+=(--link2symlink) ;;
+    l2s-dir) mkdir -p "$WORK/l2s"; args+=(--link2symlink -b "$WORK/l2s") ;;
+  esac
+  PROOT_L2S_DIR=$([[ $mode == l2s-dir ]] && echo "$WORK/l2s") \
+    "$PROOT" "${args[@]}" /openat2-resolve /tmp/s --proot || rc=1
 done
 
 if [[ -n $ROOTFS ]]; then
