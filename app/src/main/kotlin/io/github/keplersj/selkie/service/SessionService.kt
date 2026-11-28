@@ -20,6 +20,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.termux.terminal.TerminalSession
 import com.termux.terminal.TerminalSessionClient
+import io.github.keplersj.selkie.FilePickerActivity
 import io.github.keplersj.selkie.MainActivity
 import io.github.keplersj.selkie.audio.GuestAudio
 import io.github.keplersj.selkie.engine.AppEntry
@@ -34,6 +35,9 @@ import io.github.keplersj.selkie.display.NativeCompositor
 import io.github.keplersj.selkie.engine.RootShell
 import io.github.keplersj.selkie.engine.SessionChoice
 import io.github.keplersj.selkie.engine.SessionEntry
+import io.github.keplersj.selkie.engine.SessionPick
+import io.github.keplersj.selkie.engine.OnShapeChange
+import io.github.keplersj.selkie.engine.ShapeChange
 import io.github.keplersj.selkie.ui.deviceClassOf
 import io.github.keplersj.selkie.engine.apps
 import io.github.keplersj.selkie.engine.containers
@@ -45,6 +49,7 @@ import io.github.keplersj.selkie.usb.UsbBridge
 import io.github.keplersj.selkie.link.Appearance
 import io.github.keplersj.selkie.link.AppearanceWatcher
 import io.github.keplersj.selkie.link.BatteryWatcher
+import io.github.keplersj.selkie.link.FilePicker
 import io.github.keplersj.selkie.link.GuestLink
 import io.github.keplersj.selkie.link.GuestLinkMessage
 import io.github.keplersj.selkie.link.GuestNotification
@@ -299,6 +304,7 @@ class SessionService : Service() {
             if (outcome is DroidcOutcome.Success) {
                 setRootModeEnabled(this@SessionService, name, false)
                 SessionChoice.forget(prefs, name)
+                ShapeChange.forget(prefs, name)
             }
             onDone((outcome as? DroidcOutcome.Failure)?.error?.message)
             // refreshStatus moves Home to the next listed container when the shown one has gone.
@@ -531,8 +537,9 @@ class SessionService : Service() {
     private var uptimeJob: Job? = null
 
     /**
-     * Keeps each running container's fake `/proc/uptime` current (Selkie#15): Android hides the real
-     * one, and a file written once per launch made `uptime` stand still. Stops when nothing runs.
+     * Keeps each running container's fake `/proc/uptime`, `/proc/vmstat` and `/proc/swaps` current
+     * (Selkie#15): Android hides the real ones, and files written once per launch stood still. Stops
+     * when nothing runs.
      */
     private fun keepUptimeCurrent() {
         if (uptimeJob?.isActive == true) return
@@ -546,7 +553,8 @@ class SessionService : Service() {
                 val envs = containers.map { newEnv(it) }
                 withContext(Dispatchers.IO) {
                     val up = SystemClock.elapsedRealtime() / 1000.0
-                    for (e in envs) GuestFiles.refreshUptime(e, up, cpus)
+                    val host = GuestFiles.hostFacts(cpus)
+                    for (e in envs) GuestFiles.refresh(e, up, cpus, host)
                 }
                 delay(UPTIME_REFRESH_MS)
             }
@@ -692,6 +700,20 @@ class SessionService : Service() {
     private fun formFactor(): String = SessionChoice.formFactor(deviceClassOf(resources.configuration))
 
     /** The session [startDesktop] would start for the selected container on this device. */
+    /** The session that would start for [container] if the device were [formFactor]'s shape. */
+    fun pickFor(container: String, formFactor: String): SessionPick = SessionChoice.read(prefs, container, formFactor)
+
+    /** What to do for [container] when the device changes shape under its desktop. */
+    fun onShapeChange(container: String): OnShapeChange = ShapeChange.read(prefs, container)
+
+    /** The choice for every container, and the containers told to keep their session. */
+    fun shapeChangeChoice(): Pair<OnShapeChange, List<String>> = ShapeChange.read(prefs) to ShapeChange.keptContainers(prefs)
+
+    fun setShapeChange(v: OnShapeChange) = ShapeChange.write(prefs, v)
+
+    /** Keeps [container]'s session from now on when the device changes shape. */
+    fun keepSessionOnShapeChange(container: String) = ShapeChange.keep(prefs, container)
+
     fun chosenSession(): SessionEntry? = _state.value.let {
         SessionChoice.choose(it.graphicalSessions, it.graphical?.id, it.sessionPick)
     }
@@ -739,7 +761,7 @@ class SessionService : Service() {
                     val pick = SessionChoice.read(prefs, env.container, formFactor())
                     val chosen = if (app == null) SessionChoice.choose(spec.sessions, spec.session?.id, pick) else null
                     if (app == null && spec.session?.configured != true && chosen == null) error("This image declares no graphical session. Configure one first.")
-                    _state.update { it.copy(desktopSession = chosen?.title ?: spec.session?.name) }
+                    _state.update { it.copy(desktopSession = chosen?.title ?: spec.session?.name, desktopSessionId = chosen?.id) }
                     // Root mode leaves the files image-owned, which the app-uid proot below can't write to.
                     if (env.useRoot) error(if (app != null) "Apps don't open in root mode yet. Turn root mode off for this container to use them."
                         else "The desktop doesn't run in root mode yet. Turn root mode off for this container to use it.")
@@ -773,7 +795,7 @@ class SessionService : Service() {
                 _keepAwake.value = false
                 stopCompositor()
                 _state.update { it.copy(desktop = DesktopState.Failed(e.message ?: e.toString(), logTail(env)),
-                    desktopContainer = null, desktopSession = null) }
+                    desktopContainer = null, desktopSession = null, desktopSessionId = null) }
                 updateForeground(force = true)
                 stopIdleServices()
                 return@launch
@@ -801,7 +823,7 @@ class SessionService : Service() {
                 _state.update { it.copy(desktop =
                     if (code == 0 || killed) DesktopState.Stopped
                     else DesktopState.Failed("${app?.name ?: "The session"} exited with status $code", logTail(env)),
-                    desktopContainer = null, desktopSession = null, desktopApp = if (code == 0 || killed) null else app) }
+                    desktopContainer = null, desktopSession = null, desktopSessionId = null, desktopApp = if (code == 0 || killed) null else app) }
                 updateForeground(force = true)
                 stopIdleServices()
             }
@@ -836,7 +858,7 @@ class SessionService : Service() {
         }
         stopCompositor()
         pendingApp = null
-        _state.update { it.copy(desktop = DesktopState.Stopped, desktopContainer = null, desktopSession = null, desktopApp = null) }
+        _state.update { it.copy(desktop = DesktopState.Stopped, desktopContainer = null, desktopSession = null, desktopSessionId = null, desktopApp = null) }
         updateForeground(force = true)
         stopIdleServices()
     }
@@ -850,7 +872,7 @@ class SessionService : Service() {
      */
     private fun startLink(b: ProotCommandBuilder, env: EngineEnv): GuestLink {
         val container = env.container
-        val link = GuestLink(b.hostLink(), env.hostLinkLog) { m -> onLinkMessage(container, m) }.apply { start() }
+        val link = GuestLink(b.hostLink(), env.hostLinkLog) { m -> onLinkMessage(container, env.guestRun, m) }.apply { start() }
         scope.launch(Dispatchers.Main) {
             if (appearanceWatcher == null)
                 appearanceWatcher = AppearanceWatcher(this@SessionService) { sendAppearance() }.apply { start() }
@@ -864,7 +886,7 @@ class SessionService : Service() {
 
     private fun linkOf(container: String): GuestLink? = synchronized(services) { services[container]?.link }
 
-    private fun onLinkMessage(container: String, m: GuestLinkMessage) {
+    private fun onLinkMessage(container: String, guestRun: java.io.File, m: GuestLinkMessage) {
         when (m.kind) {
             "ready" -> {
                 // A restarted link knows none of this container's notifications already up, so they can't be acted on.
@@ -886,7 +908,24 @@ class SessionService : Service() {
             }
             "close-notification" -> (m.body["key"] as? kotlinx.serialization.json.JsonPrimitive)?.content
                 ?.let { guestNotifier.cancel(GuestNotification.scopedKey(container, it)) }
+            "file-chooser" -> FilePicker.parse(m.body)?.let { r -> pickFile(container, guestRun, r) }
+            "file-saved" -> scope.launch(Dispatchers.IO) { FilePicker.saved(contentResolver, m.body) }
             else -> AdbRequests.handle(this, container, m) { line -> linkOf(container)?.send(line) }
+        }
+    }
+
+    /** Shows Android's document picker for a desktop dialog; the answer goes back on [container]'s link. */
+    private fun pickFile(container: String, guestRun: java.io.File, r: FilePicker.Request) {
+        val answer = { line: String -> linkOf(container)?.send(line); Unit }
+        if (!FilePicker.begin(guestRun, r, answer)) {
+            answer(FilePicker.errorLine(r.id, "not a directory Selkie writes picks to"))
+            return
+        }
+        scope.launch(Dispatchers.Main) {
+            FilePickerActivity.start(this@SessionService, r.id)
+            // Android may not let a background start through; the dialog shouldn't wait forever on that.
+            delay(PICKER_START_TIMEOUT_MS)
+            FilePicker.abandonUnshown(r.id, "Android didn't show the document picker")
         }
     }
 
@@ -1233,6 +1272,8 @@ class SessionService : Service() {
     }
 
     companion object {
+        /** How long the document picker has to come up before its dialog is answered with an error. */
+        private const val PICKER_START_TIMEOUT_MS = 15_000L
         const val ACTION_STOP = "io.github.keplersj.selkie.STOP"
         const val ACTION_MEDIA = "io.github.keplersj.selkie.MEDIA"
         const val EXTRA_VERB = "verb"

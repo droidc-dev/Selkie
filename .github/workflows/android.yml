@@ -133,6 +133,20 @@ jobs:
         run: find third_party/bin -type f | sort
       - name: Build release APK + unit tests, debug + androidTest APKs
         run: ./gradlew --no-daemon assembleRelease testReleaseUnitTest assembleDebug assembleDebugAndroidTest
+      - name: Check release signing with key rotation (throwaway release key)
+        # Runs .github/scripts/sign-rotated.sh, which release.yml uses on real releases, against a
+        # throwaway key, so a broken rotation fails here and not on the first release (#189).
+        env:
+          SELKIE_KEYSTORE_FILE: ${{ runner.temp }}/throwaway.jks
+          SELKIE_KEYSTORE_PASSWORD: throwaway
+          SELKIE_KEY_ALIAS: throwaway
+          SELKIE_KEY_PASSWORD: throwaway
+        run: |
+          keytool -genkeypair -keystore "$SELKIE_KEYSTORE_FILE" -storetype PKCS12 -alias throwaway \
+            -storepass throwaway -keypass throwaway -keyalg RSA -keysize 2048 -validity 2 -dname CN=throwaway
+          mkdir -p "$RUNNER_TEMP/rotated"
+          cp app/build/outputs/apk/release/app-release.apk wear/build/outputs/apk/release/wear-release.apk "$RUNNER_TEMP/rotated/"
+          .github/scripts/sign-rotated.sh "$RUNNER_TEMP/rotated/app-release.apk" "$RUNNER_TEMP/rotated/wear-release.apk"
       - name: Verify UI screenshots
         # Renders every @Preview with Robolectric and compares it to app/screenshots/ (docs/ui-previews.md).
         # If a change is intended, re-record with recordRoborazziDebug and commit the new PNGs.
@@ -443,7 +457,7 @@ jobs:
             echo "\`selkie-watch-latest.apk\` is the Wear OS remote, signed with the same key. Install it on a watch paired with the phone (it needs Google Play services on both)."
             echo "\`proot-src-*.tar.gz\` is the corresponding source for the bundled proot (GPL-2). \`SHA256SUMS\` covers every asset."
             echo
-            echo "Versioned releases are tagged \`v*\` and signed with Selkie's release key. Android won't install one over this build: switching means uninstalling, which deletes every container."
+            echo "Versioned releases are tagged \`v*\` and signed with Selkie's release key. A release installs over this build and keeps your containers, but this build can't go back over a release."
           } > notes.md
           cat notes.md
       - name: Replace the rolling release
