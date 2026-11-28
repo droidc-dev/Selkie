@@ -23,6 +23,12 @@ data class EngineEnv(
     val timeZone: String = "UTC",
     /** The device's locale as `ll` or `ll_CC` (`en_US`), the base of the guest's `LANG`. Empty: unknown. */
     val locale: String = "",
+    /**
+     * What the device is, for the guest's hostnamed stand-in (`hostnamectl`, GNOME's About page):
+     * systemd's chassis (`tablet`, `handset`, `watch`, `desktop`) and Android's maker and model.
+     * Empty: unknown.
+     */
+    val device: DeviceInfo = DeviceInfo(),
 ) {
     init { require(isValidContainerName(container)) { "invalid container name: $container" } }
 
@@ -204,4 +210,36 @@ object PipeWireServices {
     /** The services value for `containers.droidc.session.services` (JSON argv list). */
     val JSON: String =
         "[${shell(SCRIPT)},${shell(WIREPLUMBER_CONFIG + afterPipeWire("wireplumber"))},${shell(afterPipeWire("pipewire-pulse"))}]"
+}
+
+/** See [EngineEnv.device]. */
+data class DeviceInfo(val chassis: String = "", val vendor: String = "", val model: String = "") {
+    companion object {
+        /**
+         * systemd's chassis for an Android UI mode (`Configuration.UI_MODE_TYPE_*`) and smallest width:
+         * Android's own tablet line is 600dp. TVs, cars and headsets have no systemd chassis.
+         */
+        fun chassisOf(uiModeType: Int, smallestWidthDp: Int): String = when (uiModeType) {
+            UI_MODE_TYPE_NORMAL, UI_MODE_TYPE_UNDEFINED ->
+                if (smallestWidthDp >= TABLET_MIN_WIDTH_DP) "tablet" else "handset"
+            UI_MODE_TYPE_DESK -> "desktop"
+            UI_MODE_TYPE_WATCH -> "watch"
+            else -> ""
+        }
+
+        /** `samsung` reads as `Samsung`, the way GNOME shows a DMI vendor. */
+        fun vendorOf(manufacturer: String): String =
+            clean(manufacturer).replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+
+        /** One printable line, since it ends up in an environment variable and a D-Bus string. */
+        fun clean(v: String): String = v.filter { it >= ' ' && it != '\u007f' }.trim().take(MAX_LENGTH)
+
+        // Configuration's values, here so the JVM unit tests need no framework.
+        private const val UI_MODE_TYPE_UNDEFINED = 0
+        private const val UI_MODE_TYPE_NORMAL = 1
+        private const val UI_MODE_TYPE_DESK = 2
+        private const val UI_MODE_TYPE_WATCH = 6
+        private const val TABLET_MIN_WIDTH_DP = 600
+        private const val MAX_LENGTH = 64
+    }
 }
