@@ -86,6 +86,10 @@ refused, so use the Developer options toggle.
 - Desktop apps and Flatpaks see Android's network as NetworkManager's connectivity: offline, behind a
   sign-in page, or metered (so stores hold big downloads on mobile data). The emulator test reads the
   connectivity back; not yet seen on a device.
+- GNOME turns the screen with the device, dims it to the room's light and blanks it on a call,
+  through an iio-sensor-proxy stand-in fed by Android's accelerometer, light and proximity sensors.
+  Android listens only while something in the guest has claimed a sensor. Unit-tested; not yet
+  seen on a device.
 - The screen stays on while a desktop app asks it to (a playing video), and GNOME's own lock screen
   and idle blank are off, since Android locks the device. Not yet seen on a device.
 - Desktop media controls: the guest's MPRIS players (through `droidc media`) show as an Android
