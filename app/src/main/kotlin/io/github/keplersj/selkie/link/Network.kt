@@ -2,6 +2,7 @@ package io.github.keplersj.selkie.link
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Build
@@ -9,9 +10,9 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /**
- * Android's default network, as `droidc host-link` takes it in a `network` line: GLib's network monitor
- * in the guest (and the NetworkMonitor portal behind it) sees it as NetworkManager's connectivity, so
- * apps notice a lost connection, a sign-in page or a metered network.
+ * Android's default network, as `droidc host-link` takes it in a `network` line: the guest sees it as
+ * NetworkManager's connectivity and one read-only device, so apps notice a lost connection, a sign-in
+ * page or a metered network, and `nmcli` and GNOME's network menu show the device by its own name.
  */
 data class NetworkState(
     val connected: Boolean,
@@ -20,6 +21,8 @@ data class NetworkState(
     val metered: Boolean = false,
     /** `wifi`, `cellular`, `ethernet`, `bluetooth`, `vpn`, or null. */
     val transport: String? = null,
+    /** The default network's interface (`LinkProperties.getInterfaceName()`), such as `wlan0`. */
+    val interfaceName: String? = null,
 ) {
     fun toLine(): String = buildJsonObject {
         put("kind", "network")
@@ -29,6 +32,7 @@ data class NetworkState(
             put("portal", portal)
             put("metered", metered)
             transport?.let { put("transport", it) }
+            interfaceName?.let { put("interface", it) }
         }
     }.toString()
 
@@ -90,11 +94,33 @@ class NetworkWatcher(context: Context, private val onChange: (String) -> Unit) {
         if (line != last) { last = line; onChange(line) }
     }
 
-    private val callback = object : ConnectivityManager.NetworkCallback() {
-        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) =
-            report(NetworkState.from(caps))
+    // The default network's capabilities and interface name arrive in separate callbacks.
+    @Volatile private var caps: NetworkCapabilities? = null
+    @Volatile private var interfaceName: String? = null
 
-        override fun onLost(network: Network) = report(NetworkState.NONE)
+    private fun reportCurrent() {
+        val c = caps ?: return
+        report(NetworkState.from(c).copy(interfaceName = interfaceName))
+    }
+
+    private val callback = object : ConnectivityManager.NetworkCallback() {
+        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+            this@NetworkWatcher.caps = caps
+            // A new default network's name, read now, so its first line already carries it.
+            interfaceName = cm?.getLinkProperties(network)?.interfaceName ?: interfaceName
+            reportCurrent()
+        }
+
+        override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) {
+            interfaceName = lp.interfaceName
+            reportCurrent()
+        }
+
+        override fun onLost(network: Network) {
+            caps = null
+            interfaceName = null
+            report(NetworkState.NONE)
+        }
     }
 
     /** The last line seen, sent again when the guest's link restarts. */
@@ -103,7 +129,10 @@ class NetworkWatcher(context: Context, private val onChange: (String) -> Unit) {
     fun start() {
         val cm = cm ?: return
         // What there is now, before the first callback.
-        last = (cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }?.let(NetworkState::from)
+        val active = cm.activeNetwork
+        caps = active?.let { cm.getNetworkCapabilities(it) }
+        interfaceName = active?.let { cm.getLinkProperties(it) }?.interfaceName
+        last = (caps?.let { NetworkState.from(it).copy(interfaceName = interfaceName) }
             ?: NetworkState.NONE).toLine()
         registered = runCatching { cm.registerDefaultNetworkCallback(callback) }.isSuccess
     }
@@ -112,5 +141,7 @@ class NetworkWatcher(context: Context, private val onChange: (String) -> Unit) {
         if (registered) runCatching { cm?.unregisterNetworkCallback(callback) }
         registered = false
         last = null
+        caps = null
+        interfaceName = null
     }
 }

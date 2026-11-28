@@ -98,5 +98,11 @@ class GuestLinkTest {
         val hotel = NetworkState.of(validated = false, portal = true, notMetered = true, wifi = true)
         assertTrue(hotel.portal)
         assertEquals("""{"kind":"network","connected":false}""", NetworkState.NONE.toLine())
+        // The interface's name goes along, so the guest's device is named like Android's.
+        assertEquals(
+            """{"kind":"network","connected":true,"validated":true,"portal":false,"metered":true,"transport":"cellular","interface":"rmnet_data2"}""",
+            phone.copy(interfaceName = "rmnet_data2").toLine(),
+        )
+        assertFalse("interface" in NetworkState.NONE.copy(interfaceName = "wlan0").toLine())
     }
 }
