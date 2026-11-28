@@ -3,6 +3,7 @@ package io.github.keplersj.selkie.proot
 import android.os.SystemClock
 import android.system.ErrnoException
 import android.system.Os
+import android.system.OsConstants
 import io.github.keplersj.selkie.engine.EngineEnv
 import io.github.keplersj.selkie.engine.ShellSpec
 import java.io.File
@@ -16,25 +17,117 @@ object GuestFiles {
      * `/proc/sys` values Android hides from apps, as a stock 64-bit Linux reports them (#15). bubblewrap
      * reads overflowuid before anything else, libcap sizes capability sets from cap_last_cap, and file
      * watchers, JVMs and databases read the limits. User namespaces are reported off, which is the truth
-     * under Android's seccomp policy and lets tools fail fast.
+     * under Android's seccomp policy and lets tools fail fast. These are the fallbacks: [procSysValues]
+     * replaces the ones the kernel derives from its version, memory or CPU count with what this kernel
+     * would report.
      */
     val PROC_SYS_DEFAULTS: Map<String, String> = linkedMapOf(
         "/proc/sys/kernel/overflowuid" to "65534",
         "/proc/sys/kernel/overflowgid" to "65534",
         "/proc/sys/kernel/pid_max" to "4194304",
+        "/proc/sys/kernel/threads-max" to "126767",
         "/proc/sys/kernel/ngroups_max" to "65536",
         "/proc/sys/kernel/cap_last_cap" to "40",
         "/proc/sys/kernel/unprivileged_userns_clone" to "0",
         "/proc/sys/user/max_user_namespaces" to "0",
         "/proc/sys/fs/file-max" to "9223372036854775807",
+        "/proc/sys/fs/nr_open" to "1048576",
         "/proc/sys/fs/inotify/max_user_watches" to "65536",
+        "/proc/sys/fs/inotify/max_user_instances" to "128",
+        "/proc/sys/fs/inotify/max_queued_events" to "16384",
         "/proc/sys/vm/overcommit_memory" to "0",
+        "/proc/sys/vm/max_map_count" to "65530",
         "/proc/sys/net/core/somaxconn" to "4096",
     )
 
+    /**
+     * Other `/proc` files Android hides (#15). Memory ones are generated from `/proc/meminfo`, which apps
+     * can read: `/proc/swaps` lists the swap (zram) device that meminfo counts, `/proc/vmstat` the page
+     * counts meminfo has, with event counters at 0. No block devices are visible to an app, so
+     * `/proc/diskstats` is empty, and pressure stall information reads as no pressure. `/proc/net` is left
+     * to the netlink work (#14).
+     */
+    val PROC_FILES = listOf("/proc/swaps", "/proc/vmstat", "/proc/diskstats",
+        "/proc/pressure/cpu", "/proc/pressure/memory", "/proc/pressure/io")
+
     /** Entries Android commonly hides from apps; we only fake the ones we cannot read. */
     val FAKE_PROC_ENTRIES = listOf("/proc/stat", "/proc/version", "/proc/loadavg", "/proc/uptime") +
-        PROC_SYS_DEFAULTS.keys + listOf("/proc/sys/kernel/osrelease", "/proc/sys/kernel/hostname")
+        PROC_SYS_DEFAULTS.keys + listOf("/proc/sys/kernel/osrelease", "/proc/sys/kernel/hostname") + PROC_FILES
+
+    /** Fakes that change while the guest runs, rewritten by [refresh]. */
+    val REFRESHED_ENTRIES = listOf("/proc/uptime", "/proc/vmstat", "/proc/swaps")
+
+    /**
+     * What the host shows an app that the fakes are derived from: `/proc/meminfo` (in kB), the page size,
+     * the CPU count and our own pid. Empty [meminfo] means it could not be read; the defaults apply then.
+     */
+    data class Host(
+        val meminfo: Map<String, Long> = emptyMap(),
+        val pageSize: Long = 4096,
+        val cpus: Int = 1,
+        val pid: Int = 0,
+    ) {
+        val memTotalBytes: Long? get() = meminfo["MemTotal"]?.times(1024)
+    }
+
+    fun parseMeminfo(text: String): Map<String, Long> = buildMap {
+        for (line in text.lines()) {
+            val key = line.substringBefore(':', "").trim()
+            val kb = line.substringAfter(':', "").trim().removeSuffix("kB").trim().toLongOrNull()
+            if (key.isNotEmpty() && kb != null) put(key, kb)
+        }
+    }
+
+    fun hostFacts(cpus: Int = Runtime.getRuntime().availableProcessors()): Host = Host(
+        meminfo = try { parseMeminfo(File("/proc/meminfo").readText()) } catch (_: Exception) { emptyMap() },
+        pageSize = try { Os.sysconf(OsConstants._SC_PAGESIZE).takeIf { it > 0 } ?: 4096L } catch (_: Exception) { 4096L },
+        cpus = cpus,
+        pid = try { Os.getpid() } catch (_: Exception) { 0 },
+    )
+
+    /** True when [release] (e.g. `6.6.102-android15-8`) is at least [major].[minor]; unknown counts as new. */
+    fun kernelAtLeast(release: String, major: Int, minor: Int): Boolean {
+        val m = Regex("""^(\d+)\.(\d+)""").find(release) ?: return true
+        val (a, b) = m.destructured
+        return a.toInt() > major || (a.toInt() == major && b.toInt() >= minor)
+    }
+
+    /**
+     * The `/proc/sys` values this kernel would report, by the kernel's own rules where they depend on its
+     * version, memory or CPU count, and [PROC_SYS_DEFAULTS] otherwise. A cap_last_cap above the kernel's
+     * makes libcap ask for capabilities it does not have, so it follows the version that added them.
+     */
+    fun procSysValues(release: String, host: Host): Map<String, String> {
+        val out = LinkedHashMap(PROC_SYS_DEFAULTS)
+        out["/proc/sys/kernel/cap_last_cap"] = when {
+            kernelAtLeast(release, 5, 9) -> 40 // CAP_CHECKPOINT_RESTORE
+            kernelAtLeast(release, 5, 8) -> 39 // CAP_PERFMON, CAP_BPF
+            kernelAtLeast(release, 3, 16) -> 37 // CAP_AUDIT_READ
+            else -> 36
+        }.toString()
+        // net.core.somaxconn went from 128 to 4096 in 5.4.
+        out["/proc/sys/net/core/somaxconn"] = if (kernelAtLeast(release, 5, 4)) "4096" else "128"
+        // pid_max: 32768, or 1024 per CPU, up to the 64-bit limit; never below a pid we can see.
+        val pidMax = maxOf(32768, 1024 * host.cpus).coerceAtMost(PID_MAX_LIMIT)
+        out["/proc/sys/kernel/pid_max"] = (if (host.pid >= pidMax) PID_MAX_LIMIT else pidMax).toString()
+        val mem = host.memTotalBytes
+        // inotify watches: 4% of memory over the cost of a watch, between 8192 and 1M, since 5.11; 8192 before.
+        out["/proc/sys/fs/inotify/max_user_watches"] = when {
+            !kernelAtLeast(release, 5, 11) -> 8192L
+            mem != null -> (mem / 25 / INOTIFY_WATCH_COST).coerceIn(8192L, 1048576L)
+            else -> 65536L
+        }.toString()
+        if (mem != null) {
+            // fs.file-max: a tenth of memory in kB, at least NR_FILE.
+            out["/proc/sys/fs/file-max"] = maxOf(mem / 1024 / 10, 8192L).toString()
+            // kernel.threads-max: memory over 8 kernel stacks (16 KiB on arm64 and x86-64).
+            out["/proc/sys/kernel/threads-max"] = (mem / (16384L * 8)).coerceIn(20L, 0x3fffffffL).toString()
+        }
+        return out
+    }
+
+    private const val PID_MAX_LIMIT = 4194304
+    private const val INOTIFY_WATCH_COST = 1080L
 
     /** The host kernel's `uname` release and version, which `/proc/version` must agree with (#10). */
     data class Kernel(val release: String, val version: String)
@@ -49,6 +142,7 @@ object GuestFiles {
         cpus: Int = Runtime.getRuntime().availableProcessors(),
         chmod: (File, Int) -> Unit = { f, mode -> Os.chmod(f.path, mode) },
         kernel: () -> Kernel = { hostKernel() },
+        host: () -> Host = { hostFacts(cpus) },
     ): Map<String, File> {
         listOf(env.guestTmp, env.guestRun, env.guestShm, env.guestCgroup, env.guestGenerated, env.prootTmp,
             env.prootL2s)
@@ -74,10 +168,12 @@ object GuestFiles {
 
         val out = linkedMapOf<String, File>()
         val k by lazy { try { kernel() } catch (_: Exception) { Kernel("", "") } }
+        val h by lazy { try { host() } catch (_: Exception) { Host(cpus = cpus) } }
+        val sys by lazy { procSysValues(k.release, h) }
         for (guest in FAKE_PROC_ENTRIES) {
             if (readable(guest)) continue
             val f = fakeProcFile(env, guest)
-            f.writeText(fakeProcContent(guest, uptimeSeconds, cpus, env.hostname, k))
+            f.writeText(fakeProcContent(guest, uptimeSeconds, cpus, env.hostname, k, sys, h))
             out[guest] = f
         }
         return out
@@ -88,11 +184,23 @@ object GuestFiles {
         File(env.guestGenerated, "proc" + guest.removePrefix("/proc").replace('/', '_'))
 
     /**
-     * Rewrites a container's fake `/proc/uptime`, if it has one, so it advances while sessions run (#15).
-     * Binds read the host file on every open, but procps keeps the file open and seeks back to 0, so it
-     * is rewritten in place. Uptime only grows, so the new text is never shorter and a reader never sees
-     * a stale tail.
+     * Rewrites a container's fakes that change over time ([REFRESHED_ENTRIES]), those it has, so `uptime`,
+     * `vmstat` and `swapon --show` follow the device while sessions run (#15). Binds read the host file on
+     * every open, but procps keeps the file open and seeks back to 0, so each is rewritten in place.
      */
+    fun refresh(env: EngineEnv, uptimeSeconds: Double, cpus: Int, host: Host = Host(cpus = cpus)) {
+        for (guest in REFRESHED_ENTRIES) {
+            val f = fakeProcFile(env, guest)
+            if (!f.isFile) continue
+            if (guest != "/proc/uptime" && host.meminfo.isEmpty()) continue
+            val bytes = fakeProcContent(guest, uptimeSeconds, cpus, host = host).toByteArray()
+            try {
+                java.io.RandomAccessFile(f, "rw").use { it.seek(0); it.write(bytes); it.setLength(bytes.size.toLong()) }
+            } catch (_: Exception) {}
+        }
+    }
+
+    /** Rewrites only the fake `/proc/uptime`; see [refresh]. Uptime only grows, so readers never see a stale tail. */
     fun refreshUptime(env: EngineEnv, uptimeSeconds: Double, cpus: Int) {
         val f = fakeProcFile(env, "/proc/uptime")
         if (!f.isFile) return
@@ -210,6 +318,8 @@ object GuestFiles {
         cpus: Int,
         hostname: String = "selkie",
         kernel: Kernel = Kernel("", ""),
+        sys: Map<String, String> = PROC_SYS_DEFAULTS,
+        host: Host = Host(cpus = cpus),
     ): String = when (guest) {
         "/proc/uptime" -> "%.2f %.2f\n".format(java.util.Locale.ROOT, uptime, uptime * cpus * 0.9)
         "/proc/loadavg" -> "0.10 0.10 0.10 1/200 1000\n"
@@ -218,7 +328,12 @@ object GuestFiles {
             else "Linux version ${kernel.release} (selkie@android) ${kernel.version}\n"
         "/proc/sys/kernel/osrelease" -> kernel.release + "\n"
         "/proc/sys/kernel/hostname" -> hostname + "\n"
-        in PROC_SYS_DEFAULTS -> PROC_SYS_DEFAULTS.getValue(guest) + "\n"
+        in PROC_SYS_DEFAULTS -> (sys[guest] ?: PROC_SYS_DEFAULTS.getValue(guest)) + "\n"
+        "/proc/swaps" -> swaps(host.meminfo)
+        "/proc/vmstat" -> vmstat(host.meminfo, host.pageSize)
+        "/proc/diskstats" -> ""
+        "/proc/pressure/cpu", "/proc/pressure/memory", "/proc/pressure/io" ->
+            "some avg10=0.00 avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n"
         "/proc/stat" -> buildString {
             val jiffies = (uptime * 100).toLong()
             append("cpu  ${jiffies / 10} 0 ${jiffies / 20} ${jiffies * cpus} 0 0 0 0 0 0\n")
@@ -227,6 +342,47 @@ object GuestFiles {
             append("processes ${jiffies / 5}\nprocs_running 1\nprocs_blocked 0\n")
         }
         else -> ""
+    }
+
+    /**
+     * `/proc/swaps` for the swap meminfo counts. Android's swap is zram; the device name is the usual one,
+     * as apps cannot see which it is.
+     */
+    fun swaps(meminfo: Map<String, Long>): String = buildString {
+        append("Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n")
+        val total = meminfo["SwapTotal"] ?: 0L
+        if (total > 0) {
+            val used = (total - (meminfo["SwapFree"] ?: total)).coerceAtLeast(0)
+            append("/dev/block/zram0                        partition\t$total\t\t$used\t\t-2\n")
+        }
+    }
+
+    /** `/proc/vmstat` page counts from meminfo (kB over the page size); event counters stay 0. */
+    fun vmstat(meminfo: Map<String, Long>, pageSize: Long): String {
+        val kbPerPage = (pageSize / 1024).coerceAtLeast(1)
+        fun pages(vararg keys: String) = keys.sumOf { meminfo[it] ?: 0L } / kbPerPage
+        val rows = linkedMapOf(
+            "nr_free_pages" to pages("MemFree"),
+            "nr_inactive_anon" to pages("Inactive(anon)"),
+            "nr_active_anon" to pages("Active(anon)"),
+            "nr_inactive_file" to pages("Inactive(file)"),
+            "nr_active_file" to pages("Active(file)"),
+            "nr_unevictable" to pages("Unevictable"),
+            "nr_mlock" to pages("Mlocked"),
+            "nr_anon_pages" to pages("AnonPages"),
+            "nr_mapped" to pages("Mapped"),
+            "nr_file_pages" to pages("Cached", "Buffers"),
+            "nr_dirty" to pages("Dirty"),
+            "nr_writeback" to pages("Writeback"),
+            "nr_shmem" to pages("Shmem"),
+            "nr_slab_reclaimable" to pages("SReclaimable"),
+            "nr_slab_unreclaimable" to pages("SUnreclaim"),
+            "nr_page_table_pages" to pages("PageTables"),
+            "nr_kernel_stack" to (meminfo["KernelStack"] ?: 0L),
+            "pgpgin" to 0L, "pgpgout" to 0L, "pswpin" to 0L, "pswpout" to 0L,
+            "pgfault" to 0L, "pgmajfault" to 0L,
+        )
+        return rows.entries.joinToString("\n", postfix = "\n") { "${it.key} ${it.value}" }
     }
 
     private fun canRead(path: String): Boolean = try {
