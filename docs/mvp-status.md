@@ -89,6 +89,10 @@ refused, so use the Developer options toggle.
 - The guest knows what device it runs on: `hostnamectl` and GNOME's About page show the chassis
   (tablet, phone, watch) and Android's maker and model, through droidc's hostnamed stand-in.
   Unit-tested; not yet seen on a device.
+- GNOME turns the screen with the device, dims it to the room's light and blanks it on a call,
+  through an iio-sensor-proxy stand-in fed by Android's accelerometer, light and proximity sensors.
+  Android listens only while something in the guest has claimed a sensor. Unit-tested; not yet
+  seen on a device.
 - The screen stays on while a desktop app asks it to (a playing video), and GNOME's own lock screen
   and idle blank are off, since Android locks the device. Not yet seen on a device.
 - Desktop media controls: the guest's MPRIS players (through `droidc media`) show as an Android

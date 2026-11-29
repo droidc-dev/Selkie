@@ -58,6 +58,8 @@ import io.github.keplersj.selkie.link.GuestLinkMessage
 import io.github.keplersj.selkie.link.GuestNotification
 import io.github.keplersj.selkie.link.GuestNotifier
 import io.github.keplersj.selkie.link.NetworkWatcher
+import io.github.keplersj.selkie.link.SensorWatcher
+import io.github.keplersj.selkie.link.SensorsWanted
 import io.github.keplersj.selkie.link.OpenUri
 import io.github.keplersj.selkie.engine.status
 import io.github.keplersj.selkie.media.GuestMedia
@@ -668,6 +670,8 @@ class SessionService : Service() {
     /** Hands the guest the USB devices Android granted (fastboot, adb). */
     private var usbBridge: UsbBridge? = null
     private var networkWatcher: NetworkWatcher? = null
+    /** Android's sensors, listened to only while something in a guest reads them. */
+    private var sensorWatcher: SensorWatcher? = null
     private var desktopJob: Job? = null
 
     /** The running compositor, for the view that shows it. */
@@ -892,6 +896,8 @@ class SessionService : Service() {
                 doNotDisturbWatcher = DoNotDisturbWatcher(this@SessionService) { line -> sendToLinks(line) }.apply { start() }
             if (networkWatcher == null)
                 networkWatcher = NetworkWatcher(this@SessionService) { line -> sendToLinks(line) }.apply { start() }
+            if (sensorWatcher == null)
+                sensorWatcher = SensorWatcher(this@SessionService) { line -> sendToLinks(line) }
         }
         return link
     }
@@ -903,6 +909,8 @@ class SessionService : Service() {
             "ready" -> {
                 // A restarted link knows none of this container's notifications already up, so they can't be acted on.
                 guestNotifier.cancelContainer(container)
+                // A restarted link's sensor stand-in has no claimants yet.
+                scope.launch(Dispatchers.Main) { sensorWatcher?.want(container, SensorsWanted()) }
                 linkOf(container)?.let { l ->
                     l.send(Appearance.read(this).toLine())
                     // Android locks and blanks the device; GNOME's own lock would be a second one.
@@ -912,6 +920,7 @@ class SessionService : Service() {
                     lockStateWatcher?.current?.let { l.send(it) }
                     doNotDisturbWatcher?.current?.let { l.send(it) }
                     networkWatcher?.current?.let { l.send(it) }
+                    sensorWatcher?.let { l.send(it.current) }
                 }
             }
             "keep-awake" -> _keepAwake.value = m.body["on"]?.jsonPrimitive?.booleanOrNull == true
@@ -924,6 +933,9 @@ class SessionService : Service() {
             "close-notification" -> (m.body["key"] as? kotlinx.serialization.json.JsonPrimitive)?.content
                 ?.let { guestNotifier.cancel(GuestNotification.scopedKey(container, it)) }
             "file-chooser" -> FilePicker.parse(m.body)?.let { r -> pickFile(container, guestRun, r) }
+            "sensors-wanted" -> SensorsWanted.parse(m.body).let { w ->
+                scope.launch(Dispatchers.Main) { sensorWatcher?.want(container, w) }
+            }
             "file-saved" -> scope.launch(Dispatchers.IO) { FilePicker.saved(contentResolver, m.body) }
             else -> AdbRequests.handle(this, container, m) { line -> linkOf(container)?.send(line) }
         }
@@ -1125,7 +1137,7 @@ class SessionService : Service() {
         stopLinkWatchersIfIdle()
     }
 
-    /** Stops following Android's look, battery, battery saver, lock, Do Not Disturb and network once no container's host-link runs. */
+    /** Stops following Android's look, battery, battery saver, lock, Do Not Disturb, network and sensors once no container's host-link runs. */
     private fun stopLinkWatchersIfIdle() {
         if (synchronized(services) { services.isEmpty() })
             scope.launch(Dispatchers.Main) {
@@ -1135,6 +1147,7 @@ class SessionService : Service() {
                 lockStateWatcher?.stop(); lockStateWatcher = null
                 doNotDisturbWatcher?.stop(); doNotDisturbWatcher = null
                 networkWatcher?.stop(); networkWatcher = null
+                sensorWatcher?.stop(); sensorWatcher = null
             }
     }
 
@@ -1142,6 +1155,7 @@ class SessionService : Service() {
     private fun stopServices(s: ContainerServices, wait: Boolean) {
         s.link?.stop()
         guestNotifier.cancelContainer(s.container)
+        scope.launch(Dispatchers.Main) { sensorWatcher?.want(s.container, SensorsWanted()) }
         val procs = listOfNotNull(s.keeper, s.spawner?.process)
         procs.forEach { it.destroy() }
         val reap = { procs.forEach { if (!it.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) it.destroyForcibly() } }
