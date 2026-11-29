@@ -694,8 +694,7 @@ class DesktopE2ETest {
         org.junit.Assume.assumeTrue("runs only with -e scale tablet|phone", form != null)
         val s = service()
         ensureBluefin(s)
-        // TEMPORARY (#204): Mutter's screen-cast debug log, to see why its stream stops after a scale change.
-        configure(s, "screencast", """["env","MUTTER_DEBUG=screen-cast","gnome-shell","--headless"]""",
+        configure(s, "screencast", """["gnome-shell","--headless"]""",
             PipeWireServices.JSON, "GNOME")
         val density = ctx.resources.displayMetrics.density
         val want = io.github.keplersj.selkie.display.DisplayScale.forDensity(density).toDouble()
