@@ -36,8 +36,46 @@ data class TunedVariant(
     val ready: Boolean get() = ref != null
 }
 
-/** Another bootc image Selkie knows by name. [signed] is false where droidc can't verify its signature. */
-data class KnownImage(val id: String, val title: String, val ref: String, val chips: List<String>, val signed: Boolean)
+/** The CPU architectures droidc runs on, by their OCI-ish names in droidc's `platform` output. */
+object Arch {
+    const val AARCH64 = "aarch64"
+    const val X86_64 = "x86_64"
+    val ALL = setOf(AARCH64, X86_64)
+
+    /** The architecture of the first ABI droidc can run on, from `Build.SUPPORTED_ABIS`; null if none. */
+    fun of(abis: List<String>): String? = abis.firstNotNullOfOrNull {
+        when (it) {
+            "arm64-v8a" -> AARCH64
+            "x86_64" -> X86_64
+            else -> null
+        }
+    }
+}
+
+/**
+ * Another bootc image Selkie knows by name. [signed] is false where droidc can't verify its signature. [arches] are
+ * the architectures it was seen to boot on, and [fits] the devices it suits, as [TunedVariant.fits].
+ */
+data class KnownImage(
+    val id: String,
+    val title: String,
+    val ref: String,
+    val chips: List<String>,
+    val signed: Boolean,
+    val arches: Set<String> = Arch.ALL,
+    val fits: Set<DeviceClass> = emptySet(),
+)
+
+/** Pocketblue, Fedora Atomic for phones and tablets: `quay.io/pocketblue/<device>-<desktop>:<Fedora release>`. */
+object Pocketblue {
+    const val REGISTRY = "quay.io/pocketblue"
+    const val RELEASE = "45"
+}
+
+/** TunaOS: `ghcr.io/tuna-os/<flavor>:<desktop>`, Albacore on AlmaLinux and Bonito on Fedora. */
+object TunaOs {
+    const val REGISTRY = "ghcr.io/tuna-os"
+}
 
 /** What the picker has chosen. */
 sealed interface ImageSelection {
@@ -69,6 +107,47 @@ object ImageCatalog {
         KnownImage("centos", "CentOS Stream 10", Images.CENTOS, listOf("Terminal only", "Unsigned", "Not tuned"), signed = false),
     )
 
+    // Distros Selkie features, each checked under droidc on the architectures listed (droidc's measure-images
+    // workflow). Pocketblue (quay.io/pocketblue) publishes Fedora Atomic images for phones and tablets, arm64
+    // only, signed with a key droidc trusts by default; droidc runs only their userspace, so the Xiaomi Pad 5
+    // build serves any arm64 device. TunaOS (ghcr.io/tuna-os) publishes AlmaLinux (Albacore) and Fedora (Bonito)
+    // desktops, signed with cosign v3 bundles that droidc can't check yet (droidc-dev/droidc#186): Unsigned.
+    val featured: List<KnownImage> = listOf(
+        pocketblue("gnome", "GNOME", "gnome-desktop", "GNOME desktop", large),
+        pocketblue("gnome-mobile", "GNOME Mobile", "gnome-mobile", "GNOME Mobile", handheld),
+        pocketblue("phosh", "Phosh", "phosh", "Phosh", handheld),
+        pocketblue("plasma-mobile", "Plasma Mobile", "plasma-mobile", "Plasma Mobile", handheld),
+        tunaOs("bonito", "gnome", "Bonito GNOME", "GNOME desktop", Arch.ALL),
+        tunaOs("albacore", "gnome", "Albacore GNOME", "GNOME desktop", setOf(Arch.X86_64)),
+        tunaOs("albacore", "kde", "Albacore KDE", "Plasma desktop", setOf(Arch.AARCH64)),
+    )
+
+    private val large get() = setOf(DeviceClass.Foldable, DeviceClass.Tablet, DeviceClass.Desktop)
+    private val handheld get() = setOf(DeviceClass.Phone, DeviceClass.Foldable)
+
+    private fun pocketblue(id: String, name: String, desktop: String, chip: String, fits: Set<DeviceClass>) =
+        KnownImage(
+            "pocketblue-$id", "Pocketblue $name", "${Pocketblue.REGISTRY}/xiaomi-nabu-$desktop:${Pocketblue.RELEASE}",
+            listOf(chip, "Signed", "Not tuned"), signed = true, arches = setOf(Arch.AARCH64), fits = fits,
+        )
+
+    private fun tunaOs(flavor: String, desktop: String, name: String, chip: String, arches: Set<String>) = KnownImage(
+        "tunaos-$flavor-$desktop", "TunaOS $name", "${TunaOs.REGISTRY}/$flavor:$desktop",
+        listOf(chip, "Unsigned", "Not tuned"), signed = false, arches = arches, fits = large,
+    )
+
+    /** Every image Selkie lists by name. */
+    val listed: List<KnownImage> get() = known + featured
+
+    /**
+     * The featured distros for this device: the ones that run on [arch] (all of them when it's unknown), those
+     * that fit [device] first.
+     */
+    fun featuredFor(device: DeviceClass, arch: String?, images: List<KnownImage> = featured): List<KnownImage> {
+        val runs = images.filter { arch == null || arch in it.arches }
+        return runs.filter { device in it.fits } + runs.filter { device !in it.fits }
+    }
+
     /**
      * The picker's order: variants that fit this device, then ones for any device, then the other ready ones,
      * then the ones still to come.
@@ -95,7 +174,7 @@ object ImageCatalog {
     fun selectionFor(ref: String?, device: DeviceClass, variants: List<TunedVariant> = tuned): ImageSelection {
         if (ref.isNullOrBlank()) return defaultSelection(device, variants)
         variants.firstOrNull { it.ref == ref }?.let { return ImageSelection.Tuned(it.name) }
-        known.firstOrNull { it.ref == ref }?.let { return ImageSelection.Known(it.id) }
+        listed.firstOrNull { it.ref == ref }?.let { return ImageSelection.Known(it.id) }
         return ImageSelection.Custom
     }
 
@@ -119,7 +198,8 @@ object ImageCatalog {
     fun resolve(selection: ImageSelection, customRef: String, variants: List<TunedVariant> = tuned): Resolved? = when (selection) {
         is ImageSelection.Tuned -> variants.firstOrNull { it.name == selection.name && it.ready }
             ?.let { Resolved(it.name, it.ref!!, it.signed) }
-        is ImageSelection.Known -> known.firstOrNull { it.id == selection.id }?.let { Resolved(it.title, it.ref, it.signed) }
+        is ImageSelection.Known -> listed.firstOrNull { it.id == selection.id }
+            ?.let { Resolved(it.title, it.ref, it.signed) }
         ImageSelection.Custom -> customRef.trim().takeIf { isPlausibleRef(it) }
             ?.let { Resolved(it.substringAfterLast('/').ifEmpty { it }, it, signed = true) }
     }

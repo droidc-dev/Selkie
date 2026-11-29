@@ -220,7 +220,7 @@ private fun PreselectNote(preselected: ImageSelection, variants: List<TunedVaria
 fun imageTitle(ref: String?, variants: List<TunedVariant> = ImageCatalog.tuned): String = when {
     ref == null -> "No image"
     else -> variants.firstOrNull { it.ref == ref }?.name
-        ?: ImageCatalog.known.firstOrNull { it.ref == ref }?.title
+        ?: ImageCatalog.listed.firstOrNull { it.ref == ref }?.title
         ?: ref.substringAfterLast('/')
 }
 

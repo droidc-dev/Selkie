@@ -108,4 +108,52 @@ class ImageCatalogTest {
             assertTrue(ImageCatalog.resolve(ImageSelection.Tuned(name), "")!!.signed)
         }
     }
+
+    @Test fun archFromAbis() {
+        assertEquals(Arch.AARCH64, Arch.of(listOf("arm64-v8a", "armeabi-v7a", "armeabi")))
+        assertEquals(Arch.X86_64, Arch.of(listOf("x86_64", "x86", "arm64-v8a")))
+        assertNull(Arch.of(listOf("armeabi-v7a")))
+    }
+
+    @Test fun featuredDistrosFollowTheDevicesArchitecture() {
+        val arm = ImageCatalog.featuredFor(DeviceClass.Tablet, Arch.AARCH64).map { it.id }
+        assertTrue("pocketblue-gnome" in arm)
+        assertTrue("tunaos-bonito-gnome" in arm)
+        assertFalse("tunaos-albacore-gnome" in arm)
+        val x86 = ImageCatalog.featuredFor(DeviceClass.Tablet, Arch.X86_64).map { it.id }
+        assertEquals(listOf("tunaos-bonito-gnome", "tunaos-albacore-gnome"), x86)
+        assertEquals(ImageCatalog.featured.size, ImageCatalog.featuredFor(DeviceClass.Tablet, null).size)
+    }
+
+    @Test fun featuredDistrosThatFitTheDeviceComeFirst() {
+        val phone = ImageCatalog.featuredFor(DeviceClass.Phone, Arch.AARCH64).map { it.id }
+        assertEquals(
+            listOf("pocketblue-gnome-mobile", "pocketblue-phosh", "pocketblue-plasma-mobile"),
+            phone.take(3),
+        )
+        val tablet = ImageCatalog.featuredFor(DeviceClass.Tablet, Arch.AARCH64).map { it.id }
+        assertEquals("pocketblue-gnome", tablet.first())
+    }
+
+    @Test fun pocketblueIsSignedAndTunaOsIsNot() {
+        for (k in ImageCatalog.featured) {
+            assertEquals(k.id, k.ref.startsWith("quay.io/pocketblue/"), k.signed)
+            assertEquals(k.id, k.signed, "Signed" in k.chips)
+            assertEquals(k.id, !k.signed, "Unsigned" in k.chips)
+        }
+        assertEquals("quay.io/pocketblue/xiaomi-nabu-phosh:45",
+            ImageCatalog.resolve(ImageSelection.Known("pocketblue-phosh"), "")?.ref)
+        assertFalse(ImageCatalog.resolve(ImageSelection.Known("tunaos-bonito-gnome"), "")!!.signed)
+    }
+
+    @Test fun featuredDistrosAreListedButNeverPreselected() {
+        assertEquals(ImageSelection.Known("tunaos-albacore-kde"),
+            ImageCatalog.selectionFor("ghcr.io/tuna-os/albacore:kde", DeviceClass.Tablet))
+        assertTrue(Images.isKnown("quay.io/pocketblue/xiaomi-nabu-gnome-desktop:45"))
+        assertFalse(Images.isKnown("quay.io/pocketblue/xiaomi-nabu-gnome-desktop:44"))
+        for (d in DeviceClass.entries) {
+            val sel = ImageCatalog.defaultSelection(d)
+            assertTrue(ImageCatalog.featured.none { ImageSelection.Known(it.id) == sel })
+        }
+    }
 }

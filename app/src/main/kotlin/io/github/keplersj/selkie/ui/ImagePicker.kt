@@ -1,6 +1,7 @@
 package io.github.keplersj.selkie.ui
 
 import android.content.res.Configuration
+import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -54,7 +55,8 @@ fun deviceClassForWidth(widthDp: Int): DeviceClass = when {
 }
 
 /**
- * The image picker: droidc-tuned Pinniped OS variants, other bootc images Selkie knows, and any other address. The
+ * The image picker: droidc-tuned Pinniped OS variants, the featured distros that run on this device's [arch], other
+ * bootc images Selkie knows, and any other address. The
  * cards are one radio group, so TalkBack reads each as "radio button, selected/not selected, n of m".
  */
 @Composable
@@ -66,6 +68,7 @@ fun ImagePicker(
     modifier: Modifier = Modifier,
     device: DeviceClass = currentDeviceClass(),
     variants: List<TunedVariant> = ImageCatalog.tuned,
+    arch: String? = Arch.of(Build.SUPPORTED_ABIS.toList()),
 ) {
     val cols = ImageCatalog.columns(device)
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -90,14 +93,22 @@ fun ImagePicker(
             )
         }
 
-        SectionTitle("Other bootc images", Modifier.padding(top = 8.dp))
-        Grid(cols, ImageCatalog.known) { k ->
-            PickerCard(
-                title = k.title, subtitle = k.ref, mono = true, selected = selection == ImageSelection.Known(k.id),
-                enabled = true, onClick = { onSelect(ImageSelection.Known(k.id)) },
-                chips = { for (c in k.chips) StatusChip(c, tone = if (c == "Unsigned") ChipTone.Bad else ChipTone.Neutral) },
-            )
+        val featured = ImageCatalog.featuredFor(device, arch)
+        if (featured.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().padding(top = 8.dp, start = 4.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SectionTitle("Featured distros", Modifier.padding(end = 8.dp))
+                Spacer(Modifier.weight(1f))
+                Text("Pocketblue and TunaOS", style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Grid(cols, featured) { k -> KnownCard(k, selection, onSelect, fits = device in k.fits) }
         }
+
+        SectionTitle("Other bootc images", Modifier.padding(top = 8.dp))
+        Grid(cols, ImageCatalog.known) { k -> KnownCard(k, selection, onSelect, fits = false) }
 
         SectionTitle("Any other image", Modifier.padding(top = 8.dp))
         val customSelected = selection == ImageSelection.Custom
@@ -122,6 +133,18 @@ fun ImagePicker(
             )
         }
     }
+}
+
+@Composable
+private fun KnownCard(k: KnownImage, selection: ImageSelection, onSelect: (ImageSelection) -> Unit, fits: Boolean) {
+    PickerCard(
+        title = k.title, subtitle = k.ref, mono = true, selected = selection == ImageSelection.Known(k.id),
+        enabled = true, onClick = { onSelect(ImageSelection.Known(k.id)) },
+        chips = {
+            if (fits) StatusChip("Fits this device", tone = ChipTone.Ok)
+            for (c in k.chips) StatusChip(c, tone = if (c == "Unsigned") ChipTone.Bad else ChipTone.Neutral)
+        },
+    )
 }
 
 @Composable
