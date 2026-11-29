@@ -419,7 +419,8 @@ fun PhantomUnverifiedPreview() = PreviewFrame {
 @PhonePreviews
 @Composable
 fun AboutPreview() = PreviewFrame {
-    AboutContent(droidc = "droidc 0.4.2 (3e1c9ab)", proot = "proot 5.4.0-selkie.2",
+    AboutContent(version = "0.1.0-mvp.1", selkieCommit = "d2bb4a4", droidcRef = "95fa9c3",
+        droidc = "droidc 0.4.2 (3e1c9ab)", proot = "proot 5.4.0-selkie.2",
         platform = """{"os":"android","arch":"aarch64","kernel":"6.6.30","page_size":4096}""",
         onOpenSource = noop, onBack = noop)
 }
