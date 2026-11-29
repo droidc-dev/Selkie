@@ -25,5 +25,6 @@ object Images {
     const val BLUEFIN = "ghcr.io/projectbluefin/bluefin-lts:stable"
     const val CENTOS = "quay.io/centos-bootc/centos-bootc:stream10"
     fun isBluefin(ref: String?) = ref?.startsWith("ghcr.io/projectbluefin/bluefin-lts") == true
-    fun isKnown(ref: String?) = ref == BLUEFIN || ref == CENTOS
+    /** Whether Selkie lists [ref] by name, so the picker has already said whether it's signed. */
+    fun isKnown(ref: String?) = ref != null && ImageCatalog.listed.any { it.ref == ref }
 }
