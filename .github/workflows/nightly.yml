@@ -112,12 +112,13 @@ jobs:
       - name: cargo fuzz run ${{ matrix.target }}
         run: |
           cd native/selkie-compositor
-          cargo +nightly fuzz run "$TARGET" "fuzz/corpus/$TARGET" -- \
+          cargo +nightly fuzz run "$TARGET" "fuzz/corpus/$TARGET" --target "$(rustc +nightly -vV | sed -n 's/^host: //p')" -- \
             -max_total_time="$FUZZ_SECONDS" -rss_limit_mb=2048 -timeout=10
       - name: Minimize the corpus
         if: success()
         working-directory: native/selkie-compositor
-        run: cargo +nightly fuzz cmin "$TARGET" "fuzz/corpus/$TARGET"
+        run: |
+          cargo +nightly fuzz cmin "$TARGET" "fuzz/corpus/$TARGET" --target "$(rustc +nightly -vV | sed -n 's/^host: //p')"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: success()
         with:
@@ -164,7 +165,7 @@ jobs:
           while read -r target; do
             [ -n "$target" ] || continue
             title="Nightly fuzz crash: compositor $target"
-            body=$(printf 'The nightly fuzz job for `%s` failed.\n\nRun: %s\n\nIf it found a crash, the input is the run artifact `fuzz-crash-%s`; reproduce it in native/selkie-compositor with `cargo +nightly fuzz run %s <input>`. If there is no such artifact, the target failed to build or run.\n' \
+            body=$(printf "The nightly fuzz job for \`%s\` failed.\n\nRun: %s\n\nIf it found a crash, the input is the run artifact \`fuzz-crash-%s\`; reproduce it in native/selkie-compositor with \`cargo +nightly fuzz run %s <input> --target \"\$(rustc +nightly -vV | sed -n 's/^host: //p')\"\`. If there is no such artifact, the target failed to build or run.\n" \
               "$target" "$RUN_URL" "$target" "$target")
             num=$(gh issue list -R "$REPO" --state open --label nightly --search "\"$title\" in:title" \
               --json number,title --jq ".[] | select(.title == \"$title\") | .number" | head -1)
