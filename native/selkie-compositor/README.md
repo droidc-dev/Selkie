@@ -10,7 +10,8 @@ Clients are either a nested session compositor (KWin, cosmic-comp, gamescope, we
 "Graphical session".
 
 Supported: `wl_compositor`, `wl_subcompositor` (accepted, not composited), `wl_shm` (argb8888,
-xrgb8888), `wl_output`, `wl_seat` (pointer, keyboard with a bundled US keymap, touch), `xdg_wm_base`
+xrgb8888), `wl_output`, `wl_seat` (pointer, keyboard with a bundled US keymap or one built from the platform's
+hardware keyboard layout by `keymap::build` and `Command::Keymap`, touch), `xdg_wm_base`
 (toplevels full screen at the view size; popups are dismissed), `wl_data_device_manager` (text
 selection shared with the platform through `ClipboardSink` and `Command::Clipboard`; drag and drop
 is cancelled), `zwp_text_input_manager_v3` (the focused field's state goes to `TextInputSink`, the

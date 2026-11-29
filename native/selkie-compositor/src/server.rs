@@ -42,8 +42,6 @@ use wayland_server::{
 mod clipboard;
 mod text_input;
 
-const KEYMAP: &str = include_str!("us.xkb");
-
 /// Commands from the platform side to the compositor thread.
 pub enum Command {
     /// Output size in pixels (the Android view); toplevels are reconfigured to it.
@@ -61,6 +59,8 @@ pub enum Command {
     TextInputSink(Option<Box<dyn TextInputSink>>),
     /// Composed text from the platform's input method, for the focused text field.
     TextInput(TextInputUpdate),
+    /// The keyboard layout to follow (`None`: the bundled US one), sent to every keyboard.
+    Keymap(Option<crate::keymap::Layout>),
     Stop,
 }
 
@@ -235,6 +235,7 @@ fn run(
                 Command::Clipboard(t) => state.platform_clipboard(t),
                 Command::TextInputSink(s) => state.set_text_input_sink(s),
                 Command::TextInput(u) => state.text_input_update(u),
+                Command::Keymap(l) => state.set_keymap(l),
             }
         }
         state.update_stats();
@@ -370,6 +371,9 @@ pub struct State {
     outputs: Vec<wl_output::WlOutput>,
     pointers: Vec<wl_pointer::WlPointer>,
     keyboards: Vec<wl_keyboard::WlKeyboard>,
+    /// The keymap sent to keyboards, and whether its Right Alt is AltGr (Mod5).
+    keymap: Arc<str>,
+    altgr: bool,
     touches: Vec<wl_touch::WlTouch>,
     /// Surface of the shown toplevel.
     focus: Option<ObjectId>,
@@ -426,6 +430,8 @@ impl State {
             outputs: Vec::new(),
             pointers: Vec::new(),
             keyboards: Vec::new(),
+            keymap: crate::keymap::US.into(),
+            altgr: false,
             touches: Vec::new(),
             focus: None,
             pointer_inside: false,
@@ -811,14 +817,37 @@ impl State {
         }
     }
 
-    /// Tracks the modifier masks of the bundled keymap (Shift, Lock, Control, Mod1 = Alt,
-    /// Mod4 = Super). Returns whether they changed.
+    /// Follows a platform keyboard layout, or the bundled US one, and sends the keymap to every
+    /// keyboard. Held modifiers are released, since they may sit on other keys now.
+    fn set_keymap(&mut self, layout: Option<crate::keymap::Layout>) {
+        let (keymap, altgr): (Arc<str>, bool) = match &layout {
+            Some(l) => (crate::keymap::build(l).into(), l.has_altgr()),
+            None => (crate::keymap::US.into(), false),
+        };
+        if keymap == self.keymap {
+            return;
+        }
+        self.keymap = keymap;
+        self.altgr = altgr;
+        self.mods_depressed = 0;
+        let serial = self.next_serial();
+        for k in &self.keyboards {
+            if let Some((fd, size)) = keymap_fd(&self.keymap) {
+                k.keymap(wl_keyboard::KeymapFormat::XkbV1, fd.as_fd(), size);
+            }
+            k.modifiers(serial, 0, 0, self.mods_locked, 0);
+        }
+    }
+
+    /// Tracks the modifier masks of the keymap (Shift, Lock, Control, Mod1 = Alt, Mod4 = Super,
+    /// and Mod5 = AltGr when Right Alt is AltGr). Returns whether they changed.
     fn update_mods(&mut self, code: u32, pressed: bool) -> bool {
         let mask = match code {
-            42 | 54 => 1,    // KEY_LEFTSHIFT, KEY_RIGHTSHIFT
-            29 | 97 => 4,    // KEY_LEFTCTRL, KEY_RIGHTCTRL
-            56 | 100 => 8,   // KEY_LEFTALT, KEY_RIGHTALT
-            125 | 126 => 64, // KEY_LEFTMETA, KEY_RIGHTMETA
+            42 | 54 => 1,                                     // KEY_LEFTSHIFT, KEY_RIGHTSHIFT
+            29 | 97 => 4,                                     // KEY_LEFTCTRL, KEY_RIGHTCTRL
+            crate::keymap::KEY_RIGHTALT if self.altgr => 128, // AltGr: ISO_Level3_Shift, Mod5
+            56 | 100 => 8,                                    // KEY_LEFTALT, KEY_RIGHTALT
+            125 | 126 => 64,                                  // KEY_LEFTMETA, KEY_RIGHTMETA
             58 => {
                 // KEY_CAPSLOCK toggles Lock on press.
                 if pressed {
@@ -1396,9 +1425,9 @@ fn send_output(o: &wl_output::WlOutput, width: u32, height: u32, scale: i32) {
 }
 
 /// The keymap as a sealed memfd (with the trailing NUL the protocol expects).
-fn keymap_fd() -> Option<(OwnedFd, u32)> {
+fn keymap_fd(keymap: &str) -> Option<(OwnedFd, u32)> {
     let fd = rustix::fs::memfd_create("selkie-keymap", rustix::fs::MemfdFlags::CLOEXEC).ok()?;
-    let mut data = KEYMAP.as_bytes().to_vec();
+    let mut data = keymap.as_bytes().to_vec();
     data.push(0);
     let mut off = 0;
     while off < data.len() {
@@ -1840,7 +1869,7 @@ impl Dispatch<wl_seat::WlSeat, ()> for State {
             wl_seat::Request::GetPointer { id } => st.pointers.push(di.init(id, ())),
             wl_seat::Request::GetKeyboard { id } => {
                 let k = di.init(id, ());
-                if let Some((fd, size)) = keymap_fd() {
+                if let Some((fd, size)) = keymap_fd(&st.keymap) {
                     k.keymap(wl_keyboard::KeymapFormat::XkbV1, fd.as_fd(), size);
                 }
                 if k.version() >= 4 {

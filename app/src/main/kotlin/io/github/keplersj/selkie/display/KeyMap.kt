@@ -4,7 +4,7 @@ import android.view.KeyEvent
 
 /**
  * Android key codes and characters to Linux evdev key codes, which is what Wayland clients receive
- * (with the compositor's US keymap). Hardware keyboards report the evdev code as the scan code; soft
+ * (with the compositor's US keymap, or the physical keyboard's layout: see [HardwareLayout]). Hardware keyboards report the evdev code as the scan code; soft
  * keyboards and `adb input` don't, so their key codes and committed text are mapped here.
  */
 object KeyMap {
@@ -36,6 +36,9 @@ object KeyMap {
         for (i in 0 until 10) put(KeyEvent.KEYCODE_F1 + i, 59 + i)
         put(KeyEvent.KEYCODE_F11, 87); put(KeyEvent.KEYCODE_F12, 88)
     }
+
+    /** Each Android key code this maps, with its evdev code. */
+    fun entries(): Set<Map.Entry<Int, Int>> = keyCodes.entries
 
     /** evdev code for a key event, or null if unknown. */
     fun evdev(keyCode: Int, scanCode: Int = 0): Int? = keyCodes[keyCode] ?: scanCode.takeIf { it > 0 }

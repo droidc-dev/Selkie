@@ -13,6 +13,7 @@ crate-type = ["cdylib", "rlib"]
 wayland-server = "0.31"
 wayland-protocols = { version = "0.32", features = ["server", "staging", "unstable"] }
 rustix = { version = "1", features = ["fs", "mm", "event", "pipe", "net"] }
+xkeysym = "0.2"
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
