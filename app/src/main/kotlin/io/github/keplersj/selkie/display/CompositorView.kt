@@ -1,6 +1,7 @@
 package io.github.keplersj.selkie.display
 
 import android.annotation.SuppressLint
+import android.content.ClipboardManager
 import android.content.Context
 import android.text.InputType
 import android.view.InputDevice
@@ -14,7 +15,7 @@ import android.view.inputmethod.InputConnection
 
 /**
  * Shows the compositor's output and sends it touch, mouse and keyboard input (view pixels; the
- * compositor maps them onto the shown client).
+ * compositor maps them onto the shown client), and Android's clipboard text (see [GuestClipboard]).
  */
 @SuppressLint("ViewConstructor")
 class CompositorView(context: Context, private val compositor: () -> NativeCompositor?) :
@@ -28,6 +29,33 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
 
     private var size: Pair<Int, Int>? = null
 
+    private val clips = context.getSystemService(ClipboardManager::class.java)
+    private val offers = GuestClipboard.Offers()
+    private val clipChanged = ClipboardManager.OnPrimaryClipChangedListener {
+        if (hasWindowFocus()) offerClipboard()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        clips?.addPrimaryClipChangedListener(clipChanged)
+    }
+
+    override fun onDetachedFromWindow() {
+        clips?.removePrimaryClipChangedListener(clipChanged)
+        super.onDetachedFromWindow()
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (hasWindowFocus) offerClipboard()
+    }
+
+    /** Offers Android's clip to guest apps, if it is new to this compositor. */
+    fun offerClipboard() {
+        val c = compositor() ?: return
+        if (offers.wants(c, clips?.primaryClipDescription)) c.setClipboard(GuestClipboard.read(context))
+    }
+
     override fun surfaceCreated(h: SurfaceHolder) {}
     override fun surfaceChanged(h: SurfaceHolder, format: Int, width: Int, height: Int) {
         size = width to height
@@ -36,6 +64,7 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
 
     /** Hands the current surface to the compositor; for a compositor started after the surface existed. */
     fun attach() {
+        if (hasWindowFocus()) offerClipboard()
         val (w, h) = size ?: return
         if (holder.surface?.isValid == true) compositor()?.setSurface(holder.surface, w, h)
     }

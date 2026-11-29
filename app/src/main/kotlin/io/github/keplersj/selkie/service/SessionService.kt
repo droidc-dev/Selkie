@@ -31,6 +31,7 @@ import io.github.keplersj.selkie.engine.DroidcOutcome
 import io.github.keplersj.selkie.engine.EngineEnv
 import io.github.keplersj.selkie.engine.ErrorKind
 import io.github.keplersj.selkie.display.DisplayScale
+import io.github.keplersj.selkie.display.GuestClipboard
 import io.github.keplersj.selkie.display.NativeCompositor
 import io.github.keplersj.selkie.engine.RootShell
 import io.github.keplersj.selkie.engine.SessionChoice
@@ -789,7 +790,11 @@ class SessionService : Service() {
                     if (compositor != null && compositorAppMode != appMode) stopCompositor()
                     compositor = compositor ?: (if (appMode)
                         NativeCompositor.startApp(env.waylandSocket, width, height, DisplayScale.of(this@SessionService))
-                    else NativeCompositor.start(env.waylandSocket, width, height)).also { compositorAppMode = appMode }
+                    else NativeCompositor.start(env.waylandSocket, width, height)).also {
+                        compositorAppMode = appMode
+                        // What guest apps copy becomes Android's clip; CompositorView offers Android's back.
+                        it.setClipboardListener(GuestClipboard.writer(this@SessionService))
+                    }
                     val pb = ProcessBuilder(inv.argv).redirectErrorStream(true)
                         .redirectOutput(env.desktopLog)
                     pb.environment().apply { clear(); putAll(inv.env) }

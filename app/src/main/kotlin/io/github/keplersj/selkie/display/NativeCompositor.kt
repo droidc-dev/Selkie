@@ -17,6 +17,21 @@ class NativeCompositor private constructor(@Volatile private var handle: Long) {
         if (handle != 0L) nativeInput(handle, kind, code, pressed, x, y)
     }
 
+    /** Text a guest app copies goes to [listener], on a compositor thread; null stops it. */
+    fun setClipboardListener(listener: ClipboardListener?) {
+        if (handle != 0L) nativeSetClipboardListener(handle, listener)
+    }
+
+    /** Offers Android's clipboard [text] to guest apps as the selection (null: it has no text). */
+    fun setClipboard(text: String?) {
+        if (handle != 0L) nativeSetClipboard(handle, text)
+    }
+
+    /** Called with the text a guest app copies (from the compositor's threads, over JNI). */
+    fun interface ClipboardListener {
+        fun copied(text: String)
+    }
+
     /** JSON: clients, toplevels, commits, presented, output, frame {width, height, hash, sampled_colors}. */
     fun stats(): String = if (handle != 0L) nativeStats(handle) else "null"
 
@@ -59,6 +74,8 @@ class NativeCompositor private constructor(@Volatile private var handle: Long) {
         @JvmStatic private external fun nativeStartApp(socket: String, width: Int, height: Int, scale: Float): Long
         @JvmStatic private external fun nativeSetSurface(handle: Long, surface: android.view.Surface?, width: Int, height: Int)
         @JvmStatic private external fun nativeInput(handle: Long, kind: Int, code: Int, pressed: Boolean, x: Float, y: Float)
+        @JvmStatic private external fun nativeSetClipboardListener(handle: Long, listener: ClipboardListener?)
+        @JvmStatic private external fun nativeSetClipboard(handle: Long, text: String?)
         @JvmStatic private external fun nativeStats(handle: Long): String
         @JvmStatic private external fun nativeStop(handle: Long)
     }

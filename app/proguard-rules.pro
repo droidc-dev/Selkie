@@ -11,3 +11,8 @@
 # Jetpack XR: the XR extensions are provided by the headset's system image, not bundled with the app.
 -dontwarn android.extensions.xr.**
 -dontwarn com.android.extensions.xr.**
+# The compositor calls ClipboardListener.copied over JNI, by name.
+-keep interface io.github.keplersj.selkie.display.NativeCompositor$ClipboardListener { *; }
+-keepclassmembers class * implements io.github.keplersj.selkie.display.NativeCompositor$ClipboardListener {
+    void copied(java.lang.String);
+}
