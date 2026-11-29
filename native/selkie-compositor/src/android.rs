@@ -1,7 +1,9 @@
 //! JNI entry points for `io.github.keplersj.selkie.display.NativeCompositor` and the
 //! `ANativeWindow` frame sink.
 
-use crate::{server, ClipboardSink, Frame, FrameSink, Input};
+use crate::{
+    server, ClipboardSink, Frame, FrameSink, Input, TextInputSink, TextInputState, TextInputUpdate,
+};
 use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
 use jni::sys::{jboolean, jfloat, jint, jlong, jstring, JNI_TRUE};
 use jni::JNIEnv;
@@ -316,6 +318,117 @@ pub extern "system" fn Java_io_github_keplersj_selkie_display_NativeCompositor_n
         }
     };
     h.send(server::Command::Clipboard(text));
+}
+
+struct JavaTextInput {
+    vm: jni::JavaVM,
+    listener: GlobalRef,
+}
+
+impl TextInputSink for JavaTextInput {
+    fn changed(&mut self, state: Option<TextInputState>) {
+        // The compositor thread: attached once, for its lifetime.
+        let Ok(mut env) = self.vm.attach_current_thread_permanently() else {
+            return;
+        };
+        let st = state.as_ref();
+        let surrounding = st.and_then(|s| s.surrounding.as_ref());
+        let text = match surrounding {
+            Some(s) => match env.new_string(&s.text) {
+                Ok(t) => JObject::from(t),
+                Err(_) => return,
+            },
+            None => JObject::null(),
+        };
+        let rect = match st.and_then(|s| s.cursor_rect) {
+            Some(r) => match env.new_int_array(4) {
+                Ok(a) => {
+                    if env.set_int_array_region(&a, 0, &r).is_err() {
+                        return;
+                    }
+                    JObject::from(a)
+                }
+                Err(_) => return,
+            },
+            None => JObject::null(),
+        };
+        let int = |v: usize| v.min(i32::MAX as usize) as jint;
+        let r = env.call_method(
+            self.listener.as_obj(),
+            "changed",
+            "(ZLjava/lang/String;IIII[I)V",
+            &[
+                JValue::Bool(st.is_some() as jboolean),
+                JValue::Object(&text),
+                JValue::Int(surrounding.map_or(0, |s| int(s.cursor))),
+                JValue::Int(surrounding.map_or(0, |s| int(s.anchor))),
+                JValue::Int(st.map_or(0, |s| s.hint as jint)),
+                JValue::Int(st.map_or(0, |s| s.purpose as jint)),
+                JValue::Object(&rect),
+            ],
+        );
+        if r.is_err() && env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+        }
+        let _ = env.delete_local_ref(text);
+        let _ = env.delete_local_ref(rect);
+    }
+}
+
+/// `listener` (a `NativeCompositor.TextInputListener`, or null to stop) hears the focused guest
+/// text field's state, on the compositor thread.
+#[no_mangle]
+pub extern "system" fn Java_io_github_keplersj_selkie_display_NativeCompositor_nativeSetTextInputListener<
+    'l,
+>(
+    env: JNIEnv<'l>,
+    _: JClass<'l>,
+    h: jlong,
+    listener: JObject<'l>,
+) {
+    let Some(h) = handle(h) else { return };
+    if listener.is_null() {
+        h.send(server::Command::TextInputSink(None));
+        return;
+    }
+    let (Ok(vm), Ok(listener)) = (env.get_java_vm(), env.new_global_ref(&listener)) else {
+        return;
+    };
+    h.send(server::Command::TextInputSink(Some(Box::new(
+        JavaTextInput { vm, listener },
+    ))));
+}
+
+/// An input method update for the focused guest text field (lengths in UTF-16 code units; null
+/// strings: none).
+#[no_mangle]
+pub extern "system" fn Java_io_github_keplersj_selkie_display_NativeCompositor_nativeTextInput<
+    'l,
+>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    h: jlong,
+    delete_before: jint,
+    delete_after: jint,
+    commit: JString<'l>,
+    preedit: JString<'l>,
+) {
+    let Some(h) = handle(h) else { return };
+    let mut get = |s: &JString<'l>| -> Option<String> {
+        if s.is_null() {
+            None
+        } else {
+            env.get_string(s).ok().map(Into::into)
+        }
+    };
+    let commit = get(&commit);
+    let preedit = get(&preedit);
+    h.send(server::Command::TextInput(TextInputUpdate {
+        delete_before: delete_before.max(0) as usize,
+        delete_after: delete_after.max(0) as usize,
+        commit,
+        preedit,
+    }));
 }
 
 #[no_mangle]

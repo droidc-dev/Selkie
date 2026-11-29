@@ -32,6 +32,25 @@ class NativeCompositor private constructor(@Volatile private var handle: Long) {
         fun copied(text: String)
     }
 
+    /** The focused guest text field's state goes to [listener], on the compositor thread; null stops it. */
+    fun setTextInputListener(listener: TextInputListener?) {
+        if (handle != 0L) nativeSetTextInputListener(handle, listener)
+    }
+
+    /** Sends the keyboard's [update] to the focused guest text field. */
+    fun textInput(update: GuestTextInput.Update) {
+        if (handle != 0L) nativeTextInput(handle, update.deleteBefore, update.deleteAfter, update.commit, update.preedit)
+    }
+
+    /**
+     * Called with the focused guest text field's state (over JNI, on the compositor thread): [active]
+     * false when no guest field wants input. [text] is null when the guest sent none; [cursor] and
+     * [anchor] are UTF-16 offsets into it; [rect] is the cursor in view pixels (x, y, width, height).
+     */
+    fun interface TextInputListener {
+        fun changed(active: Boolean, text: String?, cursor: Int, anchor: Int, hint: Int, purpose: Int, rect: IntArray?)
+    }
+
     /** JSON: clients, toplevels, commits, presented, output, frame {width, height, hash, sampled_colors}. */
     fun stats(): String = if (handle != 0L) nativeStats(handle) else "null"
 
@@ -76,6 +95,14 @@ class NativeCompositor private constructor(@Volatile private var handle: Long) {
         @JvmStatic private external fun nativeInput(handle: Long, kind: Int, code: Int, pressed: Boolean, x: Float, y: Float)
         @JvmStatic private external fun nativeSetClipboardListener(handle: Long, listener: ClipboardListener?)
         @JvmStatic private external fun nativeSetClipboard(handle: Long, text: String?)
+        @JvmStatic private external fun nativeSetTextInputListener(handle: Long, listener: TextInputListener?)
+        @JvmStatic private external fun nativeTextInput(
+            handle: Long,
+            deleteBefore: Int,
+            deleteAfter: Int,
+            commit: String?,
+            preedit: String?,
+        )
         @JvmStatic private external fun nativeStats(handle: Long): String
         @JvmStatic private external fun nativeStop(handle: Long)
     }
