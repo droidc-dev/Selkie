@@ -17,6 +17,17 @@ val appVersionCode = Regex("""(\d+)\.(\d+)\.(\d+)""").matchEntire(appVersion)?.d
 // is (0.1.0-mvp.1+g455770d). It is SemVer build metadata: versionCode ignores it.
 val buildMetadata = (findProperty("selkie.buildMetadata") as String?)?.takeIf { it.isNotBlank() }
 val appVersionName = if (buildMetadata != null) "$appVersion+$buildMetadata" else appVersion
+val selkieCommit = System.getenv("GITHUB_SHA")?.takeIf { it.matches(Regex("[0-9a-fA-F]{7,64}")) }?.take(7)
+    ?: runCatching {
+        providers.exec {
+            commandLine("git", "rev-parse", "--short", "HEAD")
+            isIgnoreExitValue = true
+        }.standardOutput.asText.get().trim().takeIf { it.matches(Regex("[0-9a-fA-F]{4,64}")) }
+    }.getOrNull()
+    ?: "unknown"
+val droidcRef = providers.fileContents(rootProject.layout.projectDirectory.file("droidc.ref")).asText.get().trim().take(7)
+fun buildConfigString(value: String) = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"")
+    .replace("\n", "\\n").replace("\r", "\\r") + "\""
 // A private release key that only the release workflow has (from the GitHub environment `release`).
 // Without it, release builds keep the public MVP test key in keystore/, as debug and CI builds always do.
 val releaseKeystore: String? = System.getenv("SELKIE_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
@@ -80,6 +91,8 @@ android {
         versionName = appVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += abis }
+        buildConfigField("String", "SELKIE_COMMIT", buildConfigString(selkieCommit))
+        buildConfigField("String", "DROIDC_REF", buildConfigString(droidcRef))
         buildConfigField("String", "PROOT_SOURCE_URL",
             "\"https://github.com/keplersj/Selkie/releases/tag/v$appVersion\"")
     }
