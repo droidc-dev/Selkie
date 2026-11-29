@@ -69,7 +69,7 @@ fun DesktopScreen(service: SessionService, onTerminal: () -> Unit = {}, onBack: 
     if (immersive) ImmersiveMode()
     val keepAwake by service.keepAwake.collectAsState()
     KeepScreenOn(keepAwake)
-    VisibleGuestSource(service, state.desktopContainer, surfaceExists)
+    VisibleGuestSource(service, state.desktopContainer, surfaceExists && desktop is DesktopState.Running)
 
     val controls = remember { DesktopControlsState() }
     var stopping by remember { mutableStateOf(false) }

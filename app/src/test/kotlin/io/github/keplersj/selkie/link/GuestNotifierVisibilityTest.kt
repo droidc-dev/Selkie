@@ -34,6 +34,7 @@ class GuestNotifierVisibilityTest {
         assertEquals(GuestNotification.CHANNEL_URGENT, silent.channelId)
 
         screenOn = false
+        notifier.cancel(n.key)
         notifier.show(n)
         val alerting = manager.activeNotifications.single().notification
         assertNotEquals(NotificationCompat.GROUP_ALERT_SUMMARY, alerting.groupAlertBehavior)
@@ -42,10 +43,12 @@ class GuestNotifierVisibilityTest {
 
         screenOn = true
         visibility.hide(desktop)
+        notifier.cancel(n.key)
         notifier.show(n)
         assertNotEquals(NotificationCompat.GROUP_ALERT_SUMMARY, manager.activeNotifications.single().notification.groupAlertBehavior)
 
         visibility.show(desktop, "aurora")
+        notifier.cancel(n.key)
         notifier.show(n)
         assertNotEquals(NotificationCompat.GROUP_ALERT_SUMMARY, manager.activeNotifications.single().notification.groupAlertBehavior)
     }
