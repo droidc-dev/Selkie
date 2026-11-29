@@ -93,6 +93,20 @@ class SharedStorageTest {
         assertNotNull(SharedStorage.problem(Bind("/storage/emulated/0/a", "/"), vols))
         assertNotNull(SharedStorage.problem(Bind("/storage/emulated/0/a", "/mnt/a:b"), vols))
         assertNotNull(SharedStorage.problem(Bind("/storage/emulated/0/a", "/etc"), vols))
+        assertNotNull(SharedStorage.problem(Bind("/storage/emulated/0/a", "/run/media/selkie"), vols))
+        assertNull(SharedStorage.problem(Bind("/storage/emulated/0/a", "/run/media/selkie/Projects"), vols))
+    }
+
+    @Test fun aBindInsideOrOverAnotherIsLeftOut() {
+        val s = StorageSettings(extra = listOf(
+            Bind("/storage/emulated/0/a", "/run/media/selkie/Internal/a"),
+            Bind("/storage/emulated/0/b", "/mnt/b"),
+            Bind("/storage/emulated/0/c", "/mnt/b/c"),
+            Bind("/storage/emulated/0/d", "/mnt"),
+            Bind("/storage/emulated/0/e", "/mnt/bee"),
+        ))
+        val l = SharedStorage.layout(s, listOf(internal), "selkie", granted = true)
+        assertEquals(listOf("/run/media/selkie/Internal", "/mnt/b", "/mnt/bee"), l.binds.map { it.guest })
     }
 
     @Test fun paths() {

@@ -89,6 +89,8 @@ object SharedStorage {
                 "The Android folder must be on internal storage or a mounted card"
             !isCleanPath(guest) -> "The Linux path must be a full path, like /mnt/projects"
             guest in RESERVED || UNDER_RESERVED.any { guest.startsWith(it) } -> "$guest is the Linux system's own"
+            guest.startsWith("/run/media/") && '/' !in guest.removePrefix("/run/media/") ->
+                "$guest holds the drives; use a folder in it, or one like /mnt/projects"
             else -> null
         }
     }
@@ -119,12 +121,16 @@ object SharedStorage {
         for (b in settings.extra) {
             if (problem(b, volumes) != null) continue
             val guest = b.guest.trimEnd('/')
-            if (binds.any { it.guest == guest }) continue
+            // One bind inside or over another would hide one of them, so the first one made keeps its place.
+            if (binds.any { overlaps(it.guest, guest) }) continue
             binds += Bind(b.host, guest)
             shown += LineVolume(guest.substringAfterLast('/'), guest, primary = false, removable = false)
         }
         return StorageLayout(binds, line(shown, dirs))
     }
+
+    /** Whether one of two guest paths is the other or lies inside it. */
+    private fun overlaps(a: String, b: String): Boolean = a == b || a.startsWith("$b/") || b.startsWith("$a/")
 
     data class LineVolume(val label: String, val path: String, val primary: Boolean, val removable: Boolean)
 
