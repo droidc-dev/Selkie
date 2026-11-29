@@ -150,7 +150,7 @@ fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
 
 impl State {
     /// The surface with keyboard focus (the shown toplevel, or in app mode a grabbing popup).
-    fn kb_surface(&self) -> Option<wl_surface::WlSurface> {
+    pub(super) fn kb_surface(&self) -> Option<wl_surface::WlSurface> {
         let id = if self.app.is_some() {
             self.kb_focus.as_ref()
         } else {
