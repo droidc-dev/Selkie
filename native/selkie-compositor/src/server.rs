@@ -13,7 +13,7 @@
 //! click outside a grabbing popup dismisses it.
 
 use crate::scene::{self, Layer, Positioner, Rect};
-use crate::{ClipboardSink, Frame, FrameSink, Input, Stats};
+use crate::{ClipboardSink, Frame, FrameSink, Input, Stats, TextInputSink, TextInputUpdate};
 use std::collections::HashMap;
 use std::os::fd::{AsFd, OwnedFd};
 use std::path::Path;
@@ -23,6 +23,7 @@ use std::time::Instant;
 use wayland_protocols::wp::fractional_scale::v1::server::{
     wp_fractional_scale_manager_v1, wp_fractional_scale_v1,
 };
+use wayland_protocols::wp::text_input::zv3::server::zwp_text_input_manager_v3;
 use wayland_protocols::wp::viewporter::server::{wp_viewport, wp_viewporter};
 use wayland_protocols::xdg::shell::server::{
     xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base,
@@ -39,6 +40,7 @@ use wayland_server::{
 };
 
 mod clipboard;
+mod text_input;
 
 const KEYMAP: &str = include_str!("us.xkb");
 
@@ -55,6 +57,10 @@ pub enum Command {
     ClipboardSink(Option<Box<dyn ClipboardSink>>),
     /// The platform clipboard's text, offered to clients as the selection (`None`: it has no text).
     Clipboard(Option<String>),
+    /// Where the focused text field's state goes (Android's keyboard); `None` stops sending it.
+    TextInputSink(Option<Box<dyn TextInputSink>>),
+    /// Composed text from the platform's input method, for the focused text field.
+    TextInput(TextInputUpdate),
     Stop,
 }
 
@@ -176,6 +182,7 @@ fn run(
     dh.create_global::<State, wl_seat::WlSeat, ()>(7, ());
     dh.create_global::<State, xdg_wm_base::XdgWmBase, ()>(5, ());
     dh.create_global::<State, wl_data_device_manager::WlDataDeviceManager, ()>(3, ());
+    dh.create_global::<State, zwp_text_input_manager_v3::ZwpTextInputManagerV3, ()>(1, ());
     if app.is_some() {
         dh.create_global::<State, wp_viewporter::WpViewporter, ()>(1, ());
         dh.create_global::<State, wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1, ()>(
@@ -226,6 +233,8 @@ fn run(
                 Command::Input(i) => state.input(i),
                 Command::ClipboardSink(s) => state.set_clipboard_sink(s),
                 Command::Clipboard(t) => state.platform_clipboard(t),
+                Command::TextInputSink(s) => state.set_text_input_sink(s),
+                Command::TextInput(u) => state.text_input_update(u),
             }
         }
         state.update_stats();
@@ -393,6 +402,7 @@ pub struct State {
     /// For creating `wl_data_offer`s (set once the display exists).
     dh: Option<DisplayHandle>,
     clipboard: clipboard::Clipboard,
+    text_inputs: text_input::TextInputs,
 }
 
 impl State {
@@ -437,6 +447,7 @@ impl State {
             pointer_pos: (0.0, 0.0),
             dh: None,
             clipboard: clipboard::Clipboard::default(),
+            text_inputs: text_input::TextInputs::default(),
         }
     }
 
@@ -600,7 +611,7 @@ impl State {
             .and_then(|s| s.resource.clone())
     }
 
-    fn same_client<R: Resource>(r: &R, s: &wl_surface::WlSurface) -> bool {
+    pub(super) fn same_client<R: Resource>(r: &R, s: &wl_surface::WlSurface) -> bool {
         matches!((r.client(), s.client()), (Some(a), Some(b)) if a.id() == b.id())
     }
 
@@ -635,6 +646,7 @@ impl State {
         self.frame = None;
         // wl_data_device: the selection comes before wl_keyboard.enter.
         self.offer_selection();
+        self.text_input_focus();
         if let Some(new) = self.focused_surface() {
             let serial = self.next_serial();
             for k in self
@@ -949,7 +961,7 @@ impl State {
     }
 
     /// Where `id`'s surface origin is, in logical output coordinates.
-    fn surface_origin(&self, id: &ObjectId) -> (i32, i32) {
+    pub(super) fn surface_origin(&self, id: &ObjectId) -> (i32, i32) {
         let (x, y) = self.geometry_origin(id, 0);
         let (gx, gy) = self
             .surfaces
@@ -1051,6 +1063,7 @@ impl State {
         }
         self.kb_focus = want;
         self.offer_selection();
+        self.text_input_focus();
         if let Some(new) = res(self, &self.kb_focus) {
             let serial = self.next_serial();
             for k in self
@@ -1517,6 +1530,7 @@ impl Dispatch<wl_surface::WlSurface, ()> for State {
             st.update_kb_focus();
             st.recompose();
         }
+        st.text_input_focus();
     }
 }
 

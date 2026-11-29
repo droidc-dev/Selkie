@@ -13,7 +13,8 @@ Supported: `wl_compositor`, `wl_subcompositor` (accepted, not composited), `wl_s
 xrgb8888), `wl_output`, `wl_seat` (pointer, keyboard with a bundled US keymap, touch), `xdg_wm_base`
 (toplevels full screen at the view size; popups are dismissed), `wl_data_device_manager` (text
 selection shared with the platform through `ClipboardSink` and `Command::Clipboard`; drag and drop
-is cancelled).
+is cancelled), `zwp_text_input_manager_v3` (the focused field's state goes to `TextInputSink`, the
+platform's input method answers with `Command::TextInput`).
 One toplevel is shown at a time: the most recently mapped. Buffers are copied on commit and released
 at once; frame callbacks complete after the frame is on screen, so clients pause while the app has no
 surface.

@@ -92,6 +92,59 @@ impl ClipboardSink for MemoryClipboard {
     }
 }
 
+/// What the focused guest text field (zwp_text_input_v3) asks of the input method. Offsets are in
+/// UTF-16 code units, as Android counts them.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TextInputState {
+    /// The text around the cursor (the client may send only part of a long text), with the cursor
+    /// and the other end of the selection; equal when nothing is selected.
+    pub surrounding: Option<Surrounding>,
+    /// `zwp_text_input_v3.content_hint` bits (completion 0x1, spellcheck 0x2, auto_capitalization
+    /// 0x4, hidden_text 0x40, sensitive_data 0x80, multiline 0x200, ...).
+    pub hint: u32,
+    /// `zwp_text_input_v3.content_purpose` (normal 0, digits 2, number 3, phone 4, url 5, email 6,
+    /// name 7, password 8, pin 9, date 10, time 11, datetime 12, terminal 13).
+    pub purpose: u32,
+    /// The cursor's rectangle in view pixels (x, y, width, height), when the client set one.
+    pub cursor_rect: Option<[i32; 4]>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Surrounding {
+    pub text: String,
+    pub cursor: usize,
+    pub anchor: usize,
+}
+
+/// Where the focused guest text field's state goes (Android's InputConnection). Called on the
+/// compositor thread; `None` when no guest text field wants input any more.
+pub trait TextInputSink: Send {
+    fn changed(&mut self, state: Option<TextInputState>);
+}
+
+/// Keeps the latest text input state in memory (tests).
+#[derive(Clone, Default)]
+pub struct MemoryTextInput(pub std::sync::Arc<std::sync::Mutex<Vec<Option<TextInputState>>>>);
+
+impl TextInputSink for MemoryTextInput {
+    fn changed(&mut self, state: Option<TextInputState>) {
+        self.0.lock().unwrap().push(state);
+    }
+}
+
+/// One input method update for the focused guest text field, applied in protocol order: delete
+/// around the cursor, insert `commit` at the cursor, then show `preedit` (composing text) there.
+/// Lengths are in UTF-16 code units; with no surrounding text from the client, one unit is taken as
+/// one byte.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TextInputUpdate {
+    pub delete_before: usize,
+    pub delete_after: usize,
+    pub commit: Option<String>,
+    /// Composing text, with the cursor at its end; `None` clears it.
+    pub preedit: Option<String>,
+}
+
 /// Input in view (output) pixel coordinates; key codes are evdev codes, buttons are evdev
 /// `BTN_*` codes.
 #[derive(Debug, Clone, Copy, PartialEq)]
