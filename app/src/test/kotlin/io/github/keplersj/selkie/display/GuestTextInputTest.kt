@@ -37,7 +37,7 @@ class GuestTextInputTest {
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
             type(0, GuestTextInput.HINT_HIDDEN_TEXT))
         val terminal = type(GuestTextInput.PURPOSE_TERMINAL)
-        assertTrue(terminal and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
+        assertTrue((terminal and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0)
     }
 
     @Test fun hintsBecomeTextFlags() {
@@ -48,7 +48,7 @@ class GuestTextInputTest {
         val plain = GuestTextInput.inputType(State(text = ""))
         assertEquals("suggestions stay on for a plain field", InputType.TYPE_CLASS_TEXT, plain)
         val sensitive = GuestTextInput.inputType(State(hint = GuestTextInput.HINT_SENSITIVE_DATA))
-        assertTrue(sensitive and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
+        assertTrue((sensitive and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0)
     }
 
     @Test fun aBlindFieldGetsKeysAsTyped() {
@@ -69,11 +69,11 @@ class GuestTextInputTest {
         assertEquals(6, out.initialSelStart)
         assertEquals(8, out.initialSelEnd)
         assertEquals("hello ", out.getInitialTextBeforeCursor(20, 0).toString())
-        assertTrue(out.imeOptions and EditorInfo.IME_FLAG_NO_EXTRACT_UI != 0)
+        assertTrue((out.imeOptions and EditorInfo.IME_FLAG_NO_EXTRACT_UI) != 0)
 
         val secret = EditorInfo()
         GuestTextInput.editorInfo(State(text = "hunter2", purpose = GuestTextInput.PURPOSE_PASSWORD), secret)
-        assertTrue(secret.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
+        assertTrue((secret.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0)
         assertNull("a password isn't handed to the keyboard", secret.getInitialTextBeforeCursor(20, 0))
     }
 

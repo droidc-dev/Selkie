@@ -72,7 +72,7 @@ object GuestTextInput {
 
     /** The Android input type for a guest field. */
     fun inputType(s: State): Int {
-        val password = s.purpose == PURPOSE_PASSWORD || s.hint and HINT_HIDDEN_TEXT != 0
+        val password = s.purpose == PURPOSE_PASSWORD || (s.hint and HINT_HIDDEN_TEXT) != 0
         val base = when (s.purpose) {
             PURPOSE_DIGITS -> return InputType.TYPE_CLASS_NUMBER
             PURPOSE_PIN -> return InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
@@ -91,12 +91,12 @@ object GuestTextInput {
         }
         var t = InputType.TYPE_CLASS_TEXT or base
         if (password) return InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-        if (s.hint and HINT_SENSITIVE_DATA != 0) t = t or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-        if (s.hint and HINT_SPELLCHECK != 0) t = t or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
-        if (s.hint and HINT_UPPERCASE != 0) t = t or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
-        else if (s.hint and HINT_TITLECASE != 0) t = t or InputType.TYPE_TEXT_FLAG_CAP_WORDS
-        else if (s.hint and HINT_AUTO_CAPITALIZATION != 0) t = t or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-        if (s.hint and HINT_MULTILINE != 0) t = t or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        if ((s.hint and HINT_SENSITIVE_DATA) != 0) t = t or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        if ((s.hint and HINT_SPELLCHECK) != 0) t = t or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
+        if ((s.hint and HINT_UPPERCASE) != 0) t = t or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+        else if ((s.hint and HINT_TITLECASE) != 0) t = t or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+        else if ((s.hint and HINT_AUTO_CAPITALIZATION) != 0) t = t or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        if ((s.hint and HINT_MULTILINE) != 0) t = t or InputType.TYPE_TEXT_FLAG_MULTI_LINE
         return t
     }
 
@@ -105,9 +105,9 @@ object GuestTextInput {
         out.inputType = inputType(s)
         var ime = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI
         val secret = s.purpose == PURPOSE_PASSWORD || s.purpose == PURPOSE_PIN ||
-            s.hint and (HINT_HIDDEN_TEXT or HINT_SENSITIVE_DATA) != 0
+            (s.hint and (HINT_HIDDEN_TEXT or HINT_SENSITIVE_DATA)) != 0
         if (secret) ime = ime or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
-        if (s.hint and HINT_MULTILINE != 0) ime = ime or EditorInfo.IME_FLAG_NO_ENTER_ACTION
+        if ((s.hint and HINT_MULTILINE) != 0) ime = ime or EditorInfo.IME_FLAG_NO_ENTER_ACTION
         out.imeOptions = ime
         val text = s.text
         if (text != null) {
