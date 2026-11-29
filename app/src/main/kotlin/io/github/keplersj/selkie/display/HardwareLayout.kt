@@ -1,6 +1,5 @@
 package io.github.keplersj.selkie.display
 
-import android.os.Build
 import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
@@ -40,12 +39,7 @@ data class HardwareLayout(val name: String, val keys: List<Int>) {
             }
         }
 
-        private fun name(d: InputDevice): String {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                val parts = listOfNotNull(d.keyboardLanguageTag, d.keyboardLayoutType)
-                if (parts.isNotEmpty()) return parts.joinToString(" ")
-            }
-            return d.name
-        }
+        /** The keyboard's name, which clients show as the layout's name. */
+        private fun name(d: InputDevice): String = d.name
     }
 }
