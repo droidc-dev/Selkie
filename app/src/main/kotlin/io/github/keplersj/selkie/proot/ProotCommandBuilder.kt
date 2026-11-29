@@ -1,6 +1,7 @@
 package io.github.keplersj.selkie.proot
 
 import io.github.keplersj.selkie.BuildConfig
+import io.github.keplersj.selkie.engine.Bind
 import io.github.keplersj.selkie.engine.EngineEnv
 import io.github.keplersj.selkie.engine.ShellSpec
 import java.io.File
@@ -29,6 +30,8 @@ class ProotCommandBuilder(
     private val overlays: Map<String, File> = emptyMap(),
     /** Device settings for the guest (`TZ`, `LANG`, from [GuestFiles.guestEnv]); the image's own values win. */
     private val guestEnv: Map<String, String> = emptyMap(),
+    /** Android's shared storage, where the container's settings put it ([io.github.keplersj.selkie.storage.SharedStorage]). */
+    private val storage: List<Bind> = emptyList(),
 ) {
     fun prootArgs(rootMode: Boolean = false): List<String> = buildList {
         add(env.prootBin.path)
@@ -57,6 +60,7 @@ class ProotCommandBuilder(
         }
         for ((guest, host) in (fakeProc + overlays).toSortedMap()) bind(host.path, guest)
         for (b in spec.binds) bind(b.host, b.guest)
+        for (b in storage) bind(b.host, b.guest)
         // sudo/su/pkexec: the guest droidc again, which asks the container's spawn-server for root.
         for (shim in spec.shims) bind(env.droidcGuestBin.path, shim)
     }

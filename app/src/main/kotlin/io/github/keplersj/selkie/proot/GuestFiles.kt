@@ -4,6 +4,7 @@ import android.os.SystemClock
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
+import io.github.keplersj.selkie.engine.Bind
 import io.github.keplersj.selkie.engine.EngineEnv
 import io.github.keplersj.selkie.engine.ShellSpec
 import java.io.File
@@ -143,12 +144,14 @@ object GuestFiles {
         chmod: (File, Int) -> Unit = { f, mode -> Os.chmod(f.path, mode) },
         kernel: () -> Kernel = { hostKernel() },
         host: () -> Host = { hostFacts(cpus) },
+        /** More binds for the same launch, as the container's shared storage. */
+        extraBinds: List<Bind> = emptyList(),
     ): Map<String, File> {
         listOf(env.guestTmp, env.guestRun, env.guestShm, env.guestCgroup, env.guestGenerated, env.prootTmp,
             env.prootL2s, env.usbDevDir, env.usbSysDir)
             .forEach { it.mkdirs() }
         // Binds whose guest path is under /run need their mount point to exist in the writable dir.
-        for (b in spec.binds) if (b.guest.startsWith("/run/")) {
+        for (b in spec.binds + extraBinds) if (b.guest.startsWith("/run/")) {
             File(env.guestRun, b.guest.removePrefix("/run/")).mkdirs()
         }
         File(env.guestRun, "droidc").mkdirs()

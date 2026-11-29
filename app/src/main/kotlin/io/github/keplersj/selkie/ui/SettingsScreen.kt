@@ -33,6 +33,9 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.keplersj.selkie.BuildConfig
 import io.github.keplersj.selkie.platform.PhantomProcessCheck
+import io.github.keplersj.selkie.storage.StorageAccess
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -67,6 +70,9 @@ fun SettingsContent(
     onNotificationSettings: () -> Unit,
     onAbout: () -> Unit,
     onShape: () -> Unit = {},
+    /** Whether Selkie has All files access, for containers' shared storage (#112). */
+    filesAccess: Boolean = true,
+    onFilesAccess: () -> Unit = {},
 ) {
     val cs = MaterialTheme.colorScheme
     Column(
@@ -92,6 +98,12 @@ fun SettingsContent(
                         else "Selkie can't show progress or what is running",
                     leading = { Icon(SelkieIcons.Bell, contentDescription = null) },
                     trailing = { TextButton(onClick = onNotificationSettings) { Text(if (notificationsOn) "Change" else "Turn on") } })
+                GroupItem(if (filesAccess) "Files access allowed" else "Files access off",
+                    supporting = if (filesAccess) "Containers can open your shared storage"
+                        else "Containers can't open your Download, Pictures and other folders",
+                    leading = { Icon(if (filesAccess) SelkieIcons.Check else SelkieIcons.Warn, contentDescription = null,
+                        tint = if (filesAccess) cs.primary else cs.error) },
+                    trailing = { TextButton(onClick = onFilesAccess) { Text(if (filesAccess) "Change" else "Allow") } })
                 GroupItem(usedBytes?.let { "${formatBytes(it)} used by Selkie" } ?: "Storage",
                     supporting = "${formatBytes(freeBytes)} free on this device",
                     leading = { Icon(SelkieIcons.Storage, contentDescription = null) })
@@ -134,8 +146,13 @@ fun SettingsScreen(rail: Boolean, phantom: PhantomProcessCheck.State, suFound: B
                    onPhantomHelp: () -> Unit, onAbout: () -> Unit, onShape: () -> Unit = {}) {
     val ctx = LocalContext.current
     var notificationsOn by remember { mutableStateOf(NotificationManagerCompat.from(ctx).areNotificationsEnabled()) }
+    var filesAccess by remember { mutableStateOf(StorageAccess.granted(ctx)) }
+    val askFiles = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        filesAccess = StorageAccess.granted(ctx)
+    }
     LifecycleResumeEffect(Unit) {
         notificationsOn = NotificationManagerCompat.from(ctx).areNotificationsEnabled()
+        filesAccess = StorageAccess.granted(ctx)
         onPauseOrDispose {}
     }
     val used by produceState<Long?>(null) { value = withContext(Dispatchers.IO) { usedBySelkie(ctx) } }
@@ -150,7 +167,8 @@ fun SettingsScreen(rail: Boolean, phantom: PhantomProcessCheck.State, suFound: B
                     .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName))
             }
         },
-        onAbout = onAbout, onShape = onShape)
+        onAbout = onAbout, onShape = onShape, filesAccess = filesAccess,
+        onFilesAccess = { if (!StorageAccess.openSettings(ctx)) askFiles.launch(StorageAccess.LEGACY_PERMISSIONS) })
 }
 
 /** App, data and cache bytes, as Android's storage settings count them; null if Android won't say. */

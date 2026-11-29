@@ -1,8 +1,8 @@
 //! JNI entry points for `io.github.keplersj.selkie.display.NativeCompositor` and the
 //! `ANativeWindow` frame sink.
 
-use crate::{server, Frame, FrameSink, Input};
-use jni::objects::{JClass, JObject, JString};
+use crate::{server, ClipboardSink, Frame, FrameSink, Input};
+use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
 use jni::sys::{jboolean, jfloat, jint, jlong, jstring, JNI_TRUE};
 use jni::JNIEnv;
 use std::ffi::c_void;
@@ -243,6 +243,79 @@ pub extern "system" fn Java_io_github_keplersj_selkie_display_NativeCompositor_n
         _ => return,
     };
     h.send(server::Command::Input(input));
+}
+
+/// Hands text a guest client copied to a Kotlin `NativeCompositor.ClipboardListener`.
+struct JavaClipboard {
+    vm: jni::JavaVM,
+    listener: GlobalRef,
+}
+
+impl ClipboardSink for JavaClipboard {
+    fn copied(&mut self, text: String) {
+        // A reader thread of the compositor's: attached for the call, detached after it.
+        let Ok(mut env) = self.vm.attach_current_thread() else {
+            return;
+        };
+        let Ok(s) = env.new_string(text) else {
+            return;
+        };
+        let r = env.call_method(
+            self.listener.as_obj(),
+            "copied",
+            "(Ljava/lang/String;)V",
+            &[JValue::Object(&s)],
+        );
+        if r.is_err() && env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+        }
+    }
+}
+
+/// `listener` (a `NativeCompositor.ClipboardListener`, or null to stop) receives the text guest
+/// clients copy.
+#[no_mangle]
+pub extern "system" fn Java_io_github_keplersj_selkie_display_NativeCompositor_nativeSetClipboardListener<
+    'l,
+>(
+    env: JNIEnv<'l>,
+    _: JClass<'l>,
+    h: jlong,
+    listener: JObject<'l>,
+) {
+    let Some(h) = handle(h) else { return };
+    if listener.is_null() {
+        h.send(server::Command::ClipboardSink(None));
+        return;
+    }
+    let (Ok(vm), Ok(listener)) = (env.get_java_vm(), env.new_global_ref(&listener)) else {
+        return;
+    };
+    h.send(server::Command::ClipboardSink(Some(Box::new(
+        JavaClipboard { vm, listener },
+    ))));
+}
+
+/// The Android clipboard's text (null: it has none), offered to guest clients.
+#[no_mangle]
+pub extern "system" fn Java_io_github_keplersj_selkie_display_NativeCompositor_nativeSetClipboard<
+    'l,
+>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    h: jlong,
+    text: JString<'l>,
+) {
+    let Some(h) = handle(h) else { return };
+    let text = if text.is_null() {
+        None
+    } else {
+        match env.get_string(&text) {
+            Ok(s) => Some(s.into()),
+            Err(_) => return,
+        }
+    };
+    h.send(server::Command::Clipboard(text));
 }
 
 #[no_mangle]

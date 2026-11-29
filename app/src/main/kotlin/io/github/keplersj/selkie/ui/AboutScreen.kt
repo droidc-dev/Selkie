@@ -23,11 +23,12 @@ fun AboutScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     val uri = LocalUriHandler.current
     var droidc by remember { mutableStateOf("…") }
+    var protocol by remember { mutableStateOf<Int?>(null) }
     var proot by remember { mutableStateOf("…") }
     var platform by remember { mutableStateOf("…") }
     LaunchedEffect(Unit) {
         val c = DroidcClient(engineEnvFrom(ctx))
-        droidc = c.version(); proot = c.prootVersion()
+        droidc = c.version(); protocol = c.versionInfo()?.hostLinkProtocol; proot = c.prootVersion()
         platform = withContext(Dispatchers.IO) {
             when (val o = c.platform()) {
                 is DroidcOutcome.Success -> o.data?.let { SelkieJson.encodeToString(
@@ -37,20 +38,21 @@ fun AboutScreen(onBack: () -> Unit) {
         }
     }
     AboutContent(BuildConfig.VERSION_NAME, BuildConfig.SELKIE_COMMIT, BuildConfig.DROIDC_REF,
-        droidc, proot, platform, onOpenSource = { uri.openUri(BuildConfig.PROOT_SOURCE_URL) }, onBack)
+        droidc, proot, platform, onOpenSource = { uri.openUri(BuildConfig.PROOT_SOURCE_URL) },
+        onBack = onBack, protocol = protocol)
 }
 
 @Composable
 fun AboutContent(
     version: String, selkieCommit: String, droidcRef: String, droidc: String, proot: String, platform: String,
-    onOpenSource: () -> Unit, onBack: () -> Unit,
+    onOpenSource: () -> Unit, onBack: () -> Unit, protocol: Int? = null,
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("About Selkie", style = MaterialTheme.typography.headlineMedium)
         Text("Selkie $version ($selkieCommit) (MIT license)")
         Text("Bundled droidc revision $droidcRef")
-        Text("droidc: $droidc")
+        Text("droidc: $droidc (host-link protocol ${protocol ?: "unknown"})")
         Text("proot: $proot")
         HorizontalDivider()
         Text("Device", style = MaterialTheme.typography.titleMedium)
