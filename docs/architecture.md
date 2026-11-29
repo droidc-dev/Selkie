@@ -20,6 +20,10 @@ MainActivity (Compose) --binds--> SessionService (foreground, specialUse)
   `KeyMap` (Android key codes and US-layout characters to evdev codes).
 - `ui/` Compose screens: phantom explainer, setup, progress/error cards, home, terminal, desktop, session settings, about.
 
+The generated `/etc/group` keeps the image's groups and names otherwise unknown supplementary GIDs
+from the Android app process, so `id -Gn` and `groups` can resolve them. These entries describe the
+groups the process already carries; they do not grant any additional groups.
+
 ## droidc contract
 
 Command line: `libdroidc.so --root <filesDir>/droidc [--container <name>] --json [--dns a,b] <cmd>`. stdout lines are JSON with an
