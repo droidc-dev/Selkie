@@ -3,8 +3,11 @@ package io.github.keplersj.selkie.link
 import android.os.SystemClock
 import io.github.keplersj.selkie.audio.RestartPolicy
 import io.github.keplersj.selkie.engine.SelkieJson
+import io.github.keplersj.selkie.engine.isSupported
 import io.github.keplersj.selkie.proot.Invocation
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 import java.io.OutputStream
@@ -98,7 +101,13 @@ class GuestLink(
         try {
             p.inputStream.bufferedReader().forEachLine { line ->
                 val m = GuestLinkMessage.parse(line) ?: return@forEachLine
-                if (m.kind == "ready") ready = true
+                if (m.kind == "ready") {
+                    val protocol = (m.body["protocol"] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
+                    if (protocol != null && !isSupported(protocol)) {
+                        android.util.Log.w(TAG, "unsupported host-link protocol $protocol")
+                    }
+                    ready = true
+                }
                 if (!stopped) onMessage(m)
             }
         } catch (e: Exception) {

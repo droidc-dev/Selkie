@@ -190,6 +190,10 @@ class DroidcClient(private val env: EngineEnv) {
         runPlain(listOf(env.droidcBin.path, "--version"))
     }
 
+    suspend fun versionInfo(): EngineVersion? = withContext(Dispatchers.IO) {
+        parseEngineVersion(runPlain(listOf(env.droidcBin.path, "--json", "version")))
+    }
+
     /** `libproot.so --version`, first lines. */
     suspend fun prootVersion(): String = withContext(Dispatchers.IO) {
         runPlain(listOf(env.prootBin.path, "--version"), mapOf(
@@ -206,4 +210,3 @@ class DroidcClient(private val env: EngineEnv) {
         out.lineSequence().firstOrNull { it.isNotBlank() } ?: "(no output)"
     } catch (e: Exception) { "unavailable (${e.message})" }
 }
-
