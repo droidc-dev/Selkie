@@ -23,11 +23,12 @@ fun AboutScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     val uri = LocalUriHandler.current
     var droidc by remember { mutableStateOf("…") }
+    var protocol by remember { mutableStateOf<Int?>(null) }
     var proot by remember { mutableStateOf("…") }
     var platform by remember { mutableStateOf("…") }
     LaunchedEffect(Unit) {
         val c = DroidcClient(engineEnvFrom(ctx))
-        droidc = c.version(); proot = c.prootVersion()
+        droidc = c.version(); protocol = c.versionInfo()?.hostLinkProtocol; proot = c.prootVersion()
         platform = withContext(Dispatchers.IO) {
             when (val o = c.platform()) {
                 is DroidcOutcome.Success -> o.data?.let { SelkieJson.encodeToString(
@@ -36,16 +37,18 @@ fun AboutScreen(onBack: () -> Unit) {
             }
         }
     }
-    AboutContent(droidc, proot, platform, onOpenSource = { uri.openUri(BuildConfig.PROOT_SOURCE_URL) }, onBack)
+    AboutContent(droidc, proot, platform, onOpenSource = { uri.openUri(BuildConfig.PROOT_SOURCE_URL) },
+        onBack = onBack, protocol = protocol)
 }
 
 @Composable
-fun AboutContent(droidc: String, proot: String, platform: String, onOpenSource: () -> Unit, onBack: () -> Unit) {
+fun AboutContent(droidc: String, proot: String, platform: String, onOpenSource: () -> Unit, onBack: () -> Unit,
+    protocol: Int? = null) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("About Selkie", style = MaterialTheme.typography.headlineMedium)
         Text("Selkie ${BuildConfig.VERSION_NAME} (MIT license)")
-        Text("droidc: $droidc")
+        Text("droidc: $droidc (host-link protocol ${protocol ?: "unknown"})")
         Text("proot: $proot")
         HorizontalDivider()
         Text("Device", style = MaterialTheme.typography.titleMedium)
