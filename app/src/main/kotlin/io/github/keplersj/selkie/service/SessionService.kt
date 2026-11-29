@@ -71,6 +71,9 @@ import io.github.keplersj.selkie.proot.EnterCommandBuilder
 import io.github.keplersj.selkie.proot.GuestFiles
 import io.github.keplersj.selkie.proot.Invocation
 import io.github.keplersj.selkie.proot.ProotCommandBuilder
+import io.github.keplersj.selkie.storage.SharedStorage
+import io.github.keplersj.selkie.storage.StorageAccess
+import io.github.keplersj.selkie.storage.StorageLayout
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
@@ -310,6 +313,7 @@ class SessionService : Service() {
                 setRootModeEnabled(this@SessionService, name, false)
                 SessionChoice.forget(prefs, name)
                 ShapeChange.forget(prefs, name)
+                SharedStorage.forget(prefs, name)
             }
             onDone((outcome as? DroidcOutcome.Failure)?.error?.message)
             // refreshStatus moves Home to the next listed container when the shown one has gone.
@@ -478,14 +482,15 @@ class SessionService : Service() {
             val id = UUID.randomUUID().toString()
             val pidFile = File(env.rootSessions, "$id.pid")
             val inv = withContext(Dispatchers.IO) {
-                val fake = GuestFiles.prepare(env, spec)
+                val storage = storageFor(env, spec)
+                val fake = GuestFiles.prepare(env, spec, extraBinds = storage.binds)
                 if (env.useRoot) {
                     env.rootSessions.mkdirs()
                     EnterCommandBuilder(env, spec, overlays = GuestFiles.prepareSelinuxHiding(env)).interactiveShell(pidFile)
                 } else {
                     val b = ProotCommandBuilder(env, spec, fake,
                         overlays = GuestFiles.prepareIdentity(env, spec) + GuestFiles.prepareSelinuxHiding(env),
-                        guestEnv = GuestFiles.guestEnv(env, spec))
+                        guestEnv = GuestFiles.guestEnv(env, spec), storage = storage.binds)
                     ensureServices(env, b)
                     b.interactiveShell()
                 }
@@ -775,10 +780,11 @@ class SessionService : Service() {
                     // Root mode leaves the files image-owned, which the app-uid proot below can't write to.
                     if (env.useRoot) error(if (app != null) "Apps don't open in root mode yet. Turn root mode off for this container to use them."
                         else "The desktop doesn't run in root mode yet. Turn root mode off for this container to use it.")
-                    val fake = GuestFiles.prepare(env, spec)
+                    val storage = storageFor(env, spec)
+                    val fake = GuestFiles.prepare(env, spec, extraBinds = storage.binds)
                     val b = ProotCommandBuilder(env, spec, fake,
                         overlays = GuestFiles.prepareIdentity(env, spec) + GuestFiles.prepareSelinuxHiding(env),
-                        guestEnv = GuestFiles.guestEnv(env, spec))
+                        guestEnv = GuestFiles.guestEnv(env, spec), storage = storage.binds)
                     ensureServices(env, b)
                     val (sw, sh) = DisplayScale.sessionSize(width, height)
                     val inv = if (app != null) b.app(app.argv) else b.graphicalSession(sw, sh, scale, sessionId = chosen?.id)
@@ -917,6 +923,7 @@ class SessionService : Service() {
                     l.send("""{"kind":"screen-lock","by_android":true}""")
                     batteryWatcher?.current?.let { l.send(it) }
                     powerSaveWatcher?.current?.let { l.send(it) }
+                    storageLayouts[container]?.let { l.send(it.line) }
                     lockStateWatcher?.current?.let { l.send(it) }
                     doNotDisturbWatcher?.current?.let { l.send(it) }
                     networkWatcher?.current?.let { l.send(it) }
@@ -1049,6 +1056,31 @@ class SessionService : Service() {
     private val starting = HashMap<String, Int>()
 
     /** Starts [env]'s container services unless they run. Blocking: call on IO, before the session starts. */
+    /** The shared storage each container's proots were launched with, for its `storage` line. */
+    private val storageLayouts = java.util.concurrent.ConcurrentHashMap<String, StorageLayout>()
+
+    /**
+     * Android's shared storage for a container's next proot. While its services run, what they were
+     * launched with, so every terminal, app and the desktop see the same folders; otherwise its settings
+     * now, with the volumes Android has mounted. Root mode has none yet.
+     */
+    private fun storageFor(env: EngineEnv, spec: io.github.keplersj.selkie.engine.ShellSpec): StorageLayout {
+        if (env.useRoot) return StorageLayout.NONE
+        val alive = synchronized(services) { services[env.container]?.alive == true }
+        if (alive) storageLayouts[env.container]?.let { return it }
+        val user = runCatching { SharedStorage.userName(File(spec.rootfs, "etc/passwd").readText(), env.uid) }.getOrNull()
+            ?: "selkie"
+        val layout = SharedStorage.layout(SharedStorage.read(prefs, env.container), StorageAccess.volumes(this), user,
+            StorageAccess.granted(this))
+        storageLayouts[env.container] = layout
+        return layout
+    }
+
+    /** Saves a container's shared storage settings; they apply when its sessions next start. */
+    fun setStorage(container: String, s: io.github.keplersj.selkie.storage.StorageSettings) = SharedStorage.write(prefs, container, s)
+
+    fun storageSettings(container: String) = SharedStorage.read(prefs, container)
+
     private fun ensureServices(env: EngineEnv, b: ProotCommandBuilder) {
         synchronized(services) {
             val cur = services[env.container]

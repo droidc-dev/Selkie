@@ -561,6 +561,18 @@ fun ShapeSettingsPreview() = PreviewFrame {
         onChoose = {}, onBack = noop)
 }
 
+@PhonePreviews @TabletPreview
+@Composable
+fun StoragePreview() = PreviewFrame {
+    StorageContent(granted = false, settingsPage = true,
+        settings = io.github.keplersj.selkie.storage.StorageSettings(extra = listOf(
+            io.github.keplersj.selkie.engine.Bind("/storage/emulated/0/Projects", "/mnt/projects"))),
+        volumes = listOf(
+            io.github.keplersj.selkie.storage.AndroidVolume("/storage/emulated/0", "Internal shared storage", primary = true, removable = false),
+            io.github.keplersj.selkie.storage.AndroidVolume("/storage/1234-ABCD", "SD card", primary = false, removable = true, uuid = "1234-ABCD")),
+        onAllow = noop, onChange = {}, onBack = noop)
+}
+
 // --- Images, Activity and Settings ---
 
 @Composable

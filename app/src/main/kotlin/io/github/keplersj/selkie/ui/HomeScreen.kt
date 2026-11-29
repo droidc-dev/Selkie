@@ -117,6 +117,8 @@ fun HomeScreen(
     onNewContainer: () -> Unit = {},
     onRemoveContainer: (name: String, onDone: (String?) -> Unit) -> Unit = { _, _ -> },
     onRootMode: (Boolean) -> Unit = {},
+    /** Opens the selected container's Android files settings. */
+    onStorage: () -> Unit = {},
     /** Opens one of the selected container's apps on its own; returns why it can't, or null. */
     onOpenApp: (AppEntry) -> String? = { null },
     /** False where the navigation rail carries the New container button instead. */
@@ -148,7 +150,7 @@ fun HomeScreen(
         onOpenTerminal = onOpenTerminal, onOpenDesktop = onOpenDesktop, onConfigureDesktop = onConfigureDesktop,
         onUpgrade = onUpgrade, onRollback = onRollback, onChangeImage = onSwitch,
         onRemove = { removing = state.container }, onRootMode = onRootMode, onRefresh = onRefresh,
-        onOpenApp = onOpenApp,
+        onOpenApp = onOpenApp, onStorage = onStorage,
     )
 
     val remove: (String) -> Unit = { name -> removing = name }
@@ -214,6 +216,7 @@ private class DetailActions(
     val onRootMode: (Boolean) -> Unit,
     val onRefresh: () -> Unit,
     val onOpenApp: (AppEntry) -> String?,
+    val onStorage: () -> Unit = {},
 )
 
 /** The desktop belongs to another container. Selkie runs one desktop at a time. */
@@ -667,6 +670,14 @@ private fun Settings(state: ServiceState, a: DetailActions) {
             leading = { Icon(SelkieIcons.Desktop, contentDescription = null) },
             trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
             onClick = if (graphical != null) a.onConfigureDesktop else null)
+    }
+    SectionTitle("Files")
+    Group {
+        GroupItem("Android files",
+            supporting = if (state.rootMode) "Not in root mode yet" else "Where this container sees your shared storage",
+            leading = { Icon(SelkieIcons.Storage, contentDescription = null) },
+            trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
+            onClick = if (state.rootMode) null else a.onStorage)
     }
     if (state.suFound || state.rootMode) {
         SectionTitle("Administrator (root)")
