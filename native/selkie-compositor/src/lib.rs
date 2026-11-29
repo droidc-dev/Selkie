@@ -77,6 +77,21 @@ pub trait FrameSink: Send {
     fn present(&mut self, frame: &Frame);
 }
 
+/// Where text copied in the guest goes (Android's clipboard). Called off the compositor thread.
+pub trait ClipboardSink: Send {
+    fn copied(&mut self, text: String);
+}
+
+/// Keeps the last copied text in memory.
+#[derive(Clone, Default)]
+pub struct MemoryClipboard(pub std::sync::Arc<std::sync::Mutex<Option<String>>>);
+
+impl ClipboardSink for MemoryClipboard {
+    fn copied(&mut self, text: String) {
+        *self.0.lock().unwrap() = Some(text);
+    }
+}
+
 /// Input in view (output) pixel coordinates; key codes are evdev codes, buttons are evdev
 /// `BTN_*` codes.
 #[derive(Debug, Clone, Copy, PartialEq)]

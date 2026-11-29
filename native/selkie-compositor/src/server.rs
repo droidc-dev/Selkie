@@ -13,7 +13,7 @@
 //! click outside a grabbing popup dismisses it.
 
 use crate::scene::{self, Layer, Positioner, Rect};
-use crate::{Frame, FrameSink, Input, Stats};
+use crate::{ClipboardSink, Frame, FrameSink, Input, Stats};
 use std::collections::HashMap;
 use std::os::fd::{AsFd, OwnedFd};
 use std::path::Path;
@@ -29,14 +29,16 @@ use wayland_protocols::xdg::shell::server::{
 };
 use wayland_server::backend::{ClientData, ClientId, DisconnectReason, ObjectId};
 use wayland_server::protocol::{
-    wl_buffer, wl_callback, wl_compositor, wl_data_device, wl_data_device_manager, wl_data_source,
-    wl_keyboard, wl_output, wl_pointer, wl_region, wl_seat, wl_shm, wl_shm_pool, wl_subcompositor,
-    wl_subsurface, wl_surface, wl_touch,
+    wl_buffer, wl_callback, wl_compositor, wl_data_device_manager, wl_keyboard, wl_output,
+    wl_pointer, wl_region, wl_seat, wl_shm, wl_shm_pool, wl_subcompositor, wl_subsurface,
+    wl_surface, wl_touch,
 };
 use wayland_server::{
     Client, DataInit, Dispatch, Display, DisplayHandle, GlobalDispatch, ListeningSocket, New,
     Resource, WEnum,
 };
+
+mod clipboard;
 
 const KEYMAP: &str = include_str!("us.xkb");
 
@@ -49,6 +51,10 @@ pub enum Command {
     },
     Sink(Option<Box<dyn FrameSink>>),
     Input(Input),
+    /// Where text clients copy goes (Android's clipboard); `None` stops sending it.
+    ClipboardSink(Option<Box<dyn ClipboardSink>>),
+    /// The platform clipboard's text, offered to clients as the selection (`None`: it has no text).
+    Clipboard(Option<String>),
     Stop,
 }
 
@@ -179,6 +185,7 @@ fn run(
     }
     let mut state = State::new(width, height, sink, stats);
     state.app = app;
+    state.dh = Some(dh.clone());
     loop {
         let mut fds = [
             rustix::event::PollFd::new(&listener, rustix::event::PollFlags::IN),
@@ -217,6 +224,8 @@ fn run(
                 Command::Output { width, height } => state.set_output(width, height),
                 Command::Sink(s) => state.set_sink(s),
                 Command::Input(i) => state.input(i),
+                Command::ClipboardSink(s) => state.set_clipboard_sink(s),
+                Command::Clipboard(t) => state.platform_clipboard(t),
             }
         }
         state.update_stats();
@@ -381,6 +390,9 @@ pub struct State {
     swallow_release: bool,
     /// App mode: last pointer position, logical.
     pointer_pos: (f64, f64),
+    /// For creating `wl_data_offer`s (set once the display exists).
+    dh: Option<DisplayHandle>,
+    clipboard: clipboard::Clipboard,
 }
 
 impl State {
@@ -423,6 +435,8 @@ impl State {
             touch_targets: HashMap::new(),
             swallow_release: false,
             pointer_pos: (0.0, 0.0),
+            dh: None,
+            clipboard: clipboard::Clipboard::default(),
         }
     }
 
@@ -619,6 +633,8 @@ impl State {
         }
         self.focus = focus;
         self.frame = None;
+        // wl_data_device: the selection comes before wl_keyboard.enter.
+        self.offer_selection();
         if let Some(new) = self.focused_surface() {
             let serial = self.next_serial();
             for k in self
@@ -1034,6 +1050,7 @@ impl State {
             }
         }
         self.kb_focus = want;
+        self.offer_selection();
         if let Some(new) = res(self, &self.kb_focus) {
             let serial = self.next_serial();
             for k in self
@@ -2206,68 +2223,6 @@ impl Dispatch<wp_fractional_scale_v1::WpFractionalScaleV1, ()> for State {
         _: &Client,
         _: &wp_fractional_scale_v1::WpFractionalScaleV1,
         _: wp_fractional_scale_v1::Request,
-        _: &(),
-        _: &DisplayHandle,
-        _: &mut DataInit<'_, Self>,
-    ) {
-    }
-}
-
-// Clipboard and drag and drop: present (many toolkits expect the global) but inert for now.
-impl GlobalDispatch<wl_data_device_manager::WlDataDeviceManager, ()> for State {
-    fn bind(
-        _: &mut Self,
-        _: &DisplayHandle,
-        _: &Client,
-        r: New<wl_data_device_manager::WlDataDeviceManager>,
-        _: &(),
-        di: &mut DataInit<'_, Self>,
-    ) {
-        di.init(r, ());
-    }
-}
-
-impl Dispatch<wl_data_device_manager::WlDataDeviceManager, ()> for State {
-    fn request(
-        _: &mut Self,
-        _: &Client,
-        _: &wl_data_device_manager::WlDataDeviceManager,
-        req: wl_data_device_manager::Request,
-        _: &(),
-        _: &DisplayHandle,
-        di: &mut DataInit<'_, Self>,
-    ) {
-        match req {
-            wl_data_device_manager::Request::CreateDataSource { id } => {
-                di.init(id, ());
-            }
-            wl_data_device_manager::Request::GetDataDevice { id, .. } => {
-                di.init(id, ());
-            }
-            _ => {}
-        }
-    }
-}
-
-impl Dispatch<wl_data_source::WlDataSource, ()> for State {
-    fn request(
-        _: &mut Self,
-        _: &Client,
-        _: &wl_data_source::WlDataSource,
-        _: wl_data_source::Request,
-        _: &(),
-        _: &DisplayHandle,
-        _: &mut DataInit<'_, Self>,
-    ) {
-    }
-}
-
-impl Dispatch<wl_data_device::WlDataDevice, ()> for State {
-    fn request(
-        _: &mut Self,
-        _: &Client,
-        _: &wl_data_device::WlDataDevice,
-        _: wl_data_device::Request,
         _: &(),
         _: &DisplayHandle,
         _: &mut DataInit<'_, Self>,

@@ -11,7 +11,9 @@ Clients are either a nested session compositor (KWin, cosmic-comp, gamescope, we
 
 Supported: `wl_compositor`, `wl_subcompositor` (accepted, not composited), `wl_shm` (argb8888,
 xrgb8888), `wl_output`, `wl_seat` (pointer, keyboard with a bundled US keymap, touch), `xdg_wm_base`
-(toplevels full screen at the view size; popups are dismissed), `wl_data_device_manager` (inert).
+(toplevels full screen at the view size; popups are dismissed), `wl_data_device_manager` (text
+selection shared with the platform through `ClipboardSink` and `Command::Clipboard`; drag and drop
+is cancelled).
 One toplevel is shown at a time: the most recently mapped. Buffers are copied on commit and released
 at once; frame callbacks complete after the frame is on screen, so clients pause while the app has no
 surface.
