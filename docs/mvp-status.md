@@ -103,6 +103,12 @@ refused, so use the Developer options toggle.
   GNotification buttons and replies reach the app; dismissing one closes it in GNOME. Checked against a
   fake GNOME Shell on a test bus only, not yet on a device or watch. A notification closed inside
   GNOME stays on Android, and Android also shows them while the desktop is in front.
+- Android's shared storage, at Termux's level (#112): with "All files access" on, internal storage
+  and any SD card or USB drive show at `/run/media/<user>/` (Internal, or the card's UUID), and Android's
+  Download, Documents, Pictures, Music and Movies folders are the XDG user dirs, with a bookmark per
+  drive in GNOME Files (droidc's `storage` line). Each container's Files setting changes the folders,
+  turns drives off or adds binds of its own; changes apply when the container next starts. Not in root
+  mode yet, and drives plugged in while a container runs show at its next start. Unit-tested only.
 - **Graphical sessions (after the MVP release; see "Graphical sessions" below) are verified on Linux
   only.** The emulator GUI test (`emulator-gui` job) passes on x86_64. One manual run on a Galaxy Tab S11 (arm64, Android 16, debug APK of `449b4aa`; PR #7 comment) showed GNOME rendering, touch, the Super button, Nautilus, soft-keyboard typing and Stop working, with no crashes. Not covered there: frame rate, the Back button, hardware keys, the nested-compositor preset, long sessions. No GPU (llvmpipe),
   no audio (it came later; see above), no Steam.

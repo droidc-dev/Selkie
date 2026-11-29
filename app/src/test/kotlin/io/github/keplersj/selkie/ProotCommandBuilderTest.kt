@@ -41,6 +41,24 @@ class ProotCommandBuilderTest {
         assertEquals("selkie-10234-usb", inv.env["DROIDC_USB_SOCKET"])
     }
 
+    @Test fun sharedStorageIsBoundAfterTheImagesBinds() {
+        val storage = listOf(Bind("/storage/emulated/0", "/run/media/selkie/Internal"))
+        val args = ProotCommandBuilder(TestEnv.env(), spec, storage = storage).prootArgs()
+        val i = args.indexOf("/storage/emulated/0:/run/media/selkie/Internal")
+        assertTrue(i > args.indexOf("/files/droidc:/run/droidc/root"))
+        assertEquals("-b", args[i - 1])
+    }
+
+    @Test fun sharedStorageMountPointsAreMadeInTheWritableRun() {
+        val dir = Files.createTempDirectory("selkie-storage").toFile()
+        try {
+            val env = TestEnv.env().copy(filesDir = File(dir, "files"), cacheDir = File(dir, "cache"))
+            GuestFiles.prepare(env, spec, readable = { true }, uptimeSeconds = 1.0, cpus = 1, chmod = { _, _ -> },
+                extraBinds = listOf(Bind("/storage/emulated/0", "/run/media/selkie/Internal"), Bind("/storage/emulated/0/a", "/mnt/a")))
+            assertTrue(File(env.guestRun, "media/selkie/Internal").isDirectory)
+        } finally { dir.deleteRecursively() }
+    }
+
     @Test fun rootModeOpensTheRealUsbNodes() {
         val args = ProotCommandBuilder(TestEnv.env(), spec).prootArgs(rootMode = true)
         assertFalse(args.any { it.endsWith(":/dev/bus/usb") || it.endsWith(":/sys/bus/usb/devices") })
