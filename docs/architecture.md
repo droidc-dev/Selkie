@@ -27,6 +27,10 @@ Command line: `libdroidc.so --root <filesDir>/droidc [--container <name>] --json
 (its tail is shown on error cards). Cancelling kills the process; droidc is crash-safe and recovers on its next run.
 DNS servers come from `ConnectivityManager` link properties because Android has no `/etc/resolv.conf` for a static binary.
 
+`DroidcClient` can also launch a downloaded engine when `EngineEnv.engineDir` is set. It prefixes
+the command with `/system/bin/linker64` and supplies `DROIDC_SELF` and `DROIDC_LAUNCHER` so droidc
+can re-exec itself. The app does not set this directory yet, and proot remains bundled.
+
 ## Containers
 
 Selkie manages any number of droidc containers under the one root (`droidc --container`). They share
