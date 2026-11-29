@@ -49,7 +49,7 @@ fun AboutContent(
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("About Selkie", style = MaterialTheme.typography.headlineMedium)
         Text("Selkie $version ($selkieCommit) (MIT license)")
-        Text("droidc $droidcRef")
+        Text("Bundled droidc revision $droidcRef")
         Text("droidc: $droidc")
         Text("proot: $proot")
         HorizontalDivider()

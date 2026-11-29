@@ -18,7 +18,7 @@ class AboutContentTest {
             )
         }
         rule.onNodeWithText("Selkie 1.2.3 (123abcd) (MIT license)").assertIsDisplayed()
-        rule.onNodeWithText("droidc 456efab").assertIsDisplayed()
+        rule.onNodeWithText("Bundled droidc revision 456efab").assertIsDisplayed()
         rule.onNodeWithText("droidc: runtime version").assertIsDisplayed()
     }
 }
