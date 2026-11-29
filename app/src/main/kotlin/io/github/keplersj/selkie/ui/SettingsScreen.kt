@@ -119,7 +119,7 @@ fun SettingsContent(
                     leading = { Icon(SelkieIcons.Desktop, contentDescription = null) },
                     trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
                     onClick = onShape)
-                GroupItem("Keyboard layout", supporting = "US only for now",
+                GroupItem("Keyboard layout", supporting = "Apps follow your physical keyboard's layout. GNOME uses its own.",
                     leading = { Icon(SelkieIcons.Keyboard, contentDescription = null) })
                 GroupItem("User services", supporting = "Uses the image's own systemd user services when it has them",
                     leading = { Icon(SelkieIcons.Desktop, contentDescription = null) })

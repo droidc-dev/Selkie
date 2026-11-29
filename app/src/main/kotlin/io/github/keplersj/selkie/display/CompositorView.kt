@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Rect
+import android.hardware.input.InputManager
 import android.text.InputType
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -19,7 +20,8 @@ import android.view.inputmethod.InputMethodManager
  * Shows the compositor's output and sends it touch, mouse and keyboard input (view pixels; the
  * compositor maps them onto the shown client), and Android's clipboard text (see [GuestClipboard]).
  * While a guest text field has text input enabled, the Android keyboard composes into it (see
- * [GuestTextInput]); otherwise keyboard input goes as key events.
+ * [GuestTextInput]); otherwise keyboard input goes as key events. Guest keyboards follow the layout
+ * of the physical keyboard in use ([HardwareLayout]), and the US one for soft keyboard keys.
  */
 @SuppressLint("ViewConstructor")
 class CompositorView(context: Context, private val compositor: () -> NativeCompositor?) :
@@ -48,14 +50,40 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
         post { textInputChanged(s) }
     }
 
+    private val inputs = context.getSystemService(InputManager::class.java)
+    /** The layout sent to [layoutFor] (null: US), and each keyboard's layout as last read. */
+    private var layoutSent: HardwareLayout? = null
+    private var layoutFor: NativeCompositor? = null
+    private val layouts = HashMap<Int, HardwareLayout?>()
+    private val deviceChanges = object : InputManager.InputDeviceListener {
+        override fun onInputDeviceAdded(id: Int) {}
+        override fun onInputDeviceRemoved(id: Int) { layouts.remove(id) }
+        // Also when the user picks another layout for it in Android's settings.
+        override fun onInputDeviceChanged(id: Int) { layouts.remove(id) }
+    }
+
+    /** Has the guest keyboards follow [device]'s layout (US for none or a soft keyboard). */
+    private fun followLayout(device: InputDevice?) {
+        val c = compositor() ?: return
+        val want = if (!HardwareLayout.isPhysical(device)) null
+            else layouts.getOrPut(device!!.id) { HardwareLayout.of(device) }
+        if (c === layoutFor && want == layoutSent) return
+        c.setKeymap(want)
+        layoutFor = c
+        layoutSent = want
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         clips?.addPrimaryClipChangedListener(clipChanged)
+        inputs?.registerInputDeviceListener(deviceChanges, null)
         listenTextInput()
     }
 
     override fun onDetachedFromWindow() {
         clips?.removePrimaryClipChangedListener(clipChanged)
+        inputs?.unregisterInputDeviceListener(deviceChanges)
+        layouts.clear()
         listening?.setTextInputListener(null)
         listening = null
         textSession.reset()
@@ -178,6 +206,7 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
     private fun key(e: KeyEvent, pressed: Boolean): Boolean {
         if (e.keyCode == KeyEvent.KEYCODE_BACK) return false
         val code = KeyMap.evdev(e.keyCode, e.scanCode) ?: return false
+        followLayout(e.device)
         send(NativeCompositor.KEY, code, pressed)
         return true
     }
@@ -187,6 +216,7 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
 
     /** Types [text] as key presses (soft keyboard commits). */
     fun type(text: CharSequence) {
+        followLayout(null)
         for (c in text) {
             val (code, shift) = KeyMap.forChar(c) ?: continue
             if (shift) send(NativeCompositor.KEY, KeyMap.KEY_LEFTSHIFT, true)
@@ -209,6 +239,7 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
         return object : BaseInputConnection(this, false) {
             override fun commitText(text: CharSequence, newCursorPosition: Int): Boolean { type(text); return true }
             override fun deleteSurroundingText(before: Int, after: Int): Boolean {
+                followLayout(null)
                 repeat(before) { send(NativeCompositor.KEY, 14, true); send(NativeCompositor.KEY, 14, false) }
                 repeat(after) { send(NativeCompositor.KEY, 111, true); send(NativeCompositor.KEY, 111, false) }
                 return true

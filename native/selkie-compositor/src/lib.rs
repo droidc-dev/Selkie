@@ -10,6 +10,7 @@
 
 #[cfg(target_os = "android")]
 mod android;
+pub mod keymap;
 pub mod scene;
 pub mod server;
 

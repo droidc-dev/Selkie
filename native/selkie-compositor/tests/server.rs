@@ -20,6 +20,7 @@ struct Client {
     configures: Vec<(i32, i32)>,
     acked: u32,
     keymap_size: u32,
+    keymaps: Vec<String>,
     keys: Vec<(u32, bool)>,
     mods: Vec<u32>,
     touches: Vec<(i32, f64, f64)>,
@@ -130,7 +131,16 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Client {
         _: &QueueHandle<Self>,
     ) {
         match e {
-            wl_keyboard::Event::Keymap { size, .. } => c.keymap_size = size,
+            wl_keyboard::Event::Keymap { size, fd, .. } => {
+                use std::io::{Read, Seek};
+                c.keymap_size = size;
+                let mut text = String::new();
+                // The compositor wrote the memfd, so its offset is at the end.
+                let mut f = std::fs::File::from(fd);
+                f.rewind().unwrap();
+                f.read_to_string(&mut text).unwrap();
+                c.keymaps.push(text.trim_end_matches('\0').to_string());
+            }
             wl_keyboard::Event::Key { key, state, .. } => c.keys.push((
                 key,
                 matches!(state, WEnum::Value(wl_keyboard::KeyState::Pressed)),
@@ -359,4 +369,41 @@ fn stale_socket_is_replaced() {
     let h = server::start(&socket, 10, 10, None).unwrap();
     UnixStream::connect(&socket).expect("listening");
     h.stop();
+}
+
+#[test]
+fn keyboards_follow_the_platform_layout() {
+    use selkie_compositor::keymap::{Key, Layout, Sym, US};
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("wayland-0");
+    let h = server::start(&socket, 64, 48, None).unwrap();
+    let conn = Connection::from_socket(UnixStream::connect(&socket).unwrap()).unwrap();
+    let mut q = conn.new_event_queue();
+    let qh = q.handle();
+    conn.display().get_registry(&qh, ());
+    let mut c = Client::default();
+    until(&mut q, &mut c, "the US keymap", |c| c.keymaps.len() == 1);
+    assert_eq!(c.keymaps[0], US);
+
+    let french = Layout {
+        name: "French".into(),
+        keys: vec![Key {
+            code: 16,
+            levels: [Sym::Char('a'), Sym::Char('A'), Sym::Char('æ'), Sym::None],
+        }],
+    };
+    h.send(server::Command::Keymap(Some(french.clone())));
+    until(&mut q, &mut c, "the French keymap", |c| {
+        c.keymaps.len() == 2
+    });
+    assert!(c.keymaps[1].contains("key <AD01> { [ 0x61, 0x41, 0xe6 ] };"));
+    assert!(c.keymaps[1].contains("name[group1]=\"French\";"));
+
+    // The same layout again changes nothing; going back to US sends it again.
+    h.send(server::Command::Keymap(Some(french)));
+    h.send(server::Command::Keymap(None));
+    until(&mut q, &mut c, "US again", |c| c.keymaps.len() == 3);
+    assert_eq!(c.keymaps[2], US);
+    q.roundtrip(&mut c).unwrap();
+    assert_eq!(c.keymaps.len(), 3);
 }

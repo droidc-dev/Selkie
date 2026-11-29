@@ -4,7 +4,7 @@
 use crate::{
     server, ClipboardSink, Frame, FrameSink, Input, TextInputSink, TextInputState, TextInputUpdate,
 };
-use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
+use jni::objects::{GlobalRef, JClass, JIntArray, JObject, JString, JValue};
 use jni::sys::{jboolean, jfloat, jint, jlong, jstring, JNI_TRUE};
 use jni::JNIEnv;
 use std::ffi::c_void;
@@ -429,6 +429,40 @@ pub extern "system" fn Java_io_github_keplersj_selkie_display_NativeCompositor_n
         commit,
         preedit,
     }));
+}
+
+/// The hardware keyboard's layout for guest keyboards (see `crate::keymap::Layout::from_android`;
+/// null keys: the bundled US layout).
+#[no_mangle]
+pub extern "system" fn Java_io_github_keplersj_selkie_display_NativeCompositor_nativeSetKeymap<
+    'l,
+>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    h: jlong,
+    name: JString<'l>,
+    keys: JIntArray<'l>,
+) {
+    let Some(h) = handle(h) else { return };
+    if keys.is_null() {
+        h.send(server::Command::Keymap(None));
+        return;
+    }
+    let name: String = if name.is_null() {
+        String::new()
+    } else {
+        env.get_string(&name).map(Into::into).unwrap_or_default()
+    };
+    let Ok(len) = env.get_array_length(&keys) else {
+        return;
+    };
+    let mut buf = vec![0; len.max(0) as usize];
+    if env.get_int_array_region(&keys, 0, &mut buf).is_err() {
+        return;
+    }
+    h.send(server::Command::Keymap(Some(
+        crate::keymap::Layout::from_android(name, &buf),
+    )));
 }
 
 #[no_mangle]

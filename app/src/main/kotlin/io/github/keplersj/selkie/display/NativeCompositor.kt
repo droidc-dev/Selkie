@@ -37,6 +37,11 @@ class NativeCompositor private constructor(@Volatile private var handle: Long) {
         if (handle != 0L) nativeSetTextInputListener(handle, listener)
     }
 
+    /** Guest keyboards follow [layout] (null: the bundled US layout). */
+    fun setKeymap(layout: HardwareLayout?) {
+        if (handle != 0L) nativeSetKeymap(handle, layout?.name, layout?.keys?.toIntArray())
+    }
+
     /** Sends the keyboard's [update] to the focused guest text field. */
     fun textInput(update: GuestTextInput.Update) {
         if (handle != 0L) nativeTextInput(handle, update.deleteBefore, update.deleteAfter, update.commit, update.preedit)
@@ -103,6 +108,7 @@ class NativeCompositor private constructor(@Volatile private var handle: Long) {
             commit: String?,
             preedit: String?,
         )
+        @JvmStatic private external fun nativeSetKeymap(handle: Long, name: String?, keys: IntArray?)
         @JvmStatic private external fun nativeStats(handle: Long): String
         @JvmStatic private external fun nativeStop(handle: Long)
     }
