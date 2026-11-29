@@ -1,6 +1,7 @@
 package io.github.keplersj.selkie.ui
 
 import android.view.inputmethod.InputMethodManager
+import android.view.SurfaceHolder
 import androidx.activity.compose.BackHandler
 import androidx.annotation.VisibleForTesting
 import androidx.compose.animation.AnimatedVisibility
@@ -42,6 +43,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.keplersj.selkie.display.CompositorView
 import androidx.compose.ui.platform.LocalConfiguration
 import io.github.keplersj.selkie.engine.OnShapeChange
@@ -60,12 +62,14 @@ fun DesktopScreen(service: SessionService, onTerminal: () -> Unit = {}, onBack: 
     val state by service.state.collectAsState()
     val desktop = state.desktop
     var viewRef by remember { mutableStateOf<CompositorView?>(null) }
+    var surfaceExists by remember { mutableStateOf(false) }
     var size by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     val ctx = LocalContext.current
     // In an XR panel the system bars aren't over the desktop, so there is nothing to hide.
     if (immersive) ImmersiveMode()
     val keepAwake by service.keepAwake.collectAsState()
     KeepScreenOn(keepAwake)
+    VisibleGuestSource(service, state.desktopContainer, surfaceExists)
 
     val controls = remember { DesktopControlsState() }
     var stopping by remember { mutableStateOf(false) }
@@ -115,7 +119,16 @@ fun DesktopScreen(service: SessionService, onTerminal: () -> Unit = {}, onBack: 
         }
     }.focusRequester(keyFocus).focusable().onPreviewKeyEvent { viewRef?.dispatchKeyEvent(it.nativeKeyEvent) ?: false }) {
         AndroidView(
-            factory = { c -> CompositorView(c) { service.compositor() }.also { viewRef = it } },
+            factory = { c ->
+                CompositorView(c) { service.compositor() }.also { v ->
+                    v.holder.addCallback(object : SurfaceHolder.Callback {
+                        override fun surfaceCreated(holder: SurfaceHolder) { surfaceExists = true }
+                        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
+                        override fun surfaceDestroyed(holder: SurfaceHolder) { surfaceExists = false }
+                    })
+                    viewRef = v
+                }
+            },
             modifier = Modifier.fillMaxSize(),
         )
         when (desktop) {
@@ -187,6 +200,15 @@ fun DesktopScreen(service: SessionService, onTerminal: () -> Unit = {}, onBack: 
                 reshape = null
                 (viewSize ?: size)?.let { service.switchSession(r.offer.id, it.first, it.second) }
             })
+    }
+}
+
+@Composable
+internal fun VisibleGuestSource(service: SessionService, container: String?, available: Boolean = true) {
+    val source = remember(service) { Any() }
+    LifecycleResumeEffect(service, container, available) {
+        if (container != null && available) service.guestVisibility.show(source, container)
+        onPauseOrDispose { service.guestVisibility.hide(source) }
     }
 }
 

@@ -128,7 +128,7 @@ data class GuestNotification(
  * (replies included). Taps, button presses and dismissals come back to [SessionService] as intents
  * ([ACTION_TAP], [ACTION_BUTTON], [ACTION_DISMISSED]) and go to the guest as host-link lines.
  */
-class GuestNotifier(private val context: Context) {
+class GuestNotifier(private val context: Context, private val isVisible: (String) -> Boolean = { false }) {
     private val shown = mutableSetOf<String>()
     private var channelsMade = false
 
@@ -175,6 +175,7 @@ class GuestNotifier(private val context: Context) {
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .extend(NotificationCompat.WearableExtender().setDismissalId(n.key))
+        if (GuestNotification.splitScopedKey(n.key)?.first?.let(isVisible) == true) b.setSilent(true)
         if (n.body.isNotEmpty()) {
             b.setContentText(n.body).setStyle(NotificationCompat.BigTextStyle().bigText(n.body))
         }

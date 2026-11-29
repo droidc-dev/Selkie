@@ -14,6 +14,7 @@ import android.content.res.Configuration
 import android.os.Binder
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
@@ -58,6 +59,7 @@ import io.github.keplersj.selkie.link.GuestLink
 import io.github.keplersj.selkie.link.GuestLinkMessage
 import io.github.keplersj.selkie.link.GuestNotification
 import io.github.keplersj.selkie.link.GuestNotifier
+import io.github.keplersj.selkie.link.GuestVisibility
 import io.github.keplersj.selkie.link.NetworkWatcher
 import io.github.keplersj.selkie.link.SensorWatcher
 import io.github.keplersj.selkie.link.SensorsWanted
@@ -668,7 +670,8 @@ class SessionService : Service() {
     @Volatile private var media: GuestMedia? = null
     @Volatile private var mediaBridge: MediaBridge? = null
     /** The guest's notifications in Android's shade (and so on a paired watch). */
-    private val guestNotifier by lazy { GuestNotifier(this) }
+    internal val guestVisibility = GuestVisibility { getSystemService(PowerManager::class.java)?.isInteractive == true }
+    private val guestNotifier by lazy { GuestNotifier(this, guestVisibility::isVisible) }
     private var batteryWatcher: BatteryWatcher? = null
     private var powerSaveWatcher: PowerSaveWatcher? = null
     private var lockStateWatcher: LockStateWatcher? = null

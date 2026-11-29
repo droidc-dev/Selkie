@@ -115,6 +115,10 @@ session pauses while no Surface exists (activity in the background). Input arriv
 scaled onto the client. The session belongs to the foreground service, like terminals, and keeps running
 when the screen is left; Stop ends it.
 
+Guest notifications for a container are posted silently while its desktop surface or selected terminal tab
+is on a resumed screen and the device is interactive. They remain in the notification shade and bridge to Wear;
+notifications from other containers alert normally.
+
 Which session runs is the image's business (`containers.droidc.session.renderer|exec|services` labels,
 see droidc's design doc). For images without them the session settings screen writes droidc's override
 (`droidc session set`); there is no table of desktops in Selkie or droidc.
