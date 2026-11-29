@@ -72,8 +72,8 @@ grep -a -h -E "SELKIE_GUEST (links|network)|SelkieLink" "$OUT/logcat.txt" | head
 echo "::group::sound: audio-out.log, the guest's tone probe, Selkie's player"
 tail -40 "$OUT/audio-out.log" | cut -c1-400
 grep -a -h -E "SELKIE_GUEST sound|SELKIE_PROCS sound|SelkieAudio|AudioTrack" "$OUT/logcat.txt" | head -60 | cut -c1-400; echo "::endgroup::"
-echo "::group::desktop.log (journal, warnings)"
-grep -a -E "^(journal|warn):|systemd|dbus|cgshim" "$OUT/desktop.log" | head -400; echo "::endgroup::"
+echo "::group::desktop.log (journal, warnings, the display bridge)"
+grep -a -E "^(journal|warn):|systemd|dbus|cgshim|^bridge:" "$OUT/desktop.log" | head -400; echo "::endgroup::"
 echo "::group::user-services.log (the container's bus and systemd --user, started by Selkie)"
 grep -a -E "^(journal|warn|note):|systemd|dbus|cgshim" "$OUT/user-services.log" | head -400; echo "::endgroup::"
 if [ $rc -ne 0 ]; then

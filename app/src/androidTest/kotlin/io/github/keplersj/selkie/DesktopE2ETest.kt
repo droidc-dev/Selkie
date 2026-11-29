@@ -616,9 +616,12 @@ class DesktopE2ETest {
     /** The session log's bridge and display lines, for a scale check that failed. */
     private fun logDesktop(what: String) {
         val f = File(inst.targetContext.cacheDir, "desktop.log")
-        val lines = runCatching { f.readLines() }.getOrDefault(emptyList())
-            .filter { Regex("bridge|DisplayConfig|monitor|scale|Keep|revert", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+        val all = runCatching { f.readLines() }.getOrDefault(emptyList())
+        val lines = all.filter { Regex("bridge|DisplayConfig|monitor|scale|Keep|revert", RegexOption.IGNORE_CASE).containsMatchIn(it) }
         log("$what: desktop.log (${lines.size} matching lines):\n" + lines.takeLast(60).joinToString("\n"))
+        // What GNOME said last, unfiltered, for a change that left no matching line.
+        val tail = all.filter { it.isNotBlank() && !Regex("cgshim:|Vulkan").containsMatchIn(it) }.takeLast(40)
+        log("$what: desktop.log (last ${tail.size} lines):\n" + tail.joinToString("\n") { it.take(300) })
     }
 
     private fun JsonObject.num(key: String): Double = get(key)?.jsonPrimitive?.doubleOrNull ?: Double.NaN
