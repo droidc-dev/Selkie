@@ -68,6 +68,7 @@ data class EngineEnv(
 
     /** droidc `--root`. */
     val droidcRoot: File get() = File(filesDir, "droidc")
+    val enginesDir: File get() = File(filesDir, "engines")
     val prootTmp: File get() = File(cacheDir, "proot-tmp")
     /**
      * `PROOT_L2S_DIR`: where link2symlink keeps the files behind the hard links it fakes, instead of next
