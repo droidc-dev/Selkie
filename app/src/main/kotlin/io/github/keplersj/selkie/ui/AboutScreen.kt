@@ -36,15 +36,20 @@ fun AboutScreen(onBack: () -> Unit) {
             }
         }
     }
-    AboutContent(droidc, proot, platform, onOpenSource = { uri.openUri(BuildConfig.PROOT_SOURCE_URL) }, onBack)
+    AboutContent(BuildConfig.VERSION_NAME, BuildConfig.SELKIE_COMMIT, BuildConfig.DROIDC_REF,
+        droidc, proot, platform, onOpenSource = { uri.openUri(BuildConfig.PROOT_SOURCE_URL) }, onBack)
 }
 
 @Composable
-fun AboutContent(droidc: String, proot: String, platform: String, onOpenSource: () -> Unit, onBack: () -> Unit) {
+fun AboutContent(
+    version: String, selkieCommit: String, droidcRef: String, droidc: String, proot: String, platform: String,
+    onOpenSource: () -> Unit, onBack: () -> Unit,
+) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("About Selkie", style = MaterialTheme.typography.headlineMedium)
-        Text("Selkie ${BuildConfig.VERSION_NAME} (MIT license)")
+        Text("Selkie $version ($selkieCommit) (MIT license)")
+        Text("droidc $droidcRef")
         Text("droidc: $droidc")
         Text("proot: $proot")
         HorizontalDivider()
