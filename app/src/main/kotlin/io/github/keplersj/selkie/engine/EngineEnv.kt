@@ -29,6 +29,8 @@ data class EngineEnv(
      * Empty: unknown.
      */
     val device: DeviceInfo = DeviceInfo(),
+    /** Verified downloaded engine directory, or null to use the bundled engine. */
+    val engineDir: File? = null,
 ) {
     init { require(isValidContainerName(container)) { "invalid container name: $container" } }
 
@@ -43,22 +45,42 @@ data class EngineEnv(
      */
     fun forContainer(name: String): EngineEnv = copy(container = name, rootMode = false)
 
+    val isDownloadedEngine: Boolean
+        get() = engineDir != null
+
+    private val engineLibDir: File
+        get() = engineDir ?: nativeLibDir
+
     /** Android (bionic) build of droidc: run by Selkie. Static musl builds hit Android's seccomp allowlist (SIGSYS). */
-    val droidcBin: File get() = File(nativeLibDir, "libdroidc.so")
+    val droidcBin: File get() = File(engineLibDir, "libdroidc.so")
     /** Static musl build of droidc: bound into the guest as /usr/bin/droidc (proot handles that side). */
-    val droidcGuestBin: File get() = File(nativeLibDir, "libdroidc-guest.so")
+    val droidcGuestBin: File get() = File(engineLibDir, "libdroidc-guest.so")
     /** glibc LD_PRELOAD shim that lets the guest's `systemd --user` run without a cgroup filesystem. */
-    val cgshimLib: File get() = File(nativeLibDir, "libcgshim.so")
+    val cgshimLib: File get() = File(engineLibDir, "libcgshim.so")
     /**
      * glibc LD_PRELOAD shim that lists network interfaces (getifaddrs, if_nameindex) where Android
      * denies netlink to apps. `droidc supervise` preloads it for everything it starts.
      */
-    val ifshimLib: File get() = File(nativeLibDir, "libifshim.so")
+    val ifshimLib: File get() = File(engineLibDir, "libifshim.so")
     /**
      * glibc LD_PRELOAD shim that turns an open of a placeholder `/dev/bus/usb/BBB/DDD` into the usbfs fd
      * Android gave Selkie for that device ([io.github.keplersj.selkie.usb.UsbBridge]). Preloaded by supervise.
      */
-    val usbshimLib: File get() = File(nativeLibDir, "libusbshim.so")
+    val usbshimLib: File get() = File(engineLibDir, "libusbshim.so")
+
+    /** Android cannot exec files from app storage directly. */
+    val droidcCommand: List<String>
+        get() = if (isDownloadedEngine) listOf(LINKER64, droidcBin.path) else listOf(droidcBin.path)
+
+    /** Under the linker, droidc needs its real path and launcher to re-exec itself. */
+    val droidcLaunchEnv: Map<String, String>
+        get() =
+            if (isDownloadedEngine) {
+                mapOf("DROIDC_SELF" to droidcBin.path, "DROIDC_LAUNCHER" to LINKER64)
+            } else {
+                emptyMap()
+            }
+
     /** Placeholder nodes for the USB devices Android granted, bound at the guest's `/dev/bus/usb` (every container). */
     val usbDevDir: File get() = File(filesDir, "usb/dev")
     /** Their sysfs entries, bound at the guest's `/sys/bus/usb/devices`. */
@@ -137,6 +159,8 @@ data class EngineEnv(
     private fun logName(base: String) = if (isDefaultContainer) "$base.log" else "$base-$container.log"
 
     companion object {
+        private const val LINKER64 = "/system/bin/linker64"
+
         const val WAYLAND_DISPLAY = "wayland-0"
         /** droidc's own default container: the top of the root. */
         const val DEFAULT_CONTAINER = "default"

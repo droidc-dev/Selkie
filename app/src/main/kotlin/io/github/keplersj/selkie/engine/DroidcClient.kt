@@ -22,7 +22,7 @@ class RingBuffer(private val capacity: Int = 60) {
 /** Builds droidc argv. Separate from the process plumbing so it is trivially unit-testable. */
 object DroidcArgs {
     fun global(env: EngineEnv, json: Boolean): List<String> = buildList {
-        add(env.droidcBin.path)
+        addAll(env.droidcCommand)
         add("--root"); add(env.droidcRoot.path)
         // Only named containers pass the flag, so the default container still works with a droidc
         // from before containers.
@@ -73,7 +73,7 @@ class DroidcClient(private val env: EngineEnv) {
     /** droidc's own environment (also what root mode passes through `env -i`). */
     private fun droidcEnv(): Map<String, String> = linkedMapOf(
         "HOME" to env.filesDir.path, "TMPDIR" to env.cacheDir.path, "PATH" to "/system/bin",
-    )
+    ).apply { putAll(env.droidcLaunchEnv) }
 
     /**
      * Streams events for `droidc --json <args>`; [asRoot] runs it through `su` (root mode).
@@ -187,7 +187,7 @@ class DroidcClient(private val env: EngineEnv) {
 
     /** `droidc --version` (human text, no --json). */
     suspend fun version(): String = withContext(Dispatchers.IO) {
-        runPlain(listOf(env.droidcBin.path, "--version"))
+        runPlain(env.droidcCommand + "--version", env.droidcLaunchEnv)
     }
 
     /** `libproot.so --version`, first lines. */
