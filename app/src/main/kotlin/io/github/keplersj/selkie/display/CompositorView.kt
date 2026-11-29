@@ -3,6 +3,7 @@ package io.github.keplersj.selkie.display
 import android.annotation.SuppressLint
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Rect
 import android.text.InputType
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -12,10 +13,13 @@ import android.view.SurfaceView
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputMethodManager
 
 /**
  * Shows the compositor's output and sends it touch, mouse and keyboard input (view pixels; the
  * compositor maps them onto the shown client), and Android's clipboard text (see [GuestClipboard]).
+ * While a guest text field has text input enabled, the Android keyboard composes into it (see
+ * [GuestTextInput]); otherwise keyboard input goes as key events.
  */
 @SuppressLint("ViewConstructor")
 class CompositorView(context: Context, private val compositor: () -> NativeCompositor?) :
@@ -35,14 +39,64 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
         if (hasWindowFocus()) offerClipboard()
     }
 
+    private val imm = context.getSystemService(InputMethodManager::class.java)
+    private val textSession = GuestTextInput.Session { u -> compositor()?.textInput(u) }
+    private var listening: NativeCompositor? = null
+    private val textListener = NativeCompositor.TextInputListener { active, text, cursor, anchor, hint, purpose, rect ->
+        val s = if (!active) null else GuestTextInput.State(text, cursor, anchor, hint, purpose,
+            rect?.takeIf { it.size == 4 }?.let { Rect(it[0], it[1], it[0] + it[2], it[1] + it[3]) })
+        post { textInputChanged(s) }
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         clips?.addPrimaryClipChangedListener(clipChanged)
+        listenTextInput()
     }
 
     override fun onDetachedFromWindow() {
         clips?.removePrimaryClipChangedListener(clipChanged)
+        listening?.setTextInputListener(null)
+        listening = null
+        textSession.reset()
         super.onDetachedFromWindow()
+    }
+
+    /** Listens to the current compositor's guest text fields. */
+    private fun listenTextInput() {
+        val c = compositor()
+        if (c === listening) return
+        listening?.setTextInputListener(null)
+        textSession.reset()
+        c?.setTextInputListener(textListener)
+        listening = c
+    }
+
+    /**
+     * The focused guest field changed (null: none wants input). Shows the keyboard for a new field,
+     * unless the field is [GuestTextInput.State.blind] (the session bridge's, which stays enabled the
+     * whole session): that one waits for the keyboard button.
+     */
+    internal fun textInputChanged(s: GuestTextInput.State?) {
+        val prev = textSession.state
+        if (s == null) {
+            if (prev != null) {
+                textSession.reset()
+                imm?.restartInput(this)
+                imm?.hideSoftInputFromWindow(windowToken, 0)
+            }
+            return
+        }
+        textSession.state = s
+        if (prev == null || GuestTextInput.inputType(prev) != GuestTextInput.inputType(s)) {
+            imm?.restartInput(this)
+            if (prev == null && !s.blind) {
+                requestFocus()
+                imm?.showSoftInput(this, 0)
+            }
+        } else {
+            textSession.selection()?.let { imm?.updateSelection(this, it[0], it[1], it[2], it[3]) }
+        }
     }
 
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
@@ -64,6 +118,7 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
 
     /** Hands the current surface to the compositor; for a compositor started after the surface existed. */
     fun attach() {
+        listenTextInput()
         if (hasWindowFocus()) offerClipboard()
         val (w, h) = size ?: return
         if (holder.surface?.isValid == true) compositor()?.setSurface(holder.surface, w, h)
@@ -144,6 +199,10 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
     override fun onCheckIsTextEditor() = true
 
     override fun onCreateInputConnection(out: EditorInfo): InputConnection {
+        textSession.state?.let { s ->
+            GuestTextInput.editorInfo(s, out)
+            return GuestTextInput.Connection(this, textSession)
+        }
         out.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
             InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
         out.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI
