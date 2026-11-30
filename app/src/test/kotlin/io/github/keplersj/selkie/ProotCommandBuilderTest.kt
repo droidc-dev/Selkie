@@ -230,6 +230,7 @@ class ProotCommandBuilderTest {
             mapOf("TZ" to "America/Denver", "LANG" to "C.UTF-8", "DROIDC_CHASSIS" to "tablet",
                 "DROIDC_HARDWARE_VENDOR" to "Samsung", "DROIDC_HARDWARE_MODEL" to "SM-X930"),
             GuestFiles.guestEnv(tab, s))
+        dir.deleteRecursively()
     }
 
     @Test fun localtimeUpdatesTheZoneWithoutFollowingTheOldLink() {
@@ -251,6 +252,7 @@ class ProotCommandBuilderTest {
         assertEquals("TZif-denver", denver.readText())
         assertEquals("America/New_York\n", updated.getValue("/etc/timezone").readText())
         assertFalse("/etc/localtime" in updated)
+        dir.deleteRecursively()
     }
 
     @Test fun missingZoneinfoKeepsRegularLocaltimeAndTerminalTZ() {
@@ -268,6 +270,7 @@ class ProotCommandBuilderTest {
         assertEquals("America/Denver\n", overlays.getValue("/etc/timezone").readText())
         assertEquals("America/Denver", ProotCommandBuilder(env, s, overlays = overlays,
             guestEnv = GuestFiles.guestEnv(env, s)).interactiveShell().env["TZ"])
+        dir.deleteRecursively()
     }
 
     @Test fun localtimeFallsBackToRegularBindWhenSymlinkCannotBeWritten() {
@@ -282,6 +285,7 @@ class ProotCommandBuilderTest {
 
         assertFalse(Files.isSymbolicLink(fallback.toPath()))
         assertEquals("TZif-utc", fallback.readText())
+        dir.deleteRecursively()
     }
 
     @Test fun invalidTimezoneDoesNotWriteTimezoneFiles() {
@@ -361,6 +365,23 @@ class ProotCommandBuilderTest {
         dir.deleteRecursively()
     }
 
+    @Test fun localtimeDoesNotReplaceFilesThroughAnEscapingEtcSymlink() {
+        val dir = Files.createTempDirectory("selkie-timezone-escape").toFile()
+        val rootfs = File(dir, "rootfs").apply { mkdirs() }
+        val outside = File(dir, "outside").apply { mkdirs() }
+        val localtime = File(outside, "localtime").apply { writeText("keep") }
+        Files.createSymbolicLink(File(rootfs, "etc").toPath(), outside.toPath())
+        File(rootfs, "usr/share/zoneinfo/UTC").apply { parentFile.mkdirs(); writeText("TZif-utc") }
+        val env = TestEnv.env().copy(filesDir = File(dir, "files"), timeZone = "UTC")
+
+        val overlays = GuestFiles.prepareIdentity(env, spec.copy(rootfs = rootfs.path), intArrayOf())
+
+        assertEquals("keep", localtime.readText())
+        assertFalse(Files.isSymbolicLink(localtime.toPath()))
+        assertEquals("TZif-utc", overlays.getValue("/etc/localtime").readText())
+        dir.deleteRecursively()
+    }
+
     @Test fun phantomEvaluate() {
         val skip = PhantomProcessCheck.PropRead.Skipped
         fun v(x: String) = PhantomProcessCheck.PropRead.Value(x)
@@ -371,20 +392,4 @@ class ProotCommandBuilderTest {
         assertEquals(State.RESTRICTED, PhantomProcessCheck.evaluate(null, v("true")).state)
         assertEquals(State.UNVERIFIED, PhantomProcessCheck.evaluate(null, PhantomProcessCheck.PropRead.Unreadable).state)
     }
-}
-
-@Test fun localtimeDoesNotReplaceFilesThroughAnEscapingEtcSymlink() {
-    val dir = Files.createTempDirectory("selkie-timezone-escape").toFile()
-    val rootfs = File(dir, "rootfs").apply { mkdirs() }
-    val outside = File(dir, "outside").apply { mkdirs() }
-    val localtime = File(outside, "localtime").apply { writeText("keep") }
-    Files.createSymbolicLink(File(rootfs, "etc").toPath(), outside.toPath())
-    File(rootfs, "usr/share/zoneinfo/UTC").apply { parentFile.mkdirs(); writeText("TZif-utc") }
-    val env = TestEnv.env().copy(filesDir = File(dir, "files"), timeZone = "UTC")
-
-    val overlays = GuestFiles.prepareIdentity(env, spec.copy(rootfs = rootfs.path), intArrayOf())
-
-    assertEquals("keep", localtime.readText())
-    assertFalse(Files.isSymbolicLink(localtime.toPath()))
-    assertEquals("TZif-utc", overlays.getValue("/etc/localtime").readText())
 }
