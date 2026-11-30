@@ -271,6 +271,11 @@ object GuestFiles {
         val out =
             linkedMapOf("/etc/passwd" to passwd, "/etc/group" to group, "/etc/hostname" to hostname)
         localtime(env, spec)?.let { out["/etc/localtime"] = it }
+        if (isZoneId(env.timeZone)) {
+            out["/etc/timezone"] = File(env.guestGenerated, "timezone").apply {
+                writeText(env.timeZone + "\n")
+            }
+        }
         seedLocaleConf(spec, env.locale)
         return out
     }
@@ -297,17 +302,30 @@ object GuestFiles {
     }
 
     /**
-     * The guest's `/etc/localtime`: a copy of the image's own zoneinfo file for the device's time zone.
+     * The guest's `/etc/localtime`: a relative symlink to the image's zoneinfo for the device's time zone.
      * bootc images ship without one (first boot or `timedatectl` makes it), and glib, GNOME and Java read
-     * the file rather than `$TZ`. A copy, not a symlink, because the bind is resolved on the host. Null
-     * when the id is not a plain zoneinfo path or the image has no tzdata for it; `TZ` still applies.
+     * the file rather than `$TZ`. The link must live in the rootfs, not be bound: proot resolves bind
+     * sources on the host. Returns a regular-file bind fallback if the link cannot be written, else
+     * null. Without matching tzdata, leaves the image's existing localtime untouched; `TZ` still applies.
      */
     fun localtime(env: EngineEnv, spec: ShellSpec): File? {
         if (!isZoneId(env.timeZone)) return null
         val zone = File(spec.rootfs, "usr/share/zoneinfo/${env.timeZone}")
         if (!zone.isFile) return null
         val out = File(env.guestGenerated, "localtime")
-        return try { zone.copyTo(out, overwrite = true) } catch (_: Exception) { null }
+        val fallback = try { zone.copyTo(out, overwrite = true) } catch (_: Exception) { null }
+        return try {
+            val rootfs = File(spec.rootfs).canonicalFile
+            val localtime = File(rootfs, "etc/localtime")
+            val etc = localtime.parentFile.canonicalFile
+            if (!etc.toPath().startsWith(rootfs.toPath())) return fallback
+            java.nio.file.Files.deleteIfExists(localtime.toPath())
+            java.nio.file.Files.createSymbolicLink(
+                localtime.toPath(),
+                File("../usr/share/zoneinfo/${env.timeZone}").toPath(),
+            )
+            null
+        } catch (_: Exception) { fallback }
     }
 
     /**

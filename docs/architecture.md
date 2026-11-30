@@ -12,7 +12,7 @@ MainActivity (Compose) --binds--> SessionService (foreground, specialUse)
 ## Packages (`io.github.keplersj.selkie`)
 
 - `engine/` `EngineEnv` (paths, uid, DNS), `DroidcClient` (command line, process, ring buffer, `Flow<DroidcEvent>`), `Models.kt` (sealed events, `NdjsonParser`, status/shell-spec models).
-- `proot/` `ProotCommandBuilder` (pure argv/env, unit-tested) and `GuestFiles` (creates the host dirs/files that binds refer to: writable `/tmp`, `/run`, `/dev/shm` (`/tmp` and `/dev/shm` 1777), generated `resolv.conf`, `/etc/passwd`, `/etc/group`, `/etc/hostname` (the container's name, `selkie` for the default one) and `/etc/localtime` (the image's zoneinfo file for the device's time zone), fake `/proc/{stat,version,loadavg,uptime}` and the `/proc/sys` values tools read (overflowuid, cap_last_cap, inotify and file limits, hostname, osrelease) only when unreadable; `/proc/version` uses the real `uname` release, and `SessionService` advances `/proc/uptime` every second while a container runs). Every guest process also gets `TZ` and `LANG` from the device unless the image sets them; `LANG` falls back to `C.UTF-8` when the image lacks the device's locale.
+- `proot/` `ProotCommandBuilder` (pure argv/env, unit-tested) and `GuestFiles` (creates the host dirs/files that binds refer to: writable `/tmp`, `/run`, `/dev/shm` (`/tmp` and `/dev/shm` 1777), generated `resolv.conf`, `/etc/passwd`, `/etc/group`, `/etc/hostname` (the container's name, `selkie` for the default one) and `/etc/timezone` (the device's zone id), fake `/proc/{stat,version,loadavg,uptime}` and the `/proc/sys` values tools read (overflowuid, cap_last_cap, inotify and file limits, hostname, osrelease) only when unreadable; `/proc/version` uses the real `uname` release, and `SessionService` advances `/proc/uptime` every second while a container runs). Every guest process also gets `TZ` and `LANG` from the device unless the image sets them; `LANG` falls back to `C.UTF-8` when the image lacks the device's locale.
 - `usb/` `UsbBridge` (USB devices for the guest), `UsbTree` and `UsbProtocol` (pure, unit-tested).
 - `platform/PhantomProcessCheck` the one class that decides whether "Disable child process restrictions" is on.
 - `service/` `SessionService`, `ServiceState`/`Operation` state.
@@ -23,6 +23,12 @@ MainActivity (Compose) --binds--> SessionService (foreground, specialUse)
 The generated `/etc/group` keeps the image's groups and names otherwise unknown supplementary GIDs
 from the Android app process, so `id -Gn` and `groups` can resolve them. These entries describe the
 groups the process already carries; they do not grant any additional groups.
+
+On each launch, `/etc/localtime` is made a relative symlink to
+`../usr/share/zoneinfo/<device zone id>` when the image has that zone. It lives in the rootfs rather
+than a bind, so `readlink` exposes the zone name to GNOME and systemd; proot would dereference a bound
+symlink on the host. If the link cannot be written, the zoneinfo bytes are bound as a regular-file
+fallback. Without matching zoneinfo, the image's existing `/etc/localtime` is left untouched.
 
 ## droidc contract
 
