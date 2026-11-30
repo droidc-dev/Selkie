@@ -112,4 +112,15 @@ class SessionDefaultsTest {
             ("_selkie_services" to Json.parseToJsonElement("""{"version":2}""")))
         assertEquals(unknown, SessionDefaults.updated(unknown))
     }
+
+    @Test fun rootModeLeavesGeneratedServicesUntouched() {
+        val rootEnv = env.copy(rootMode = true, su = "/system/bin/su")
+        val file = save(override(oldServices), rootEnv)
+        val before = file.readText()
+        SessionDefaults.refresh(rootEnv)
+        assertEquals(before, file.readText())
+        assertEquals(listOf("session.json"), file.parentFile!!.list()!!.toList())
+        SessionDefaults.refresh(rootEnv.copy(rootMode = false))
+        assertEquals(defaults, Json.parseToJsonElement(file.readText()).jsonObject["services"])
+    }
 }

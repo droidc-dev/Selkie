@@ -1228,7 +1228,7 @@ class SessionService : Service() {
                 val outcome = DroidcClient(env).setSession(renderer, exec, services, name)
                 if (outcome is DroidcOutcome.Failure) outcome.error.message
                 else try {
-                    SessionDefaults.refresh(env)
+                    if (!env.useRoot) SessionDefaults.refresh(env)
                     null
                 } catch (e: Exception) {
                     "Session saved, but could not update generated services: ${e.message ?: e.javaClass.simpleName}"

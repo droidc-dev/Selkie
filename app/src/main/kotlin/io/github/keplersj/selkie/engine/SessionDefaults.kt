@@ -43,6 +43,7 @@ object SessionDefaults {
     /** Call before shell-spec, so the keeper, desktop and standalone apps see the updated definition. */
     @Synchronized
     fun refresh(env: EngineEnv) {
+        if (env.useRoot) return
         val root = if (env.isDefaultContainer) env.droidcRoot else File(env.droidcRoot, "containers/${env.container}")
         val file = File(root, "session.json")
         if (!file.isFile) return
