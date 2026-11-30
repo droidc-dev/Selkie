@@ -155,8 +155,8 @@ data class GuestNotification(
 class GuestNotifier(private val context: Context, private val isVisible: (String) -> Boolean = { false }) {
     private var channelsMade = false
     private val handler = Handler(Looper.getMainLooper())
-    private val drain = Runnable { synchronized(this) { limiter.drain() } }
-    private val limiter = GuestNotificationLimiter(
+    private val drain: Runnable = Runnable { synchronized(this) { limiter.drain() } }
+    private val limiter: GuestNotificationLimiter = GuestNotificationLimiter(
         now = SystemClock::elapsedRealtime,
         schedule = { delay ->
             handler.removeCallbacks(drain)
