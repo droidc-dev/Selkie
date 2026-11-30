@@ -189,7 +189,7 @@ impl From<Rect> for WideRect {
     }
 }
 
-fn narrow(value: i64) -> i32 {
+pub(crate) fn narrow(value: i64) -> i32 {
     value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 

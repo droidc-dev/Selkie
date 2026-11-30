@@ -445,13 +445,62 @@ fn extreme_subsurface_and_popup_positions_keep_compositor_alive() {
         f.pixels.iter().all(|&p| p == RED)
     });
 
+    let first = c.compositor.as_ref().unwrap().create_surface(&qh, ());
+    let first_sub = c
+        .subcompositor
+        .as_ref()
+        .unwrap()
+        .get_subsurface(&first, &surface, &qh, ());
+    first_sub.set_position(i32::MAX, 0);
+    first.attach(Some(&blue), 0, 0);
+    first.commit();
+    let second = c.compositor.as_ref().unwrap().create_surface(&qh, ());
+    let second_sub = c
+        .subcompositor
+        .as_ref()
+        .unwrap()
+        .get_subsurface(&second, &first, &qh, ());
+    second_sub.set_position(i32::MAX, 0);
+    second.attach(Some(&blue), 0, 0);
+    second.commit();
+    let third = c.compositor.as_ref().unwrap().create_surface(&qh, ());
+    let third_sub = c
+        .subcompositor
+        .as_ref()
+        .unwrap()
+        .get_subsurface(&third, &second, &qh, ());
+    third_sub.set_position(-i32::MAX, 0);
+    third.attach(Some(&blue), 0, 0);
+    third.commit();
+    q.roundtrip(&mut c).unwrap();
+    assert!(sink
+        .0
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .pixels
+        .iter()
+        .all(|&p| p == RED));
+    let fourth = c.compositor.as_ref().unwrap().create_surface(&qh, ());
+    let fourth_sub = c
+        .subcompositor
+        .as_ref()
+        .unwrap()
+        .get_subsurface(&fourth, &third, &qh, ());
+    fourth_sub.set_position(-i32::MAX, 0);
+    fourth.attach(Some(&blue), 0, 0);
+    fourth.commit();
+    q.roundtrip(&mut c).unwrap();
+    frame_until(&sink, "offsets cancel", |f| f.pixels[0] == BLUE);
+
     let pos = c.wm.as_ref().unwrap().create_positioner(&qh, ());
     pos.set_size(1, 1);
     pos.set_anchor_rect(0, 0, 1, 1);
     pos.set_offset(i32::MIN, i32::MIN);
     let ps = c.compositor.as_ref().unwrap().create_surface(&qh, ());
     let pxs = c.wm.as_ref().unwrap().get_xdg_surface(&ps, &qh, ());
-    let _popup = pxs.get_popup(Some(&xs), &pos, &qh, ());
+    let popup = pxs.get_popup(Some(&xs), &pos, &qh, ());
     ps.commit();
     until(&mut q, &mut c, "extreme popup configure", |c| {
         !c.popup_configures.is_empty()
@@ -474,6 +523,15 @@ fn extreme_subsurface_and_popup_positions_keep_compositor_alive() {
     until(&mut q, &mut c, "nested popup configure", |c| {
         c.popup_configures.len() >= 2
     });
+    pos.set_size(2, 1);
+    pos.set_gravity(xdg_positioner::Gravity::Right);
+    pos.set_constraint_adjustment(xdg_positioner::ConstraintAdjustment::SlideX);
+    pos.set_offset(i32::MAX - 1, 0);
+    popup.reposition(&pos, 1);
+    until(&mut q, &mut c, "constrained popup configure", |c| {
+        c.popup_configures.len() >= 3
+    });
+    assert_eq!(c.popup_configures.last(), Some(&(6, 0, 2, 1)));
     q.roundtrip(&mut c).unwrap();
     h.stop();
 }

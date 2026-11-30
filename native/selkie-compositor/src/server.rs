@@ -976,31 +976,31 @@ impl State {
 
     /// Where `id`'s window geometry starts, in logical output coordinates (the toplevel's is the
     /// output's corner; a popup's is its parent's plus its placement).
-    fn geometry_origin(&self, id: &ObjectId, depth: u32) -> (i32, i32) {
+    fn geometry_origin(&self, id: &ObjectId, depth: u32) -> (i64, i64) {
         if depth > 32 {
             return (0, 0);
         }
         match self.popup_of(id) {
             Some(p) => {
                 let (x, y) = self.geometry_origin(&p.parent, depth + 1);
-                (x.saturating_add(p.rect.x), y.saturating_add(p.rect.y))
+                (x + i64::from(p.rect.x), y + i64::from(p.rect.y))
             }
             None => (0, 0),
         }
     }
 
     /// Where `id`'s surface origin is, in logical output coordinates.
-    pub(super) fn surface_origin(&self, id: &ObjectId) -> (i32, i32) {
+    pub(super) fn surface_origin(&self, id: &ObjectId) -> (i64, i64) {
         let (x, y) = self.geometry_origin(id, 0);
         let (gx, gy) = self
             .surfaces
             .get(id)
             .map(|s| s.geometry_origin())
             .unwrap_or((0, 0));
-        (x.saturating_sub(gx), y.saturating_sub(gy))
+        (x - i64::from(gx), y - i64::from(gy))
     }
 
-    fn push_layers(&self, id: &ObjectId, origin: (i32, i32), layers: &mut Vec<Layer>, depth: u32) {
+    fn push_layers(&self, id: &ObjectId, origin: (i64, i64), layers: &mut Vec<Layer>, depth: u32) {
         let Some(s) = self.surfaces.get(id) else {
             return;
         };
@@ -1014,10 +1014,7 @@ impl State {
             let pos = self.surfaces.get(c).map(|c| c.sub_pos).unwrap_or((0, 0));
             self.push_layers(
                 c,
-                (
-                    origin.0.saturating_add(pos.0),
-                    origin.1.saturating_add(pos.1),
-                ),
+                (origin.0 + i64::from(pos.0), origin.1 + i64::from(pos.1)),
                 layers,
                 depth + 1,
             );
@@ -1027,7 +1024,7 @@ impl State {
         }
         layers.push(Layer {
             content,
-            dst: Rect::new(origin.0, origin.1, w, h),
+            dst: Rect::new(scene::narrow(origin.0), scene::narrow(origin.1), w, h),
             src: s.vp_src,
         });
         for c in &s.above {
@@ -1149,7 +1146,11 @@ impl State {
                 continue;
             };
             let (ox, oy) = self.surface_origin(&p.surface);
-            if Rect::new(ox, oy, w, h).contains(x, y) {
+            if x >= ox as f64
+                && y >= oy as f64
+                && x < (ox + i64::from(w)) as f64
+                && y < (oy + i64::from(h)) as f64
+            {
                 return Some((i + 1, (r, (ox as f64, oy as f64))));
             }
         }
@@ -1366,8 +1367,8 @@ impl State {
         let parent = self.popups[i].parent.clone();
         let (px, py) = self.geometry_origin(&parent, 0);
         let rect = self.popups[i].positioner.place(Rect::new(
-            px.saturating_neg(),
-            py.saturating_neg(),
+            scene::narrow(-px),
+            scene::narrow(-py),
             lw,
             lh,
         ));
