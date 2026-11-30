@@ -118,6 +118,12 @@ when the screen is left; Stop ends it.
 Guest notifications for a container are posted silently while its running desktop surface or selected terminal
 tab is on a resumed screen and the device is interactive. They remain in the notification shade and bridge to
 Wear; notifications from other containers alert normally.
+Across containers, guest posts share a four-per-second token bucket; queued updates coalesce by key.
+After ten new notifications from one app in a rolling minute, further ones are represented by a
+per-app summary until they age out. At most 40 guest notifications (including summaries) are shown
+on Android; the oldest low or normal entries are removed from Android first, without closing them in
+the guest. If all 40 are high priority, additional new entries are not shown. Updates to a notification
+that Android has promoted are spaced at least one second apart.
 
 Which session runs is the image's business (`containers.droidc.session.renderer|exec|services` labels,
 see droidc's design doc). For images without them the session settings screen writes droidc's override
