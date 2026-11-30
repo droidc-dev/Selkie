@@ -93,6 +93,11 @@ owners, so it is much faster and `sudo` works. Off by default; see [docs/archite
 Android 12+ kills proot's children unless Developer options → **Disable child process restrictions** is on.
 Selkie explains this on first run (Samsung: Settings → About tablet → Software information → tap Build number 7 times).
 
+Android controls CPU scheduling separately from the foreground service. On some devices, Selkie and its
+guest can be placed in a slower background CPU group when another app has focus, even while sessions
+keep running. For CPU-heavy work, keep Selkie focused if possible. The session notification warns when
+Selkie's own CPU group is reported as `/background`; it does not measure every guest process.
+
 ## Dependencies
 
 | Dependency | Why |
