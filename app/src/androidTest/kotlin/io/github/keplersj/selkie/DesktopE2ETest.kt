@@ -34,6 +34,8 @@ import java.io.File
  * - [gnomeHeadless]: `renderer=screencast`, gnome-shell 50 shown by droidc bridge. Checks that frames
  *   reach the screen, that a key pressed in the Android view reaches the compositor, and that Super
  *   (overlay button) changes what GNOME shows.
+ * - [gnomeHeadlessAfterServicesUpgrade]: starts from an unmarked pre-#96 override, checks the
+ *   current services are used and that audio reaches Android without resetting the user's session.
  * - [gtkAppNested]: `renderer=wayland`, a GTK 4 app (Nautilus) as a direct client of Selkie's
  *   compositor, the path nested session compositors (KWin, cosmic-comp, gamescope) take.
  * - [appShortcutAtDisplayScale]: a pinned app's home screen shortcut (Nautilus) opens that app on
@@ -412,6 +414,42 @@ class DesktopE2ETest {
         }
         log("SELKIE_PROCS $label count=${hits.size}")
         hits.take(40).forEach { log("SELKIE_PROCS $label $it") }
+    }
+
+    @Test fun gnomeHeadlessAfterServicesUpgrade() {
+        val s = service()
+        ensureBluefin(s)
+        val env = engineEnvFrom(ctx)
+        // Reproduce the persisted state of an older install, bypassing Selkie's save-time marker.
+        val oldServices = JsonArray(listOf(
+            Json.parseToJsonElement(PipeWireServices.JSON).jsonArray.first(),
+            JsonArray(listOf(JsonPrimitive("wireplumber"))),
+        ))
+        val outcome = runBlocking {
+            DroidcClient(env).setSession("screencast", """["gnome-shell","--headless"]""",
+                oldServices.toString(), "GNOME")
+        }
+        assertTrue("could not seed old override: $outcome", outcome is DroidcOutcome.Success)
+        val before = runBlocking { (DroidcClient(env).shellSpec() as DroidcOutcome.Success).shellSpec().session!! }
+        assertEquals(oldServices, Json.parseToJsonElement(
+            File(env.droidcRoot, "session.json").readText()).jsonObject["services"])
+        inst.runOnMainSync { s.refreshStatus() }
+        waitFor("old session in shell-spec", 120_000) { s.state.value.graphical?.services == before.services }
+        openDesktop(s, 50, "gnome-services-upgrade")
+        try {
+            val after = runBlocking { (DroidcClient(env).shellSpec() as DroidcOutcome.Success).shellSpec().session!! }
+            assertEquals(before.copy(services = after.services), after)
+            assertEquals(Json.parseToJsonElement(PipeWireServices.JSON),
+                Json.parseToJsonElement(File(env.droidcRoot, "session.json").readText()).jsonObject["services"])
+            waitFor("WirePlumber and pipewire-pulse", 60_000) {
+                countProcs("wireplumber") > 0 && countProcs("pipewire-pulse") > 0
+            }
+            assertTrue(File(env.guestRuntimeDir,
+                "selkie-xdg/wireplumber/wireplumber.conf.d/50-selkie-access.conf").isFile)
+            checkSound(s)
+        } finally {
+            inst.runOnMainSync { s.stopDesktop() }
+        }
     }
 
     @Test fun gnomeHeadless() {
