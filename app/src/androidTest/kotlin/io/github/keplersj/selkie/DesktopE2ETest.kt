@@ -259,6 +259,21 @@ class DesktopE2ETest {
         } catch (e: Throwable) { log("SELKIE_GUEST $label failed: $e"); "" }
     }
 
+    private fun checkPortalSettings() {
+        // A terminal's separate proot can work while apps activated by systemd are refused (#176).
+        val out = guestProbe("portal-settings", """
+            systemd-run --user --wait --pipe -q \
+                gdbus call --session \
+                -d org.freedesktop.portal.Desktop -o /org/freedesktop/portal/desktop \
+                -m org.freedesktop.portal.Settings.ReadOne org.freedesktop.appearance color-scheme \
+                && echo SELKIE_PORTAL_SETTINGS_OK
+        """.trimIndent(), timeoutSec = 60, supervised = true)
+        assertTrue("portal Settings.ReadOne from a user service failed: $out",
+            out.lineSequence().any { it.trim() == "SELKIE_PORTAL_SETTINGS_OK" })
+        assertTrue("portal Settings.ReadOne returned no color-scheme value: $out",
+            Regex("""\(<?uint32 [012]>?,?\)""").containsMatchIn(out))
+    }
+
     /**
      * Turns Android's night mode on and checks that GNOME's color scheme follows it through
      * `droidc host-link`, then puts night mode back. Logged as a metric, like the sound check.
@@ -423,6 +438,7 @@ class DesktopE2ETest {
         settle(s)
         screenshot("gnome-1.png")
         checkSound(s)
+        checkPortalSettings()
         checkAppearance()
         checkMedia(s)
 
