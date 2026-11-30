@@ -86,7 +86,10 @@ internal class GuestNotificationLimiter(
     }
 
     fun dismissSummary(container: String, identity: String) {
-        bursts[container to identity]?.suppressed?.clear()
+        bursts[container to identity]?.suppressed?.let { suppressed ->
+            suppressed.keys.forEach { key -> known[key]?.let { known[key] = it.copy(suppressed = false) } }
+            suppressed.clear()
+        }
         removeId(Id.Summary(container, identity))
         drain()
     }
@@ -108,7 +111,10 @@ internal class GuestNotificationLimiter(
             val expired = burst.suppressed.filterValues { it <= time - MINUTE }.keys
             if (expired.isNotEmpty()) {
                 val app = expired.firstNotNullOfOrNull { known[it]?.app }
-                expired.toList().forEach { burst.suppressed.remove(it) }
+                expired.toList().forEach {
+                    burst.suppressed.remove(it)
+                    known[it]?.let { entry -> known[it] = entry.copy(suppressed = false) }
+                }
                 if (app != null) updateSummary(app, burst)
             }
             if (burst.arrivals.isEmpty() && burst.suppressed.isEmpty()) bursts.remove(key)
