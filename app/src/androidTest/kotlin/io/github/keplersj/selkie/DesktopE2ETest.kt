@@ -416,9 +416,7 @@ class DesktopE2ETest {
         hits.take(40).forEach { log("SELKIE_PROCS $label $it") }
     }
 
-    @Test fun gnomeHeadlessAfterServicesUpgrade() {
-        val s = service()
-        ensureBluefin(s)
+    private fun seedLegacySession(s: SessionService): EngineEnv {
         val env = engineEnvFrom(ctx)
         // Reproduce the persisted state of an older install, bypassing Selkie's save-time marker.
         val oldServices = JsonArray(listOf(
@@ -435,6 +433,14 @@ class DesktopE2ETest {
             File(env.droidcRoot, "session.json").readText()).jsonObject["services"])
         inst.runOnMainSync { s.refreshStatus() }
         waitFor("old session in shell-spec", 120_000) { s.state.value.graphical?.services == before.services }
+        return env
+    }
+
+    @Test fun gnomeHeadlessAfterServicesUpgrade() {
+        val s = service()
+        ensureBluefin(s)
+        val env = seedLegacySession(s)
+        val before = runBlocking { (DroidcClient(env).shellSpec() as DroidcOutcome.Success).shellSpec().session!! }
         openDesktop(s, 50, "gnome-services-upgrade")
         try {
             val after = runBlocking { (DroidcClient(env).shellSpec() as DroidcOutcome.Success).shellSpec().session!! }
@@ -794,6 +800,7 @@ class DesktopE2ETest {
     @Test fun appShortcutAtDisplayScale() {
         val s = service()
         ensureBluefin(s)
+        val env = seedLegacySession(s)
         val id = "org.gnome.Nautilus.desktop"
         waitFor("the container's apps", 5 * 60_000L, 2000) { s.state.value.apps?.apps?.any { it.id == id } == true }
         val app = s.state.value.apps!!.apps.first { it.id == id }
@@ -808,6 +815,9 @@ class DesktopE2ETest {
             s.state.value.desktopApp?.id == id && colors(s) > 5
         }
         log("SELKIE_METRIC app_shortcut_first_frame_seconds=${(SystemClock.uptimeMillis() - t0) / 1000.0} stats=${stats(s)}")
+        assertEquals("standalone apps refresh generated services too",
+            Json.parseToJsonElement(PipeWireServices.JSON),
+            Json.parseToJsonElement(File(env.droidcRoot, "session.json").readText()).jsonObject["services"])
         val want = io.github.keplersj.selkie.display.DisplayScale.of(ctx).toDouble()
         val got = stats(s)?.get("app_scale")?.jsonPrimitive?.doubleOrNull
         assertNotNull("app mode: ${stats(s)}", got)

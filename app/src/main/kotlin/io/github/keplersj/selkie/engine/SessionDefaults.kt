@@ -40,7 +40,7 @@ object SessionDefaults {
         return JsonObject(override + mapOf("services" to defaults, GENERATED_SERVICES to defaults))
     }
 
-    /** Call before shell-spec, so both the service keeper and the desktop see the updated definition. */
+    /** Call before shell-spec, so the keeper, desktop and standalone apps see the updated definition. */
     @Synchronized
     fun refresh(env: EngineEnv) {
         val root = if (env.isDefaultContainer) env.droidcRoot else File(env.droidcRoot, "containers/${env.container}")

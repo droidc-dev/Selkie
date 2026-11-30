@@ -123,10 +123,11 @@ Which session runs is the image's business (`containers.droidc.session.renderer|
 see droidc's design doc). For images without them the session settings screen writes droidc's override
 (`droidc session set`); there is no table of desktops in Selkie or droidc.
 
-Before starting a desktop, Selkie refreshes only its generated helper services in that container's
-`session.json`, before reading `shell-spec`. An exact match for the old PipeWire wrapper plus bare
-WirePlumber is migrated to the current audio services. Defaults saved by the session settings screen
-are also marked with `_selkie_services`, a snapshot of the generated service list that droidc ignores.
+Before starting a desktop or standalone app, Selkie refreshes only its generated helper services in
+that container's `session.json`, before reading `shell-spec`. An exact match for the old PipeWire
+wrapper plus bare WirePlumber is migrated to the current audio services. Defaults saved by the session
+settings screen are also marked with `_selkie_services`, a snapshot of the generated service list
+that droidc ignores.
 Later builds replace the services only while they still match that snapshot. Customized service lists
 (including empty lists) are left alone; the command, renderer, name, form factors, other override fields
 and per-device picker choices are always preserved. No override is created for an image using labels

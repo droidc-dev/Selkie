@@ -774,7 +774,7 @@ class SessionService : Service() {
         desktopJob = scope.launch {
             val p = try {
                 withContext(Dispatchers.IO) {
-                    if (app == null && !env.useRoot) SessionDefaults.refresh(env)
+                    if (!env.useRoot) SessionDefaults.refresh(env)
                     val outcome = DroidcClient(env).shellSpec()
                     val spec = (outcome as? DroidcOutcome.Success)?.shellSpec()
                         ?: error("shell-spec failed: ${(outcome as? DroidcOutcome.Failure)?.error?.message}")
@@ -1231,7 +1231,7 @@ class SessionService : Service() {
                     SessionDefaults.refresh(env)
                     null
                 } catch (e: Exception) {
-                    e.message ?: "Could not update session services"
+                    "Session saved, but could not update generated services: ${e.message ?: e.javaClass.simpleName}"
                 }
             }
             onDone(error)
