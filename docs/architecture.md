@@ -24,9 +24,10 @@ The generated `/etc/group` keeps the image's groups and names otherwise unknown 
 from the Android app process, so `id -Gn` and `groups` can resolve them. These entries describe the
 groups the process already carries; they do not grant any additional groups.
 
-Guest launch commands (including the shared service keeper, spawn-server's fake-root commands and
-root-mode `enter`) set umask 022 before proot or enter starts, so guest processes and mount points
-do not inherit Android's 077 mask. Proot launches use `/system/bin/sh -c 'umask 022; exec "$@"' sh ...`;
+Guest launch commands (including the shared service keeper, the spawn server and its fake-root
+commands, and root-mode `enter`) set umask 022 before proot, spawn-server or enter starts, so guest
+processes and mount points do not inherit Android's 077 mask. Proot and spawn-server launches use
+`/system/bin/sh -c 'umask 022; exec "$@"' sh ...`;
 root entry sets the mask in its su script. This does not change the app's process-wide umask.
 `GuestFiles` explicitly sets generated files to 0644 and directories to 0755, including on subsequent
 launches; `/tmp` and `/dev/shm` stay 1777 and the XDG runtime directory stays private (0700).

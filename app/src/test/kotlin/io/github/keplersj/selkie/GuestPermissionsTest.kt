@@ -31,9 +31,11 @@ class GuestPermissionsTest {
         val enter = EnterCommandBuilder(TestEnv.env().copy(su = "/system/bin/su"), spec)
             .command(listOf("/bin/true"), File("/cache/pid"))
         assertTrue(enter.argv[2], enter.argv[2].contains("; umask 022; exec "))
-        // spawn-server appends each requested command to this launcher.
-        val launcher = b.spawnServer().argv.dropWhile { it != "--" }.drop(1)
-        assertEquals(wrapper + b.prootArgs(rootMode = true), launcher)
+        // The server creates staging files before launching proot; both must inherit 022.
+        val server = b.spawnServer().argv
+        assertEquals(wrapper, server.take(wrapper.size))
+        val launcher = server.dropWhile { it != "--" }.drop(1)
+        assertEquals(b.prootArgs(rootMode = true), launcher)
     }
 
     @Test fun wrapperOverridesInheritedMaskAndPreservesLiteralArguments() {
