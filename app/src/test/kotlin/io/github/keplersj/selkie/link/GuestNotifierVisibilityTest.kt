@@ -17,6 +17,29 @@ import java.util.concurrent.TimeUnit
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [32])
 class GuestNotifierVisibilityTest {
+    @Test fun summaryDismissalIntentsDoNotCollideOnHash() {
+        val context = RuntimeEnvironment.getApplication()
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val notifier = GuestNotifier(context)
+        for (app in listOf("Aa", "BB")) {
+            repeat(11) {
+                notifier.show(GuestNotification(
+                    GuestNotification.scopedKey("bluefin", "$app:$it"), "private", appId = app,
+                ))
+            }
+        }
+        shadowOf(Looper.getMainLooper()).idleFor(5, TimeUnit.SECONDS)
+        val summaries = manager.activeNotifications.filter {
+            it.notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString().startsWith("1 more from")
+        }
+        assertEquals(2, summaries.size)
+        assertNotEquals(summaries[0].notification.deleteIntent, summaries[1].notification.deleteIntent)
+        assertNotEquals(
+            shadowOf(summaries[0].notification.deleteIntent).savedIntent.getStringExtra(GuestNotifier.EXTRA_KEY),
+            shadowOf(summaries[1].notification.deleteIntent).savedIntent.getStringExtra(GuestNotifier.EXTRA_KEY),
+        )
+    }
+
     @Test fun burstSummaryIsPostedAndRemovedWithItsContainer() {
         val context = RuntimeEnvironment.getApplication()
         val manager = context.getSystemService(NotificationManager::class.java)

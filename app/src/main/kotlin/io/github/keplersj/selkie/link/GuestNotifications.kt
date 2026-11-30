@@ -9,6 +9,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -222,7 +223,10 @@ class GuestNotifier(private val context: Context, private val isVisible: (String
                 .setSilent(true)
                 .setDeleteIntent(PendingIntent.getService(
                     context, requestCode("summary", summaryTag(item.id)),
-                    serviceIntent(ACTION_SUMMARY_DISMISSED, summaryTag(item.id)),
+                    serviceIntent(ACTION_SUMMARY_DISMISSED, summaryTag(item.id)).setData(
+                        Uri.Builder().scheme("selkie").authority("notification-summary")
+                            .appendPath(summaryTag(item.id)).build(),
+                    ),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                 ))
             return try {
