@@ -983,7 +983,7 @@ impl State {
         match self.popup_of(id) {
             Some(p) => {
                 let (x, y) = self.geometry_origin(&p.parent, depth + 1);
-                (x + p.rect.x, y + p.rect.y)
+                (x.saturating_add(p.rect.x), y.saturating_add(p.rect.y))
             }
             None => (0, 0),
         }
@@ -997,7 +997,7 @@ impl State {
             .get(id)
             .map(|s| s.geometry_origin())
             .unwrap_or((0, 0));
-        (x - gx, y - gy)
+        (x.saturating_sub(gx), y.saturating_sub(gy))
     }
 
     fn push_layers(&self, id: &ObjectId, origin: (i32, i32), layers: &mut Vec<Layer>, depth: u32) {
@@ -1012,7 +1012,15 @@ impl State {
         }
         let child = |c: &ObjectId, layers: &mut Vec<Layer>| {
             let pos = self.surfaces.get(c).map(|c| c.sub_pos).unwrap_or((0, 0));
-            self.push_layers(c, (origin.0 + pos.0, origin.1 + pos.1), layers, depth + 1);
+            self.push_layers(
+                c,
+                (
+                    origin.0.saturating_add(pos.0),
+                    origin.1.saturating_add(pos.1),
+                ),
+                layers,
+                depth + 1,
+            );
         };
         for c in &s.below {
             child(c, layers);
@@ -1357,7 +1365,12 @@ impl State {
         let (lw, lh) = scene::logical_size(self.width, self.height, self.app.unwrap_or(1.0));
         let parent = self.popups[i].parent.clone();
         let (px, py) = self.geometry_origin(&parent, 0);
-        let rect = self.popups[i].positioner.place(Rect::new(-px, -py, lw, lh));
+        let rect = self.popups[i].positioner.place(Rect::new(
+            px.saturating_neg(),
+            py.saturating_neg(),
+            lw,
+            lh,
+        ));
         let serial = self.next_serial();
         let p = &mut self.popups[i];
         p.rect = rect;
@@ -1368,12 +1381,17 @@ impl State {
 
 fn read_frame(b: &BufferInfo) -> Option<Frame> {
     let pool = b.pool.lock().unwrap();
-    let row = b.width as usize * 4;
-    if b.stride < row || b.offset + b.stride * (b.height as usize - 1) + row > pool.len {
+    let row = (b.width as usize).checked_mul(4)?;
+    let end = b
+        .stride
+        .checked_mul((b.height as usize).checked_sub(1)?)?
+        .checked_add(b.offset)?
+        .checked_add(row)?;
+    if b.stride < row || end > pool.len {
         return None;
     }
     let opaque = b.format == wl_shm::Format::Xrgb8888;
-    let mut pixels = Vec::with_capacity(b.width as usize * b.height as usize);
+    let mut pixels = Vec::with_capacity((b.width as usize).checked_mul(b.height as usize)?);
     for y in 0..b.height as usize {
         // SAFETY: bounds checked above against the mapping length.
         let src = unsafe {
@@ -1752,7 +1770,11 @@ impl Dispatch<wl_shm_pool::WlShmPool, ()> for State {
                         return;
                     }
                 };
-                if offset < 0 || width <= 0 || height <= 0 || stride < width * 4 {
+                if offset < 0
+                    || width <= 0
+                    || height <= 0
+                    || i64::from(stride) < i64::from(width) * 4
+                {
                     pool.post_error(wl_shm::Error::InvalidStride, "bad buffer geometry");
                     return;
                 }

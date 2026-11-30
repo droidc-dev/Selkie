@@ -5,8 +5,8 @@ use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 use wayland_client::protocol::{
-    wl_buffer, wl_compositor, wl_output, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface,
-    wl_touch,
+    wl_buffer, wl_compositor, wl_output, wl_registry, wl_seat, wl_shm, wl_shm_pool,
+    wl_subcompositor, wl_subsurface, wl_surface, wl_touch,
 };
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum};
 use wayland_protocols::wp::fractional_scale::v1::client::{
@@ -20,6 +20,7 @@ use wayland_protocols::xdg::shell::client::{
 #[derive(Default)]
 struct Client {
     compositor: Option<wl_compositor::WlCompositor>,
+    subcompositor: Option<wl_subcompositor::WlSubcompositor>,
     shm: Option<wl_shm::WlShm>,
     wm: Option<xdg_wm_base::XdgWmBase>,
     seat: Option<wl_seat::WlSeat>,
@@ -53,6 +54,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Client {
         {
             match interface.as_str() {
                 "wl_compositor" => c.compositor = Some(r.bind(name, version.min(6), qh, ())),
+                "wl_subcompositor" => c.subcompositor = Some(r.bind(name, 1, qh, ())),
                 "wl_shm" => c.shm = Some(r.bind(name, 1, qh, ())),
                 "xdg_wm_base" => c.wm = Some(r.bind(name, 3, qh, ())),
                 "wl_seat" => c.seat = Some(r.bind(name, 5, qh, ())),
@@ -225,6 +227,8 @@ impl Dispatch<wl_touch::WlTouch, ()> for Client {
 }
 
 wayland_client::delegate_noop!(Client: ignore wl_compositor::WlCompositor);
+wayland_client::delegate_noop!(Client: ignore wl_subcompositor::WlSubcompositor);
+wayland_client::delegate_noop!(Client: ignore wl_subsurface::WlSubsurface);
 wayland_client::delegate_noop!(Client: ignore wl_shm::WlShm);
 wayland_client::delegate_noop!(Client: ignore wl_shm_pool::WlShmPool);
 wayland_client::delegate_noop!(Client: ignore wl_buffer::WlBuffer);
@@ -391,5 +395,85 @@ fn app_at_scale_with_a_popup() {
     assert_eq!((c.touches[1].1, c.touches[1].2), (50.0, 100.0));
 
     popup.destroy();
+    h.stop();
+}
+
+#[test]
+fn extreme_subsurface_and_popup_positions_keep_compositor_alive() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("wayland-0");
+    let sink = MemorySink::default();
+    let h = server::start_app(&socket, 8, 8, 1.0, Some(Box::new(sink.clone()))).unwrap();
+    let conn = Connection::from_socket(UnixStream::connect(&socket).unwrap()).unwrap();
+    let mut q = conn.new_event_queue();
+    let qh = q.handle();
+    conn.display().get_registry(&qh, ());
+    let mut c = Client::default();
+    q.roundtrip(&mut c).unwrap();
+    q.roundtrip(&mut c).unwrap();
+
+    let surface = c.compositor.as_ref().unwrap().create_surface(&qh, ());
+    let xs = c.wm.as_ref().unwrap().get_xdg_surface(&surface, &qh, ());
+    let _top = xs.get_toplevel(&qh, ());
+    surface.commit();
+    until(&mut q, &mut c, "configure", |c| c.acked > 0);
+    let red = solid(&c, &qh, 8, 8, [0, 0, 255, 0]);
+    let blue = solid(&c, &qh, 1, 1, [255, 0, 0, 0]);
+    surface.attach(Some(&red), 0, 0);
+    surface.commit();
+
+    let child = c.compositor.as_ref().unwrap().create_surface(&qh, ());
+    let sub = c
+        .subcompositor
+        .as_ref()
+        .unwrap()
+        .get_subsurface(&child, &surface, &qh, ());
+    sub.set_position(i32::MAX, i32::MIN);
+    child.attach(Some(&blue), 0, 0);
+    child.commit();
+    let grandchild = c.compositor.as_ref().unwrap().create_surface(&qh, ());
+    let nested = c
+        .subcompositor
+        .as_ref()
+        .unwrap()
+        .get_subsurface(&grandchild, &child, &qh, ());
+    nested.set_position(i32::MAX, i32::MIN);
+    grandchild.attach(Some(&blue), 0, 0);
+    grandchild.commit();
+    q.roundtrip(&mut c).unwrap();
+    frame_until(&sink, "offscreen subsurfaces", |f| {
+        f.pixels.iter().all(|&p| p == RED)
+    });
+
+    let pos = c.wm.as_ref().unwrap().create_positioner(&qh, ());
+    pos.set_size(1, 1);
+    pos.set_anchor_rect(0, 0, 1, 1);
+    pos.set_offset(i32::MIN, i32::MIN);
+    let ps = c.compositor.as_ref().unwrap().create_surface(&qh, ());
+    let pxs = c.wm.as_ref().unwrap().get_xdg_surface(&ps, &qh, ());
+    let _popup = pxs.get_popup(Some(&xs), &pos, &qh, ());
+    ps.commit();
+    until(&mut q, &mut c, "extreme popup configure", |c| {
+        !c.popup_configures.is_empty()
+    });
+    pxs.set_window_geometry(i32::MAX, i32::MAX, 1, 1);
+    ps.attach(Some(&blue), 0, 0);
+    ps.commit();
+    q.roundtrip(&mut c).unwrap();
+
+    let nested_pos = c.wm.as_ref().unwrap().create_positioner(&qh, ());
+    nested_pos.set_size(1, 1);
+    nested_pos.set_anchor_rect(0, 0, 1, 1);
+    let nested_surface = c.compositor.as_ref().unwrap().create_surface(&qh, ());
+    let nested_xs =
+        c.wm.as_ref()
+            .unwrap()
+            .get_xdg_surface(&nested_surface, &qh, ());
+    let _nested_popup = nested_xs.get_popup(Some(&pxs), &nested_pos, &qh, ());
+    nested_surface.commit();
+    until(&mut q, &mut c, "nested popup configure", |c| {
+        c.popup_configures.len() >= 2
+    });
+    q.roundtrip(&mut c).unwrap();
     h.stop();
 }
