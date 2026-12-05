@@ -150,6 +150,22 @@ class EngineE2ETest {
         assertEquals("id output: $id", 0, c4)
         val (c5, root) = inGuest(b.command(listOf("/usr/bin/id", "-u"), rootMode = true))
         assertEquals("root id output: $root", 0, c5); assertEquals("0", root.trim())
+        val hostnameCheck = """
+            expected=${'$'}1
+            test "${'$'}(uname -n)" = "${'$'}expected"
+            test "${'$'}(hostname)" = "${'$'}expected"
+            test "${'$'}HOSTNAME" = "${'$'}expected"
+            test "${'$'}(cat /etc/hostname)" = "${'$'}expected"
+            test "${'$'}(cat /proc/sys/kernel/hostname)" = "${'$'}expected"
+            getent -s files hosts "${'$'}expected" | grep -E '^::1[[:space:]]'
+            getent -s files ahostsv4 "${'$'}expected" | grep -E '^127\.0\.0\.1[[:space:]]'
+            getent hosts "${'$'}expected"
+        """.trimIndent()
+        val (hostnameExit, resolved) = inGuest(b.command(listOf(
+            "/usr/bin/env", "-i", "PATH=/usr/bin:/bin", "/bin/bash", "--noprofile", "--norc", "-exc",
+            hostnameCheck, "check-hostname", env.hostname,
+        )))
+        assertEquals("hostname check: $resolved", 0, hostnameExit)
         val usbProbe = File(env.usbDevDir, "selkie-e2e-probe")
         usbProbe.writeText("usb-bridge")
         try {
