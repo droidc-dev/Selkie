@@ -87,15 +87,7 @@ class MediaBridge(
             return
         }
         val cover = cover(p.artUrl)
-        session.setMetadata(MediaMetadata.Builder().apply {
-            putString(MediaMetadata.METADATA_KEY_TITLE, p.title.ifEmpty { p.identity })
-            putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, p.title.ifEmpty { p.identity })
-            putString(MediaMetadata.METADATA_KEY_ARTIST, branding.label(p.artist))
-            putString(MediaMetadata.METADATA_KEY_ALBUM, p.album)
-            putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, branding.label(MediaMapping.subtitle(p)))
-            p.lengthUs?.let { putLong(MediaMetadata.METADATA_KEY_DURATION, it / 1000) }
-            cover?.let { putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) }
-        }.build())
+        session.setMetadata(metadata(p, cover))
         session.setPlaybackState(PlaybackState.Builder()
             .setActions(MediaMapping.actions(p))
             .setState(MediaMapping.state(p), MediaMapping.positionMs(p), MediaMapping.speed(p),
@@ -104,6 +96,17 @@ class MediaBridge(
         session.isActive = true
         nm.notify(NOTIF_ID, notification(p, cover))
     }
+
+    /** What the session tells Android about the track; the artist and subtitle lead with the container. */
+    internal fun metadata(p: GuestPlayer, cover: Bitmap?): MediaMetadata = MediaMetadata.Builder().apply {
+        putString(MediaMetadata.METADATA_KEY_TITLE, p.title.ifEmpty { p.identity })
+        putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, p.title.ifEmpty { p.identity })
+        putString(MediaMetadata.METADATA_KEY_ARTIST, branding.label(p.artist))
+        putString(MediaMetadata.METADATA_KEY_ALBUM, p.album)
+        putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, branding.label(MediaMapping.subtitle(p)))
+        p.lengthUs?.let { putLong(MediaMetadata.METADATA_KEY_DURATION, it / 1000) }
+        cover?.let { putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) }
+    }.build()
 
     private fun notification(p: GuestPlayer, cover: Bitmap?): Notification {
         val playing = p.status == "Playing"

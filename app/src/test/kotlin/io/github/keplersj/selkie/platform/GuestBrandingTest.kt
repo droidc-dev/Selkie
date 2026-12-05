@@ -31,6 +31,10 @@ class GuestBrandingTest {
         assertEquals("bluefin · Other container", branding.taskDescription("Other container").label)
     }
 
+    @Test @Config(sdk = [32]) fun taskDescriptionKeepsContainerIdentityBeforeTheBuilderExisted() {
+        assertEquals("bluefin · fedora", GuestBranding("bluefin").taskDescription("fedora").label)
+    }
+
     @Test fun badgeIsDrawnOverGuestArtworkWithoutChangingTheOriginal() {
         val original = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888)
         original.eraseColor(Color.RED)

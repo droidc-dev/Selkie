@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.os.Build
 import androidx.core.app.NotificationCompat
 import io.github.keplersj.selkie.R
 
@@ -28,7 +29,17 @@ internal class GuestBranding(private val container: String) {
         builder.setSmallIcon(R.drawable.ic_guest_notification).setSubText(label(detail))
 
     fun taskDescription(name: String): ActivityManager.TaskDescription =
-        ActivityManager.TaskDescription(label(name), R.mipmap.ic_launcher)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ActivityManager.TaskDescription.Builder()
+                .setLabel(label(name))
+                .setIcon(R.mipmap.ic_launcher)
+                .build()
+        } else {
+            // The Builder arrived in API 33; before that, only the (now deprecated) constructors can
+            // set a task's label and icon.
+            @Suppress("DEPRECATION")
+            ActivityManager.TaskDescription(label(name), R.mipmap.ic_launcher)
+        }
 
     /** Draw last, so an arbitrary guest image cannot cover the host badge. */
     fun badge(context: Context, canvas: Canvas, centerX: Float, centerY: Float, radius: Float) {

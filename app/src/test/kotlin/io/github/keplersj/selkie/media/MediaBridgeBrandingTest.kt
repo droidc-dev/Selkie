@@ -5,7 +5,6 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.media.MediaMetadata
-import android.media.session.MediaController
 import android.os.Looper
 import io.github.keplersj.selkie.R
 import org.junit.Assert.assertEquals
@@ -31,7 +30,8 @@ class MediaBridgeBrandingTest {
         assertEquals(R.drawable.ic_guest_notification, notification.smallIcon.resId)
         assertEquals("bluefin", notification.extras.getCharSequence(Notification.EXTRA_SUB_TEXT))
         assertEquals("bluefin · Artist", notification.extras.getCharSequence(Notification.EXTRA_TEXT))
-        val metadata = MediaController(context, bridge.token).metadata
+        // Robolectric's MediaController never sees what a MediaSession was given, so read what the bridge builds.
+        val metadata = bridge.metadata(player, cover = null)
         assertEquals("bluefin · Artist", metadata.getString(MediaMetadata.METADATA_KEY_ARTIST))
         assertEquals("bluefin · Artist", metadata.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE))
         bridge.release()
