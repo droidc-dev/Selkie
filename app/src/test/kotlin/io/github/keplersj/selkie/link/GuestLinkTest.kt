@@ -109,4 +109,14 @@ class GuestLinkTest {
         )
         assertFalse("interface" in NetworkState.NONE.copy(interfaceName = "wlan0").toLine())
     }
+
+    @Test fun downloadedEngineMustStateASupportedProtocolInReady() {
+        assertTrue(GuestLink.readyIsSupported(1, downloaded = true))
+        assertFalse(GuestLink.readyIsSupported(null, downloaded = true))
+        assertFalse(GuestLink.readyIsSupported(2, downloaded = true))
+        assertFalse(GuestLink.readyIsSupported(0, downloaded = true))
+        // The bundled engine may be a droidc from before the protocol field.
+        assertTrue(GuestLink.readyIsSupported(null, downloaded = false))
+        assertFalse(GuestLink.readyIsSupported(2, downloaded = false))
+    }
 }

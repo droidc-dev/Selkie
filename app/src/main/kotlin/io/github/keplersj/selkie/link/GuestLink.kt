@@ -35,8 +35,15 @@ data class GuestLinkMessage(val kind: String, val body: JsonObject) {
 class GuestLink(
     private val inv: Invocation,
     private val log: File,
+    /**
+     * Set when the link runs a downloaded engine: called once if that engine says `ready` without a
+     * supported host-link protocol, or if the link gives up without it ever saying `ready`.
+     */
+    private val onEngineFailure: (() -> Unit)? = null,
     private val onMessage: (GuestLinkMessage) -> Unit,
 ) {
+    @Volatile private var everReady = false
+    @Volatile private var engineFailed = false
     @Volatile private var stopped = false
     @Volatile private var process: Process? = null
     @Volatile private var stdin: OutputStream? = null
@@ -80,6 +87,7 @@ class GuestLink(
             android.util.Log.i(TAG, "host-link exited with $code after ${ran}ms")
             val wait = policy.next(ran) ?: run {
                 android.util.Log.w(TAG, "host-link keeps failing; the desktop won't follow Android (see ${log.name})")
+                if (!everReady) engineFailure()
                 return
             }
             try { Thread.sleep(wait) } catch (_: InterruptedException) { break }
@@ -103,8 +111,11 @@ class GuestLink(
                 val m = GuestLinkMessage.parse(line) ?: return@forEachLine
                 if (m.kind == "ready") {
                     val protocol = (m.body["protocol"] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
-                    if (protocol != null && !isSupported(protocol)) {
+                    if (!readyIsSupported(protocol, downloaded = onEngineFailure != null)) {
                         android.util.Log.w(TAG, "unsupported host-link protocol $protocol")
+                        engineFailure()
+                    } else {
+                        everReady = true
                     }
                     ready = true
                 }
@@ -119,7 +130,20 @@ class GuestLink(
         return try { p.waitFor() } catch (_: InterruptedException) { -1 }
     }
 
-    private companion object {
-        const val TAG = "SelkieLink"
+    private fun engineFailure() {
+        if (engineFailed) return
+        engineFailed = true
+        onEngineFailure?.invoke()
+    }
+
+    companion object {
+        private const val TAG = "SelkieLink"
+
+        /**
+         * Whether a `ready` line's protocol is one Selkie speaks. The bundled engine is trusted to omit
+         * it (an older droidc); a downloaded engine must state a supported one.
+         */
+        fun readyIsSupported(protocol: Int?, downloaded: Boolean): Boolean =
+            if (protocol == null) !downloaded else isSupported(protocol)
     }
 }

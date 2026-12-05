@@ -21,8 +21,13 @@ class EngineArtifactTest {
     private val store get() = EngineStore(env.enginesDir)
     private val names = listOf("libdroidc.so", "libdroidc-guest.so", "libcgshim.so", "libifshim.so", "libusbshim.so")
 
-    private fun annotations(value: kotlinx.serialization.json.JsonElement = JsonPrimitive("1")) =
-        JsonObject(mapOf("io.github.droidc.host-link.protocol" to value))
+    private fun annotations(
+        value: kotlinx.serialization.json.JsonElement = JsonPrimitive("1"),
+        minSelkie: kotlinx.serialization.json.JsonElement? = JsonPrimitive("0.1.0-mvp.1"),
+    ) = JsonObject(buildMap {
+        put("io.github.droidc.host-link.protocol", value)
+        if (minSelkie != null) put("io.github.droidc.selkie.min-version", minSelkie)
+    })
 
     private fun populate(args: List<String>, omit: String? = null) {
         val dest = File(args.last())
@@ -176,5 +181,42 @@ class EngineArtifactTest {
         } catch (_: java.io.IOException) { }
         assertEquals("keep", outside.readText())
         assertFalse(store.dirFor(digest).exists())
+    }
+
+    @Test fun minimumSelkieVersionComesFromTheVerifiedAnnotations() = runBlocking {
+        val rejected = listOf(null, JsonPrimitive(1), JsonPrimitive(""), JsonPrimitive("v0.1.0"), JsonPrimitive("0.1"),
+            JsonPrimitive("0.1.0-mvp.2"), JsonPrimitive("0.1.0"), JsonPrimitive("1.0.0"))
+        for (min in rejected) {
+            try {
+                EngineArtifact(env, store, "0.1.0-mvp.1").stage(ref) { args ->
+                    populate(args)
+                    DroidcOutcome.Success(annotations(minSelkie = min))
+                }
+                fail("accepted min-version $min")
+            } catch (_: IOException) { }
+            assertFalse(store.dirFor(digest).exists())
+            assertTrue(env.enginesDir.listFiles().orEmpty().isEmpty())
+        }
+        for (min in listOf("0.1.0-mvp.1", "0.1.0-alpha", "0.0.9")) {
+            assertEquals(digest, EngineArtifact(env, store, "0.1.0-mvp.1+g455770d").stage(ref) { args ->
+                populate(args)
+                DroidcOutcome.Success(annotations(minSelkie = JsonPrimitive(min)))
+            })
+            store.prune(emptySet())
+        }
+    }
+
+    @Test fun callerCheckSeesAnnotationsAndCanReject() = runBlocking {
+        var seen: JsonObject? = null
+        try {
+            EngineArtifact(env).stage(ref, accept = { seen = it; throw IOException("not newer") }) { args ->
+                populate(args)
+                DroidcOutcome.Success(annotations())
+            }
+            fail("accepted a rejected engine")
+        } catch (_: IOException) { }
+        assertEquals(annotations(), seen)
+        assertFalse(store.dirFor(digest).exists())
+        assertTrue(env.enginesDir.listFiles().orEmpty().isEmpty())
     }
 }

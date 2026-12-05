@@ -20,7 +20,8 @@ import kotlinx.serialization.json.JsonPrimitive
 class EngineRegistry internal constructor(private val transport: Transport) {
     constructor() : this(HttpTransport())
 
-    data class Release(val tag: String, val digest: String) {
+    /** [index]: the tag names an image index (one manifest per ABI), so [digest] is the index digest. */
+    data class Release(val tag: String, val digest: String, val index: Boolean = false) {
         val reference: String get() = "$REPOSITORY@$digest"
     }
 
@@ -69,7 +70,7 @@ class EngineRegistry internal constructor(private val transport: Transport) {
         body["mediaType"]?.let {
             if (it != JsonPrimitive(mediaType)) throw IOException("Manifest media type mismatch")
         }
-        return Release(tag, digest)
+        return Release(tag, digest, index = mediaType in INDEX_TYPES)
     }
 
     private fun request(url: String, headers: Map<String, String>, deadline: Long): Response {
@@ -156,6 +157,10 @@ class EngineRegistry internal constructor(private val transport: Transport) {
         private val DIGEST = Regex("sha256:[0-9a-f]{64}")
         private val CURSOR = Regex("(?:[A-Za-z0-9._~-]|%[0-9a-fA-F]{2})+")
         private val LINK = Regex("\\s*<([^<>]+)>\\s*;\\s*rel=\"next\"\\s*")
+        private val INDEX_TYPES = setOf(
+            "application/vnd.oci.image.index.v1+json",
+            "application/vnd.docker.distribution.manifest.list.v2+json",
+        )
         private val MANIFEST_TYPES = listOf(
             "application/vnd.oci.image.manifest.v1+json",
             "application/vnd.oci.image.index.v1+json",

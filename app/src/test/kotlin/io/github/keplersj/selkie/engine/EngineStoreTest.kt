@@ -149,4 +149,75 @@ class EngineStoreTest {
         assertEquals("keep", file.readText())
         assertEquals(permissions, Files.getPosixFilePermissions(file.toPath()))
     }
+
+    private fun engine(digest: String, omit: String? = null): File {
+        val dir = store.dirFor(digest).apply { mkdirs() }
+        EngineArtifact.REQUIRED_FILES.filterNot { it == omit }.forEach { File(dir, it).writeText(it) }
+        store.seal(digest)
+        return dir
+    }
+
+    @Test
+    fun pendingRoundTripAndMarkBadClearsIt() {
+        assertNull(store.pending())
+        store.setPending(first)
+        assertEquals(first, EngineStore(root).pending())
+        store.setCurrent(second)
+        store.markBad(first)
+        assertNull(store.pending())
+        assertEquals(second, store.current())
+        assertThrows(IllegalArgumentException::class.java) { store.setPending("../x") }
+    }
+
+    @Test
+    fun versionsAreRecordedPerStagedDigest() {
+        engine(first); engine(second)
+        assertNull(store.versionOf(first))
+        store.recordVersion(first, "0.7.0")
+        store.recordVersion(second, "0.7.1")
+        store.recordVersion(first, "0.7.0")
+        assertEquals("0.7.0", EngineStore(root).versionOf(first))
+        assertEquals("0.7.1", store.versionOf(second))
+        assertThrows(IllegalArgumentException::class.java) { store.recordVersion(first, "1 2") }
+        store.prune(emptySet())
+        // A digest whose directory is gone loses its version on the next write.
+        engine(third)
+        store.recordVersion(third, "1.0.0")
+        assertEquals(listOf("$third 1.0.0"), File(root, "versions").readLines())
+        store.prune(emptySet())
+    }
+
+    @Test
+    fun engineDirNeedsEveryFileAsARegularFile() {
+        assertEquals(engine(first), store.engineDir(first))
+        engine(second, omit = "libusbshim.so")
+        assertNull(store.engineDir(second))
+        assertNull(store.engineDir(third))
+        val outside = tmp.newFolder("elsewhere")
+        Files.createSymbolicLink(store.dirFor(third).toPath(), outside.toPath())
+        assertNull(store.engineDir(third))
+        assertEquals(first, store.digestOfDir(store.dirFor(first)))
+        assertNull(store.digestOfDir(File(tmp.root, "sha256-" + "a".repeat(64))))
+        assertNull(store.digestOfDir(File(root, "current")))
+        store.prune(emptySet())
+    }
+
+    @Test
+    fun removeAndLeftoversCleanUpWithoutTouchingOthers() {
+        engine(first); engine(second)
+        val pull = File(root, ".pull-1234").apply { mkdirs() }
+        File(pull, "libdroidc.so").writeText("x")
+        pull.setWritable(false)
+        val partial = File(root, ".droidc-artifact.partial-1-0").apply { mkdirs() }
+        store.setCurrent(second)
+        store.remove(first)
+        store.removeLeftovers()
+        assertFalse(store.dirFor(first).exists())
+        assertFalse(pull.exists())
+        assertFalse(partial.exists())
+        assertTrue(store.dirFor(second).exists())
+        assertEquals(second, store.current())
+        store.setCurrent(null)
+        store.prune(emptySet())
+    }
 }
