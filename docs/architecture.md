@@ -58,6 +58,7 @@ The returned annotations do not include a resolved digest, so a mutable tag cann
 name an engine directory. The bundled droidc's default trust policy does not yet include a droidc
 engine publisher; without an applicable explicit policy, a pull fails closed. Production update
 discovery and activation remain dependent on the upstream publishing and trust-policy work.
+About shows the version and source of the engine it queries; currently that is always the bundled copy.
 
 ## Containers
 
