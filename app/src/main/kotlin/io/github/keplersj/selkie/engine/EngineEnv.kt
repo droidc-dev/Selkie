@@ -139,8 +139,14 @@ data class EngineEnv(
     val hostLinkLog: File get() = File(cacheDir, logName("host-link"))
     /** Status and errors of `droidc media`, which shows the desktop's media players on Android. */
     val mediaLog: File get() = File(cacheDir, logName("media"))
-    /** Output of the container's `droidc spawn-server`, behind the guest's sudo/su/pkexec. */
-    val spawnerLog: File get() = File(cacheDir, logName("spawner"))
+    /**
+     * Output of the container's `droidc spawn-server`, behind the guest's sudo/su/pkexec and bwrap. It is the
+     * guest's `/run/selkie/spawner.log`, so it can be read from the container's own terminal when they hang.
+     */
+    val spawnerLog: File get() = File(guestRun, "selkie/spawner.log")
+    /** The listening socket(s) of the container's last spawner, for [io.github.keplersj.selkie.service.StaleSpawners]. */
+    val spawnerListener: File get() =
+        File(cacheDir, if (isDefaultContainer) "spawner.listener" else "spawner-$container.listener")
 
     /**
      * The abstract socket of the container's spawn-server (the guest's `DROIDC_SPAWNER`). Abstract names

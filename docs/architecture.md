@@ -120,7 +120,17 @@ The guest's `sudo`, `su` and `pkexec` are the guest droidc (`shell-spec`'s `shim
 `/usr/bin/droidc`). They ask `droidc spawn-server` on the host, over the abstract socket in `DROIDC_SPAWNER`
 (`selkie-<uid>-spawner-<container>`), to run the command in a second proot of the same container with `-0`.
 The server takes requests from the app's own uid only. This is proot's fake root, as in the root-only commands
-above, not real privilege.
+above, not real privilege. Its log is the guest's `/run/selkie/spawner.log` (`<guest dir>/run/selkie/`), so it
+can be read from the container's own terminal when `sudo` or `bwrap` misbehaves.
+
+The spawner's listening socket is inherited by the root commands and `bwrap` sandboxes it starts, so they keep
+the abstract name bound after it stops, with nothing accepting on it: a new spawner could not bind it, and the
+guest's `sudo` and `bwrap` would wait on it for nothing (#236). So `StaleSpawners` notes the socket inode of each
+spawner Selkie starts (`cacheDir/spawner[-<container>].listener`, with `Settings.Global.BOOT_COUNT`) and, before
+the next one starts, stops whatever of the app's processes still runs a `spawn-server` for that name (one left
+from an older app process, say) or holds a noted listener. While the container has a terminal or the desktop
+running, only leftover spawners are stopped: other holders can be an open Flatpak app's sandbox or a root shell, so
+they are only named in the log. If the name is still held after that, the spawner's log says so. A spawner that still runs is kept when the container's other services are restarted.
 
 Both run while the container has a terminal or the desktop and stop with the last one. Root-mode terminals
 (`droidc enter` through `su`) use neither: they are real root, and chroot has no shims.
