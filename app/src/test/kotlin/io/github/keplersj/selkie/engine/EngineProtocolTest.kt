@@ -70,12 +70,25 @@ class EngineProtocolTest {
             """
             |#!/bin/sh
             |if [ "${'$'}1" = "--json" ] && [ "${'$'}2" = "version" ]; then
-            |  echo '{"version":"0.4.2","git_rev":"abc123","host_link_protocol":1}'
+            |  echo '{"event":"result","ok":true,"data":{"version":"0.4.2","git_rev":"abc123","host_link_protocol":1}}'
             |fi
             |"""
                 .trimMargin()
         )
         assertTrue(env.droidcBin.setExecutable(true))
         assertEquals(EngineVersion("0.4.2", "abc123", 1), DroidcClient(env).versionInfo())
+    }
+
+    @Test
+    fun versionInfoRejectsFailedResult() = runBlocking {
+        val dir = tmp.root
+        val env = EngineEnv(dir, dir, dir, 1, 1)
+        env.droidcBin.writeText(
+            """#!/bin/sh
+            |echo '{"event":"result","ok":false,"error":{"kind":"internal","message":"failed"}}'
+            |""".trimMargin()
+        )
+        assertTrue(env.droidcBin.setExecutable(true))
+        assertNull(DroidcClient(env).versionInfo())
     }
 }

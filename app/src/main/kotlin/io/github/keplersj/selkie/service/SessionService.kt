@@ -815,15 +815,21 @@ class SessionService : Service() {
                             overlays = GuestFiles.prepareIdentity(env, spec) + GuestFiles.prepareSelinuxHiding(env),
                             guestEnv = GuestFiles.guestEnv(env, spec), storage = storage.binds)
                     }
-                    val (sw, sh) = DisplayScale.sessionSize(width, height)
+                    val phone = app == null && DisplayScale.phoneSession(
+                        io.github.keplersj.selkie.engine.ShapeChange.shapeOf(resources.configuration),
+                        if (chosen != null) chosen.renderer else spec.session?.renderer)
+                    val (sw, sh) = if (phone) width to height else DisplayScale.sessionSize(width, height)
                     val inv = if (app != null) b.app(app.argv) else b.graphicalSession(sw, sh, scale, sessionId = chosen?.id)
                     // An app runs in app mode at the display's scale, so adaptive apps get about the
                     // width an Android app has, and its menus and popovers show. The session's own
-                    // scale is [scale], applied by GNOME; its compositor stays 1x.
+                    // scale is [scale], applied by GNOME; screencast and non-phone compositors stay 1x.
                     val appMode = app != null
                     if (compositor != null && compositorAppMode != appMode) stopCompositor()
                     compositor = compositor ?: (if (appMode)
                         NativeCompositor.startApp(env.waylandSocket, width, height, DisplayScale.of(this@SessionService))
+                    else if (phone) resources.displayMetrics.let { metrics ->
+                        NativeCompositor.startPhone(env.waylandSocket, width, height, scale, metrics.xdpi, metrics.ydpi)
+                    }
                     else NativeCompositor.start(env.waylandSocket, width, height)).also {
                         compositorAppMode = appMode
                         // What guest apps copy becomes Android's clip; CompositorView offers Android's back.

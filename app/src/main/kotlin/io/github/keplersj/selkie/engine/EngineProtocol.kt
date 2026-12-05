@@ -12,6 +12,10 @@ fun parseEngineVersion(json: String): EngineVersion? {
     val obj =
         runCatching { SelkieJson.parseToJsonElement(json) }.getOrNull() as? JsonObject
             ?: return null
+    return parseEngineVersion(obj)
+}
+
+internal fun parseEngineVersion(obj: JsonObject): EngineVersion? {
     val version = (obj["version"] as? JsonPrimitive)?.takeIf { it.isString }
     val gitRev = (obj["git_rev"] as? JsonPrimitive)?.takeIf { it.isString }?.content
     val protocol =

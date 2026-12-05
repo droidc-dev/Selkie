@@ -70,7 +70,7 @@ class ProotCommandBuilder(
             bind(env.usbSysDir.path, "/sys/bus/usb/devices")
         }
         for ((guest, host) in (fakeProc + overlays).toSortedMap()) {
-            bind(host.path, if (guest == "/etc/ld.so.preload") "$guest!" else guest)
+            bind(host.path, if (guest in listOf("/etc/ld.so.preload", "/etc/hosts", "/etc/hostname")) "$guest!" else guest)
         }
         for (b in spec.binds) bind(b.host, b.guest)
         for (b in storage) bind(b.host, b.guest)
@@ -93,6 +93,7 @@ class ProotCommandBuilder(
         put("PROOT_LOADER", env.prootLoader.path)
         put("PROOT_TMP_DIR", env.prootTmp.path)
         put("PROOT_L2S_DIR", env.prootL2s.path)
+        put("PROOT_HOSTNAME", env.hostname)
     }
 
     /** Whether the guest's sudo/su/pkexec need [spawnServer] (droidc lists shims only under proot). */
@@ -187,7 +188,7 @@ class ProotCommandBuilder(
             "HOME" to env.filesDir.path, "TMPDIR" to env.cacheDir.path, "PATH" to "/system/bin",
             // The launcher it starts is proot, which needs these as every other proot does.
             "PROOT_LOADER" to env.prootLoader.path, "PROOT_TMP_DIR" to env.prootTmp.path,
-            "PROOT_L2S_DIR" to env.prootL2s.path,
+            "PROOT_L2S_DIR" to env.prootL2s.path, "PROOT_HOSTNAME" to env.hostname,
         ).apply {
             putAll(env.droidcLaunchEnv)
             if (ask) put(SPAWNER_ASK_ENV, "1")

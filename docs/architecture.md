@@ -12,7 +12,7 @@ MainActivity (Compose) --binds--> SessionService (foreground, specialUse)
 ## Packages (`io.github.keplersj.selkie`)
 
 - `engine/` `EngineEnv` (paths, uid, DNS), `DroidcClient` (command line, process, ring buffer, `Flow<DroidcEvent>`), `Models.kt` (sealed events, `NdjsonParser`, status/shell-spec models).
-- `proot/` `ProotCommandBuilder` (pure argv/env, unit-tested) and `GuestFiles` (creates the host dirs/files that binds refer to: writable `/tmp`, `/run`, `/dev/shm` (`/tmp` and `/dev/shm` 1777), generated `resolv.conf`, `/etc/passwd`, `/etc/group`, `/etc/hostname` (the container's name, `selkie` for the default one) and `/etc/timezone` (the device's zone id), fake `/proc/{stat,version,loadavg,uptime}` and the `/proc/sys` values tools read (overflowuid, cap_last_cap, inotify and file limits, hostname, osrelease) only when unreadable; `/proc/version` uses the real `uname` release, and `SessionService` advances `/proc/uptime` every second while a container runs). Every guest process also gets `TZ` and `LANG` from the device unless the image sets them; `LANG` falls back to `C.UTF-8` when the image lacks the device's locale.
+- `proot/` `ProotCommandBuilder` (pure argv/env, unit-tested) and `GuestFiles` (creates the host dirs/files that binds refer to: writable `/tmp`, `/run`, `/dev/shm` (`/tmp` and `/dev/shm` 1777), generated `resolv.conf`, `/etc/passwd`, `/etc/group`, `/etc/hostname`, `/etc/hosts`, and `/etc/timezone` (the device's zone id), fake `/proc/{stat,version,loadavg,uptime}` and selected `/proc/sys` values when unreadable, and a per-container `/proc/sys/kernel/hostname` even when the host file is readable; `/proc/version` uses the real `uname` release, and `SessionService` advances `/proc/uptime` every second while a container runs). Every guest process also gets `TZ` and `LANG` from the device unless the image sets them; `LANG` falls back to `C.UTF-8` when the image lacks the device's locale.
 - `usb/` `UsbBridge` (USB devices for the guest), `UsbTree` and `UsbProtocol` (pure, unit-tested).
 - `platform/PhantomProcessCheck` the one class that decides whether "Disable child process restrictions" is on.
 - `service/` `SessionService`, `ServiceState`/`Operation` state.
@@ -47,6 +47,12 @@ Command line: `libdroidc.so --root <filesDir>/droidc [--container <name>] --json
 (its tail is shown on error cards). Cancelling kills the process; droidc is crash-safe and recovers on its next run.
 DNS servers come from `ConnectivityManager` link properties because Android has no `/etc/resolv.conf` for a static binary.
 
+Before each proot session, Selkie requests a fresh `shell-spec`. It uses `SystemFonts.getAvailableFonts()`
+to find Android's updated `NotoColorEmoji.ttf` without listing `/data/fonts/files`, and passes a protected
+update to the host engine as `DROIDC_ANDROID_FONT`. With no eligible update, droidc uses `/system/fonts`
+alone. The engine only binds Android fonts for verified, non-insecure proot guests. Android may cache
+its font list for the lifetime of the app process, so an OS font update may require restarting Selkie.
+
 `DroidcClient` can also launch a downloaded engine when `EngineEnv.engineDir` is set. It prefixes
 the command with `/system/bin/linker64` and supplies `DROIDC_SELF` and `DROIDC_LAUNCHER` so droidc
 can re-exec itself. The app does not set this directory yet, and proot remains bundled.
@@ -56,8 +62,15 @@ host-link protocol annotation and required files, makes the guest engine executa
 staging directory before atomically publishing it under the digest. It does not activate the result.
 The returned annotations do not include a resolved digest, so a mutable tag cannot safely
 name an engine directory. The bundled droidc's default trust policy does not yet include a droidc
-engine publisher; without an applicable explicit policy, a pull fails closed. Production update
-discovery and activation remain dependent on the upstream publishing and trust-policy work.
+engine publisher; without an applicable explicit policy, a pull fails closed. `EngineRegistry`
+can independently discover the newest stable SemVer-tagged GHCR engine release and return its
+digest-pinned reference. It is not wired into the app. Registry metadata and digests are untrusted:
+callers must use signature verification and a publisher trust policy before using the artifact.
+Discovery is synchronous (call off the main thread), bounded, and fails closed if pagination,
+authentication, or manifest validation fails. It accepts stable `X.Y.Z` and `vX.Y.Z` tags only,
+not prereleases, build metadata, or the rolling `main` tag. Activation remains dependent on the
+upstream publishing and trust-policy work.
+About shows the version and source of the engine it queries; currently that is always the bundled copy.
 
 ## Containers
 
@@ -106,6 +119,11 @@ devices, are not exposed in `/dev`. Native root mode (`droidc enter`) mounts its
 `PROOT_L2S_DIR=filesDir/proot-l2s` keeps link2symlink's backing files outside guest directories.
 It is bound into every proot (including the fake-root spawner) at the same absolute path, so new
 and previously recorded hard-link targets remain readable without exposing the rest of `filesDir`.
+
+Each proot guest uses its container name (`selkie` for the default) in `/etc/hostname`,
+`/proc/sys/kernel/hostname`, and `uname(2)`/`gethostname`. Selkie binds a generated `/etc/hosts` with
+IPv4 and IPv6 loopback entries for that name, followed by the image's original entries.
+
 `DROIDC_ROOT=/run/droidc/root` is bound inside the guest so `droidc status` works from the terminal.
 Android denies netlink to apps, so the bundled proot answers the guest's `NETLINK_ROUTE` interface and
 address dumps itself from the `SIOCGIF*` ioctls (patch 0005 in `third_party/proot`), covering static
@@ -178,6 +196,22 @@ recently mapped toplevel full screen: it copies each committed `wl_shm` buffer i
 session pauses while no Surface exists (activity in the background). Input arrives in view pixels and is
 scaled onto the client. The session belongs to the foreground service, like terminals, and keeps running
 when the screen is left; Stop ends it.
+
+On phones, whole sessions fill the panel, including the cutout area; Android's system bars are
+transient and Selkie's controls remain overlaid. Nested `wayland` sessions use the exact surface
+pixel size rather than rounding it for Mutter. The host output reports Android's density as
+integer and fractional Wayland scales and its physical size from the display's x/y DPI. The
+output's density is refreshed from the view on surface and configuration changes. A nested
+shell gets a fullscreen configure in logical pixels (1080×2340 at 3× is 360×780), and all touch
+pointer IDs and coordinates reach it in surface-local logical pixels, honoring buffer scale or
+viewport destination. Tablets, desktops and GNOME's `screencast` scaling keep their existing behavior.
+
+Phosh still requires image/engine integration: phoc 0.57's nested Wayland backend does not adopt the
+host's advertised scale automatically. Its preferred `/etc/phosh/phoc.ini` needs an
+`[output:WL-1]` section with `scale = N` matching the session's `{scale}`, and must not pin a
+360×720 mode. Generating that configuration belongs to droidc/the image, not Selkie. Until then,
+host density reporting alone does not guarantee correct Phosh scaling; real-device keyboard and
+gesture QA remains necessary.
 
 Guest notifications for a container are posted silently while its running desktop surface or selected terminal
 tab is on a resumed screen and the device is interactive. They remain in the notification shade and bridge to

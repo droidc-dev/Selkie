@@ -181,6 +181,16 @@ class ProotCommandBuilderTest {
         assertNotEquals(TestEnv.env().spawnerSocket, TestEnv.env().forContainer("work").spawnerSocket)
     }
 
+    @Test fun allProotLaunchersUseTheContainerHostname() {
+        val env = TestEnv.env()
+        for ((container, hostname) in listOf(env to "selkie", env.forContainer("work") to "work")) {
+            val b = ProotCommandBuilder(container, spec.copy(env = spec.env + ("PROOT_HOSTNAME" to "image")))
+            assertEquals(hostname, b.interactiveShell().env["PROOT_HOSTNAME"])
+            assertEquals(hostname, b.command(listOf("/bin/true"), rootMode = true).env["PROOT_HOSTNAME"])
+            assertEquals(hostname, b.spawnServer().env["PROOT_HOSTNAME"])
+        }
+    }
+
     @Test fun rootModeUsesDashZero() {
         val a = ProotCommandBuilder(TestEnv.env(), spec).prootArgs(rootMode = true)
         assertTrue("-0" in a); assertFalse("-i" in a); assertTrue("--link2symlink" in a)
@@ -191,11 +201,12 @@ class ProotCommandBuilderTest {
         assertEquals(listOf("/bin/sh", "-c", "id"), inv.argv.takeLast(3))
     }
 
-    @Test fun guestFilesFakeOnlyUnreadable() {
+    @Test fun guestFilesFakeUnreadableEntriesAndAlwaysOverrideProcHostname() {
         val dir = Files.createTempDirectory("selkie").toFile()
         val env = TestEnv.env().copy(filesDir = File(dir, "files"), cacheDir = File(dir, "cache"), dns = listOf("8.8.4.4"))
         val fake = GuestFiles.prepare(env, spec, readable = { it != "/proc/stat" && it != "/proc/loadavg" }, uptimeSeconds = 100.0, cpus = 2)
-        assertEquals(setOf("/proc/stat", "/proc/loadavg"), fake.keys)
+        assertEquals(setOf("/proc/stat", "/proc/loadavg", "/proc/sys/kernel/hostname"), fake.keys)
+        assertEquals("selkie\n", fake.getValue("/proc/sys/kernel/hostname").readText())
         assertTrue(fake.getValue("/proc/stat").readText().startsWith("cpu "))
         assertEquals("nameserver 8.8.4.4\n", File(env.guestGenerated, "resolv.conf").readText())
         assertTrue(File(env.guestRun, "droidc/root").isDirectory)
@@ -291,6 +302,33 @@ class ProotCommandBuilderTest {
                 "DROIDC_HARDWARE_VENDOR" to "Samsung", "DROIDC_HARDWARE_MODEL" to "SM-X930"),
             GuestFiles.guestEnv(tab, s))
         dir.deleteRecursively()
+    }
+
+    @Test fun generatedHostsPreservesImageEntriesAndAddsBothLoopbacks() {
+        val dir = Files.createTempDirectory("selkie-hosts").toFile()
+        try {
+            val rootfs = File(dir, "rootfs")
+            val imageHosts = File(rootfs, "etc/hosts").apply { parentFile.mkdirs() }
+            val base = "127.0.0.1 localhost\n::1 localhost\n192.0.2.1 image-alias # keep me"
+            imageHosts.writeText(base)
+            val s = spec.copy(rootfs = rootfs.path)
+            val default = TestEnv.env().copy(filesDir = File(dir, "files"), cacheDir = File(dir, "cache"))
+            for ((env, name) in listOf(default to "selkie", default.forContainer("work") to "work")) {
+                val identity = GuestFiles.prepareIdentity(env, s, intArrayOf())
+                val hosts = identity.getValue("/etc/hosts")
+                assertEquals("127.0.0.1\t$name\n::1\t$name\n$base", hosts.readText())
+                assertTrue(ProotCommandBuilder(env, s, overlays = identity).prootArgs()
+                    .contains("${hosts.path}:/etc/hosts!"))
+            }
+            assertEquals(base, imageHosts.readText())
+            imageHosts.delete()
+            val outside = File(dir, "outside").apply { writeText("not an image file") }
+            Files.createSymbolicLink(imageHosts.toPath(), outside.toPath())
+            val fallback = GuestFiles.prepareIdentity(default, s, intArrayOf()).getValue("/etc/hosts")
+            assertEquals("127.0.0.1\tselkie\n::1\tselkie\n", fallback.readText())
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     @Test fun localtimeUpdatesTheZoneWithoutFollowingTheOldLink() {
