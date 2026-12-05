@@ -99,7 +99,7 @@ class RootModeTest {
             b.enterArgs(listOf("/usr/bin/droidc", "supervise", "--", "/bin/bash", "-l")))
         val inv = b.interactiveShell(File("/cache/root-sessions/s1.pid"))
         assertEquals(listOf("/system/bin/su", "-c"), inv.argv.take(2))
-        assertTrue(inv.argv[2], inv.argv[2].startsWith("echo $$ > /cache/root-sessions/s1.pid; exec /system/bin/env -i "))
+        assertTrue(inv.argv[2], inv.argv[2].startsWith("echo $$ > /cache/root-sessions/s1.pid; umask 022; exec /system/bin/env -i "))
         assertEquals("xterm-256color", inv.env["TERM"])
         assertEquals("/system/bin:/system/xbin", inv.env["PATH"])
     }

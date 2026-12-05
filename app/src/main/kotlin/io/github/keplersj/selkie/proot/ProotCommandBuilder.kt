@@ -11,6 +11,10 @@ data class Invocation(val argv: List<String>, val env: Map<String, String>) {
     val envArray: Array<String> get() = env.map { "${it.key}=${it.value}" }.toTypedArray()
 }
 
+/** Set Linux's default mask without changing the Android app's process-wide umask. */
+internal fun guestCommand(argv: List<String>): List<String> =
+    listOf("/system/bin/sh", "-c", "umask 022; exec \"\$@\"", "sh") + argv
+
 /**
  * Builds the proot command line for entering the current deployment. Pure: no I/O, so the exact
  * argv is unit-tested. [GuestFiles] creates the host files/dirs that the binds refer to.
@@ -87,7 +91,7 @@ class ProotCommandBuilder(
 
     /** Run an arbitrary guest command (non-interactive; used by tests and tools). */
     fun command(guestCmd: List<String>, rootMode: Boolean = false): Invocation =
-        Invocation(prootArgs(rootMode) + guestCmd, environment())
+        Invocation(guestCommand(prootArgs(rootMode) + guestCmd), environment())
 
     /**
      * Interactive login shell under the guest supervisor, which joins the container's session bus (or
@@ -164,8 +168,8 @@ class ProotCommandBuilder(
      * stdin, a channel the guest can't reach (see [io.github.keplersj.selkie.service.RootAskHost]).
      */
     fun spawnServer(ask: Boolean = true): Invocation = Invocation(
-        listOf(env.droidcBin.path, "spawn-server", "--socket", env.spawnerSocket, "--uid", env.uid.toString(),
-            "--") + prootArgs(rootMode = true),
+        guestCommand(listOf(env.droidcBin.path, "spawn-server", "--socket", env.spawnerSocket, "--uid", env.uid.toString(),
+            "--") + prootArgs(rootMode = true)),
         linkedMapOf(
             "HOME" to env.filesDir.path, "TMPDIR" to env.cacheDir.path, "PATH" to "/system/bin",
             // The launcher it starts is proot, which needs these as every other proot does.

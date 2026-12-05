@@ -1,6 +1,7 @@
 package io.github.keplersj.selkie.link
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationChannelGroup
 import android.app.NotificationManager
@@ -8,13 +9,18 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.text.Html
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import io.github.keplersj.selkie.MainActivity
+import io.github.keplersj.selkie.engine.AppEntry
 import io.github.keplersj.selkie.service.SessionService
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -148,8 +154,33 @@ data class GuestNotification(
  * ([ACTION_TAP], [ACTION_BUTTON], [ACTION_DISMISSED]) and go to the guest as host-link lines.
  */
 class GuestNotifier(private val context: Context, private val isVisible: (String) -> Boolean = { false }) {
-    private val shown = mutableSetOf<String>()
     private var channelsMade = false
+    private val channels = GuestChannels(context.getSystemService(NotificationManager::class.java))
+    private val handler = Handler(Looper.getMainLooper())
+    private val drain: Runnable = Runnable { synchronized(this) { limiter.drain() } }
+    private val limiter: GuestNotificationLimiter = GuestNotificationLimiter(
+        now = SystemClock::elapsedRealtime,
+        schedule = { delay ->
+            handler.removeCallbacks(drain)
+            if (delay != null) handler.postDelayed(drain, delay)
+        },
+        post = ::post,
+        cancel = ::cancelAndroid,
+        isPromoted = { key ->
+            Build.VERSION.SDK_INT >= 36 &&
+                context.getSystemService(NotificationManager::class.java).activeNotifications.any {
+                    it.id == NOTIFICATION_ID && it.tag == key &&
+                        it.notification.flags and Notification.FLAG_PROMOTED_ONGOING != 0
+                }
+        },
+    )
+
+    init {
+        // A previous process may have left notifications whose guest links no longer exist.
+        val nm = context.getSystemService(NotificationManager::class.java)
+        nm.activeNotifications.filter { it.id == NOTIFICATION_ID || it.id == SUMMARY_ID }
+            .forEach { nm.cancel(it.tag, it.id) }
+    }
 
     private fun ensureChannels() {
         if (channelsMade) return
@@ -160,7 +191,8 @@ class GuestNotifier(private val context: Context, private val isVisible: (String
             Triple(GuestNotification.CHANNEL_URGENT, "Urgent desktop notifications", NotificationManager.IMPORTANCE_HIGH),
             Triple(GuestNotification.CHANNEL_LOW, "Quiet desktop notifications", NotificationManager.IMPORTANCE_LOW),
         ).forEach { (id, name, importance) ->
-            nm.createNotificationChannel(NotificationChannel(id, name, importance).apply { group = GROUP })
+            if (nm.getNotificationChannel(id) == null)
+                nm.createNotificationChannel(NotificationChannel(id, name, importance).apply { group = GROUP })
         }
         channelsMade = true
     }
@@ -178,7 +210,40 @@ class GuestNotifier(private val context: Context, private val isVisible: (String
     @Synchronized
     fun show(n: GuestNotification) {
         if (!allowed()) return
+        limiter.show(n)
+    }
+
+    private fun post(item: GuestNotificationLimiter.Item): Boolean {
+        if (!allowed()) return false
         ensureChannels()
+        if (item is GuestNotificationLimiter.Item.Summary) {
+            val identity = item.app.identity
+            val channel = channels.channel(item.app.container, identity.removePrefix("id:").takeIf { identity.startsWith("id:") },
+                identity.removePrefix("name:").takeIf { identity.startsWith("name:") }, "normal", item.app.job)
+            val b = NotificationCompat.Builder(context, channel)
+                .setSmallIcon(android.R.drawable.stat_notify_chat)
+                .setContentTitle("${item.count} more from ${item.app.name}")
+                .setSubText(item.app.container)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setOnlyAlertOnce(true)
+                .setSilent(true)
+                .setDeleteIntent(PendingIntent.getService(
+                    context, requestCode("summary", summaryTag(item.id)),
+                    serviceIntent(ACTION_SUMMARY_DISMISSED, summaryTag(item.id)).setData(
+                        Uri.Builder().scheme("selkie").authority("notification-summary")
+                            .appendPath(summaryTag(item.id)).build(),
+                    ),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                ))
+            return try {
+                NotificationManagerCompat.from(context).notify(summaryTag(item.id), SUMMARY_ID, b.build())
+                true
+            } catch (_: SecurityException) {
+                android.util.Log.w(TAG, "desktop notification not shown")
+                false
+            }
+        }
+        val n = (item as GuestNotificationLimiter.Item.Guest).notification
         val tap = PendingIntent.getActivity(context, requestCode("tap", n.key),
             Intent(context, MainActivity::class.java).setAction(ACTION_TAP).putExtra(EXTRA_KEY, n.key)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -186,8 +251,8 @@ class GuestNotifier(private val context: Context, private val isVisible: (String
         val dismissed = PendingIntent.getService(context, requestCode("dismissed", n.key),
             serviceIntent(ACTION_DISMISSED, n.key),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val channel = GuestNotification.channelFor(n.priority)
         val container = GuestNotification.splitScopedKey(n.key)?.first.orEmpty()
+        val channel = channels.channel(container, n.appId, n.appName, n.priority, n.job)
         val public = NotificationCompat.Builder(context, channel)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
             .setContentTitle(n.source ?: "Desktop app")
@@ -205,7 +270,7 @@ class GuestNotifier(private val context: Context, private val isVisible: (String
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .extend(NotificationCompat.WearableExtender().setDismissalId(n.key))
-        if (GuestNotification.splitScopedKey(n.key)?.first?.let(isVisible) == true) b.setSilent(true)
+        if (n.priority == "low" || GuestNotification.splitScopedKey(n.key)?.first?.let(isVisible) == true) b.setSilent(true)
         if (n.body.isNotEmpty()) {
             val body = if (n.bodyMarkup) Html.fromHtml(n.body, Html.FROM_HTML_MODE_COMPACT).toString() else n.body
             b.setContentText(body).setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -238,39 +303,62 @@ class GuestNotifier(private val context: Context, private val isVisible: (String
         }
         try {
             NotificationManagerCompat.from(context).notify(n.key, NOTIFICATION_ID, b.build())
-            shown += n.key
+            return true
         } catch (_: SecurityException) {
             android.util.Log.w(TAG, "desktop notification not shown")
+            return false
         }
     }
 
     /** Takes one down without telling the guest (it asked, or the user already acted on it). */
     @Synchronized
     fun cancel(key: String) {
-        NotificationManagerCompat.from(context).cancel(key, NOTIFICATION_ID)
-        shown -= key
+        limiter.remove(key)
     }
 
     /** A container's link went away or restarted: none of its notifications can be acted on any more. */
     @Synchronized
     fun cancelContainer(container: String) {
+        limiter.removeContainer(container)
+    }
+
+    fun setApps(container: String, apps: List<AppEntry>) = channels.setApps(container, apps)
+
+    @Synchronized
+    fun removeContainer(container: String) {
+        limiter.removeContainer(container)
+        channels.removeContainer(container)
+    }
+
+    @Synchronized
+    fun dismissSummary(container: String, identity: String) {
+        limiter.dismissSummary(container, identity)
+    }
+
+    private fun cancelAndroid(id: GuestNotificationLimiter.Id) {
         val nm = NotificationManagerCompat.from(context)
-        val gone = shown.filter { GuestNotification.splitScopedKey(it)?.first == container }
-        gone.forEach { nm.cancel(it, NOTIFICATION_ID) }
-        shown -= gone.toSet()
+        when (id) {
+            is GuestNotificationLimiter.Id.Guest -> nm.cancel(id.key, NOTIFICATION_ID)
+            is GuestNotificationLimiter.Id.Summary -> nm.cancel(summaryTag(id), SUMMARY_ID)
+        }
     }
 
     companion object {
         const val ACTION_TAP = "io.github.keplersj.selkie.GUEST_NOTIFICATION_TAP"
         const val ACTION_BUTTON = "io.github.keplersj.selkie.GUEST_NOTIFICATION_BUTTON"
         const val ACTION_DISMISSED = "io.github.keplersj.selkie.GUEST_NOTIFICATION_DISMISSED"
+        const val ACTION_SUMMARY_DISMISSED = "io.github.keplersj.selkie.GUEST_NOTIFICATION_SUMMARY_DISMISSED"
         const val EXTRA_KEY = "guest_notification_key"
         const val EXTRA_BUTTON = "guest_notification_button"
         const val REPLY_TEXT = "guest_notification_reply"
         private const val GROUP = "guest"
         /** Notifications are told apart by their tag (the key); the ID only keeps them off the service's. */
         private const val NOTIFICATION_ID = 0x5e1c
+        private const val SUMMARY_ID = 0x5e1d
         private const val TAG = "SelkieNotify"
+
+        private fun summaryTag(id: GuestNotificationLimiter.Id.Summary) =
+            GuestNotification.scopedKey(id.container, id.identity)
 
         /** Typed reply text in a button's intent, if any. */
         fun replyText(intent: Intent): String? =

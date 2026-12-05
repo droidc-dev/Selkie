@@ -25,8 +25,8 @@ impl Rect {
     pub fn contains(&self, x: f64, y: f64) -> bool {
         x >= self.x as f64
             && y >= self.y as f64
-            && x < (self.x + self.w) as f64
-            && y < (self.y + self.h) as f64
+            && x < (i64::from(self.x) + i64::from(self.w)) as f64
+            && y < (i64::from(self.y) + i64::from(self.h)) as f64
     }
 }
 
@@ -65,8 +65,8 @@ pub fn compose(width: u32, height: u32, scale: f64, layers: &[Layer]) -> Frame {
         // Output pixel bounds of the destination.
         let ox0 = (l.dst.x as f64 * scale).round();
         let oy0 = (l.dst.y as f64 * scale).round();
-        let ox1 = ((l.dst.x + l.dst.w) as f64 * scale).round();
-        let oy1 = ((l.dst.y + l.dst.h) as f64 * scale).round();
+        let ox1 = ((i64::from(l.dst.x) + i64::from(l.dst.w)) as f64 * scale).round();
+        let oy1 = ((i64::from(l.dst.y) + i64::from(l.dst.h)) as f64 * scale).round();
         let (dw, dh) = (ox1 - ox0, oy1 - oy0);
         if dw <= 0.0 || dh <= 0.0 {
             continue;
@@ -170,10 +170,33 @@ const FLIP_Y: u32 = 8;
 const RESIZE_X: u32 = 16;
 const RESIZE_Y: u32 = 32;
 
+#[derive(Clone, Copy)]
+struct WideRect {
+    x: i64,
+    y: i64,
+    w: i64,
+    h: i64,
+}
+
+impl From<Rect> for WideRect {
+    fn from(r: Rect) -> Self {
+        Self {
+            x: r.x.into(),
+            y: r.y.into(),
+            w: r.w.into(),
+            h: r.h.into(),
+        }
+    }
+}
+
+pub(crate) fn narrow(value: i64) -> i32 {
+    value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+}
+
 impl Positioner {
     /// The popup's rectangle relative to its parent's window geometry, before constraints.
-    fn unconstrained(&self, anchor: u32, gravity: u32, offset: (i32, i32)) -> Rect {
-        let a = self.anchor_rect;
+    fn unconstrained(&self, anchor: u32, gravity: u32, offset: (i64, i64)) -> WideRect {
+        let a = WideRect::from(self.anchor_rect);
         let ax = match horizontal(anchor) {
             -1 => a.x,
             1 => a.x + a.w,
@@ -184,7 +207,7 @@ impl Positioner {
             1 => a.y + a.h,
             _ => a.y + a.h / 2,
         };
-        let (w, h) = self.size;
+        let (w, h) = (i64::from(self.size.0), i64::from(self.size.1));
         let x = match horizontal(gravity) {
             -1 => ax - w,
             1 => ax,
@@ -195,20 +218,27 @@ impl Positioner {
             1 => ay,
             _ => ay - h / 2,
         };
-        Rect::new(x + offset.0, y + offset.1, w, h)
+        WideRect {
+            x: x + offset.0,
+            y: y + offset.1,
+            w,
+            h,
+        }
     }
 
     /// Places the popup within `bounds` (both relative to the parent's window geometry), following
     /// the constraint adjustments the client allows: flip, then slide, then resize.
     pub fn place(&self, bounds: Rect) -> Rect {
-        let mut r = self.unconstrained(self.anchor, self.gravity, self.offset);
+        let bounds = WideRect::from(bounds);
+        let offset = (i64::from(self.offset.0), i64::from(self.offset.1));
+        let mut r = self.unconstrained(self.anchor, self.gravity, offset);
         let ca = self.constraint_adjustment;
-        let out_x = |r: &Rect| r.x < bounds.x || r.x + r.w > bounds.x + bounds.w;
-        let out_y = |r: &Rect| r.y < bounds.y || r.y + r.h > bounds.y + bounds.h;
+        let out_x = |r: &WideRect| r.x < bounds.x || r.x + r.w > bounds.x + bounds.w;
+        let out_y = |r: &WideRect| r.y < bounds.y || r.y + r.h > bounds.y + bounds.h;
         if out_x(&r) && ca & FLIP_X != 0 {
             let anchor = edge(-horizontal(self.anchor), vertical(self.anchor));
             let gravity = edge(-horizontal(self.gravity), vertical(self.gravity));
-            let f = self.unconstrained(anchor, gravity, (-self.offset.0, self.offset.1));
+            let f = self.unconstrained(anchor, gravity, (-offset.0, offset.1));
             if !out_x(&f) {
                 r.x = f.x;
             }
@@ -216,7 +246,7 @@ impl Positioner {
         if out_y(&r) && ca & FLIP_Y != 0 {
             let anchor = edge(horizontal(self.anchor), -vertical(self.anchor));
             let gravity = edge(horizontal(self.gravity), -vertical(self.gravity));
-            let f = self.unconstrained(anchor, gravity, (self.offset.0, -self.offset.1));
+            let f = self.unconstrained(anchor, gravity, (offset.0, -offset.1));
             if !out_y(&f) {
                 r.y = f.y;
             }
@@ -243,7 +273,7 @@ impl Positioner {
                 r.h = y1 - y0;
             }
         }
-        r
+        Rect::new(narrow(r.x), narrow(r.y), narrow(r.w), narrow(r.h))
     }
 }
 
@@ -364,5 +394,74 @@ mod tests {
             p.place(Rect::new(0, 0, 360, 800)),
             Rect::new(20, 496, 100, 200)
         );
+    }
+
+    #[test]
+    fn extreme_rectangle_bounds_do_not_wrap() {
+        let r = Rect::new(i32::MAX, i32::MAX, i32::MAX, i32::MAX);
+        assert!(r.contains(i32::MAX as f64 + 1.0, i32::MAX as f64 + 1.0));
+        assert!(!r.contains(0.0, 0.0));
+        for dst in [
+            Rect::new(i32::MAX, 0, 1, 1),
+            Rect::new(0, i32::MAX, 1, 1),
+            Rect::new(i32::MIN, i32::MIN, i32::MAX, i32::MAX),
+            Rect::new(0, 0, i32::MIN, i32::MIN),
+        ] {
+            let f = compose(
+                2,
+                2,
+                1.0,
+                &[Layer {
+                    content: solid(1, 1, 0xffff_ffff),
+                    dst,
+                    src: None,
+                }],
+            );
+            assert_eq!(f.pixels, vec![0xff00_0000; 4]);
+        }
+    }
+
+    #[test]
+    fn extreme_positioner_geometry_is_widened_before_constraints() {
+        let p = Positioner {
+            size: (i32::MAX, i32::MAX),
+            anchor_rect: Rect::new(i32::MAX, i32::MAX, i32::MAX, i32::MAX),
+            anchor: 8,
+            gravity: 8,
+            offset: (i32::MIN, i32::MIN),
+            ..Positioner::default()
+        };
+        assert_eq!(
+            p.place(Rect::new(0, 0, 100, 100)),
+            Rect::new(i32::MAX - 1, i32::MAX - 1, i32::MAX, i32::MAX)
+        );
+        assert_eq!(
+            Positioner {
+                constraint_adjustment: SLIDE_X | SLIDE_Y | RESIZE_X | RESIZE_Y,
+                ..p
+            }
+            .place(Rect::new(0, 0, 100, 100)),
+            Rect::new(0, 0, 100, 100)
+        );
+        for value in [i32::MIN, i32::MAX] {
+            for anchor in 0..=8 {
+                for gravity in 0..=8 {
+                    let p = Positioner {
+                        size: (value, value),
+                        anchor_rect: Rect::new(value, value, value, value),
+                        anchor,
+                        gravity,
+                        constraint_adjustment: FLIP_X
+                            | FLIP_Y
+                            | SLIDE_X
+                            | SLIDE_Y
+                            | RESIZE_X
+                            | RESIZE_Y,
+                        offset: (value, value),
+                    };
+                    p.place(Rect::new(value, value, value, value));
+                }
+            }
+        }
     }
 }
