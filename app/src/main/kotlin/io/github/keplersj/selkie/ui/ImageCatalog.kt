@@ -85,7 +85,7 @@ sealed interface ImageSelection {
 
 object ImageCatalog {
     // Harbor, Monk and Hooded are Pinniped OS's droidc overlays, all published and signed with its cosign key,
-    // which the droidc pinned in droidc.ref trusts by default (droidc-dev/droidc#148). Ringed and the rest have
+    // which the droidc pinned in droidc.digest trusts by default (droidc-dev/droidc#148). Ringed and the rest have
     // no Pinniped OS image yet, so their refs stay null.
     val tuned: List<TunedVariant> = listOf(
         TunedVariant("Harbor", "Pinniped OS with GNOME", "Tablet, desktop window, XR panels, parked car",

@@ -42,6 +42,15 @@ fallback. Without matching zoneinfo, the image's existing `/etc/localtime` is le
 
 ## droidc contract
 
+CI verifies the keyless signature on the `ghcr.io/droidc-dev/droidc-engine` index pinned by
+`droidc.digest` against droidc's release workflow and GitHub's OIDC issuer, then pulls its Android
+arm64 and amd64 manifests with ORAS. The index supplies both droidc binaries and the three guest
+shims for each ABI. Renovate tracks the `main` tag's index digest and automerges updates once CI
+passes; CI always verifies and pulls by digest, never by tag. The source
+revision in `DROIDC_COMMIT` comes from the digest-checked index and is used in release assets and
+the About screen; local builds without it show `unknown`. Proot and
+the compositor are still built in Selkie CI. This changes packaging, not device execution.
+
 Command line: `libdroidc.so --root <filesDir>/droidc [--container <name>] --json [--dns a,b] <cmd>`. stdout lines are JSON with an
 `event` of `progress`, `log` or `result`; the last is always `result`. stderr goes to `cacheDir/droidc.log`
 (its tail is shown on error cards). Cancelling kills the process; droidc is crash-safe and recovers on its next run.
@@ -55,9 +64,7 @@ The artifact staging helper accepts only digest-pinned references, invokes the b
 host-link protocol annotation and required files, makes the guest engine executable, and seals the
 staging directory before atomically publishing it under the digest. It does not activate the result.
 The returned annotations do not include a resolved digest, so a mutable tag cannot safely
-name an engine directory. The bundled droidc's default trust policy does not yet include a droidc
-engine publisher; without an applicable explicit policy, a pull fails closed. Production update
-discovery and activation remain dependent on the upstream publishing and trust-policy work.
+name an engine directory. Production update discovery and activation remain future work.
 
 ## Containers
 

@@ -54,7 +54,8 @@ or any other directory with that layout via `-Pselkie.nativeBinDir=<dir>`. Gradl
 `app/src/main/jniLibs/` (git-ignored) and fails with a clear message if any is missing.
 `-Pselkie.allowMissingNative=true` permits a compile-only build with no binaries (the app won't run).
 
-- droidc is built twice per ABI (CI does this; see `.github/workflows/android.yml` and `droidc.ref`):
+- CI verifies the signed droidc OCI index pinned in `droidc.digest` and pulls both builds and all
+  guest shims for each ABI (see `.github/workflows/android.yml` and `docs/architecture.md`):
   - `libdroidc.so`: Android/bionic build (`cargo ndk -t arm64-v8a -t x86_64 build --release --bin droidc`, NDK r27c), run by Selkie. Android's app seccomp filter kills static musl binaries with SIGSYS (legacy syscalls such as `mkdir`, `rename`, `poll` on x86_64), so the app-side engine must be a bionic binary.
   - `libdroidc-guest.so`: static musl build (`cargo zigbuild --release --bin droidc --target {aarch64,x86_64}-unknown-linux-musl`), bound into the guest as `/usr/bin/droidc`; inside proot syscalls are handled by proot, so musl is fine there.
 - `libcgshim.so`: droidc's `crates/cgshim` built for the guest's glibc (Rust, `cargo zigbuild --release --target {aarch64,x86_64}-unknown-linux-gnu.2.28 -p cgshim` in droidc). Bound into the guest as `/usr/lib/droidc/cgshim.so`; `droidc supervise --systemd auto|on` uses it to run the image's own `systemd --user`. Selkie runs each container's `droidc user-services --systemd auto` keeper, which terminals and the desktop share.

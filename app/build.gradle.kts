@@ -25,7 +25,6 @@ val selkieCommit = System.getenv("GITHUB_SHA")?.takeIf { it.matches(Regex("[0-9a
         }.standardOutput.asText.get().trim().takeIf { it.matches(Regex("[0-9a-fA-F]{4,64}")) }
     }.getOrNull()
     ?: "unknown"
-val droidcRef = providers.fileContents(rootProject.layout.projectDirectory.file("droidc.ref")).asText.get().trim().take(7)
 fun buildConfigString(value: String) = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"")
     .replace("\n", "\\n").replace("\r", "\\r") + "\""
 // A private release key that only the release workflow has (from the GitHub environment `release`).
@@ -43,6 +42,8 @@ val nativeLibs = listOf(
 // -Pselkie.allowMissingNative=true lets a local compile check proceed without them.
 val nativeBinDir: File = (findProperty("selkie.nativeBinDir") as String?)?.let { file(it) }
     ?: rootProject.file("third_party/bin")
+val droidcRef = providers.fileContents(layout.file(providers.provider { File(nativeBinDir, "DROIDC_COMMIT") }))
+    .asText.orNull?.trim()?.takeIf { it.matches(Regex("[0-9a-f]{40}")) }?.take(7) ?: "unknown"
 // The watch remote talks to the watch over the Wear Data Layer, which needs Google Play services.
 // -Pselkie.wear=false builds without them (F-Droid and the like): the remote is left out, the rest is the same.
 val wearRemote = (findProperty("selkie.wear") as String?) != "false"
@@ -53,6 +54,7 @@ val stageNativeLibs by tasks.registering {
     group = "selkie"
     description = "Copies libdroidc.so/libproot.so/libproot-loader.so into jniLibs (fails if missing)."
     inputs.property("dir", nativeBinDir.path)
+    inputs.files(abis.flatMap { abi -> nativeLibs.map { lib -> File(nativeBinDir, "$abi/$lib") } })
     inputs.property("allowMissing", allowMissingNative)
     outputs.dir(jniLibsOut)
     doLast {
