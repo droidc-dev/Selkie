@@ -1,0 +1,57 @@
+Subject: [PATCH] path: translate traced process roots to the caller's guest view
+
+readlink_proc() returns a guest path for CANONICALIZE, but get_root()
+returns a host path. Substituting it directly for /proc/PID/root makes
+canonicalize() prefix the guest root a second time, so following the
+link fails with ENOENT. readlink() also exposes the host path.
+
+Detranslate the known tracee's root into the caller's guest view before
+returning it, as a traced process can have a different root. Leave
+unknown processes and the kernel's access checks unchanged.
+
+License: GPL-2.0-or-later
+---
+diff --git a/src/path/path.c b/src/path/path.c
+--- a/src/path/path.c
++++ b/src/path/path.c
+@@ -402,7 +402,7 @@
+-int detranslate_path(Tracee *tracee, char path[PATH_MAX], const char t_referrer[PATH_MAX])
++int detranslate_path(const Tracee *tracee, char path[PATH_MAX], const char t_referrer[PATH_MAX])
+ {
+ 	size_t prefix_length;
+ 	ssize_t new_length;
+ 
+ 	bool sanity_check;
+ 	bool follow_binding;
+diff --git a/src/path/path.h b/src/path/path.h
+--- a/src/path/path.h
++++ b/src/path/path.h
+@@ -82,1 +82,1 @@
+-extern int detranslate_path(Tracee *tracee, char path[PATH_MAX], const char t_referrer[PATH_MAX]);
++extern int detranslate_path(const Tracee *tracee, char path[PATH_MAX], const char t_referrer[PATH_MAX]);
+diff --git a/src/path/proc.c b/src/path/proc.c
+--- a/src/path/proc.c
++++ b/src/path/proc.c
+@@ -112,8 +112,21 @@ Action readlink_proc(const Tracee *tracee, char result[PATH_MAX],
+ 		 * of tracee->???.  */
+ 		SUBSTITUTE(exe, known_tracee->exe);
+ 		SUBSTITUTE(cwd, known_tracee->fs->cwd);
+-		SUBSTITUTE(root, get_root(known_tracee));
+ #undef SUBSTITUTE
++		if (strcmp(component, "root") == 0) {
++			status = strlen(get_root(known_tracee));
++			if (status >= PATH_MAX)
++				return -EPERM;
++
++			strcpy(result, get_root(known_tracee));
++			/* Unlike cwd and exe, get_root() is a host path.
++			 * CANONICALIZE requires the caller's guest view. */
++			status = detranslate_path(tracee, result, NULL);
++			if (status < 0)
++				return status;
++
++			return CANONICALIZE;
++		}
+ 		return DEFAULT;
+ 
+ 	case PATH1_IS_PREFIX:
