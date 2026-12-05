@@ -1125,12 +1125,14 @@ class SessionService : Service() {
         synchronized(services) {
             val cur = services[env.container]
             if (cur != null && cur.alive) return
-            // One of them died (an image without a bus, say): start both again, so the next session has them.
-            cur?.let { stopServices(it, wait = true) }
+            // One of them died (an image without a bus, say): start it again, so the next session has it. A
+            // spawner that still runs stays: a new one would have to stop the root commands it started (#236).
+            val spawner = cur?.spawner?.takeIf { it.process.isAlive }
+            cur?.let { stopServices(it, wait = true, keepSpawner = spawner != null) }
             services[env.container] = ContainerServices(
                 container = env.container,
                 keeper = startService(b.userServices(), env.userServicesLog),
-                spawner = if (b.hasShims) startSpawner(env, b) else null,
+                spawner = spawner ?: if (b.hasShims) startSpawner(env, b) else null,
                 link = startLink(b, env),
             )
         }
@@ -1143,8 +1145,19 @@ class SessionService : Service() {
     private fun startSpawner(env: EngineEnv, b: ProotCommandBuilder): RootAskHost? {
         val container = env.container
         var host: RootAskHost? = null
+        val stale = StaleSpawners(self = android.os.Process.myPid())
+        val boot = bootCount()
         return try {
-            RootAskHost.start(b.spawnServer(), env.spawnerLog, container, b.rootfs,
+            val log = freshLog(env.spawnerLog)
+            // Whatever still holds the socket (an earlier spawner's commands, or a spawner from an old app
+            // process) would keep this one from binding and leave sudo and bwrap waiting on nothing (#236).
+            val freed = stale.clear(env.spawnerSocket, env.spawnerListener, boot,
+                kill = { android.os.Process.killProcess(it) }, bound = { abstractBound(env.spawnerSocket) })
+            if (freed.isNotEmpty()) {
+                freed.forEach { android.util.Log.w(TAG, it) }
+                log.appendText(freed.joinToString("\n", postfix = "\n"))
+            }
+            RootAskHost.start(b.spawnServer(), log, container, b.rootfs,
                 onEvent = { e ->
                     when (e) {
                         is SpawnerEvent.Asked -> _state.update { st ->
@@ -1164,11 +1177,49 @@ class SessionService : Service() {
                         scope.launch { updateRootNotification() }
                     }
                 },
-            ).also { host = it }
+            ).also {
+                host = it
+                Thread({ stale.note(env.spawnerSocket, env.spawnerListener, boot) }, "spawner-note-$container").start()
+            }
         } catch (e: Exception) {
             // Terminals still work; sudo says it can't reach the spawner.
             android.util.Log.w(TAG, "cannot start the spawner", e)
             null
+        }
+    }
+
+    /**
+     * [f] emptied for a new run. It is in the guest's /run, so a symlink there is removed, not followed, and
+     * so is a symlink in place of its directory.
+     */
+    private fun freshLog(f: File): File {
+        val dir = f.parentFile!!.toPath()
+        if (java.nio.file.Files.isSymbolicLink(dir)) java.nio.file.Files.delete(dir)
+        java.nio.file.Files.createDirectories(dir)
+        java.nio.file.Files.deleteIfExists(f.toPath())
+        java.nio.file.Files.createFile(f.toPath())
+        return f
+    }
+
+    /**
+     * Whether something has the abstract socket [name] bound. A listener whose backlog is full leaves
+     * connect() waiting, so that counts as bound after a second.
+     */
+    private fun abstractBound(name: String): Boolean {
+        val socket = android.net.LocalSocket()
+        val probe = java.util.concurrent.FutureTask<Boolean> {
+            socket.connect(android.net.LocalSocketAddress(name, android.net.LocalSocketAddress.Namespace.ABSTRACT))
+            true
+        }
+        Thread(probe, "spawner-probe").apply { isDaemon = true }.start()
+        return try {
+            probe.get(1, java.util.concurrent.TimeUnit.SECONDS)
+        } catch (_: java.util.concurrent.ExecutionException) {
+            false
+        } catch (_: java.util.concurrent.TimeoutException) {
+            true
+        } finally {
+            runCatching { socket.close() }
         }
     }
 
@@ -1223,12 +1274,15 @@ class SessionService : Service() {
             }
     }
 
-    /** Ends both processes; proot's `--kill-on-exit` takes the keeper's bus and user manager with it. */
-    private fun stopServices(s: ContainerServices, wait: Boolean) {
+    /**
+     * Ends both processes; proot's `--kill-on-exit` takes the keeper's bus and user manager with it. With
+     * [keepSpawner], the spawner goes on running, for the services that replace these.
+     */
+    private fun stopServices(s: ContainerServices, wait: Boolean, keepSpawner: Boolean = false) {
         s.link?.stop()
         guestNotifier.cancelContainer(s.container)
         scope.launch(Dispatchers.Main) { sensorWatcher?.want(s.container, SensorsWanted()) }
-        val procs = listOfNotNull(s.keeper, s.spawner?.process)
+        val procs = listOfNotNull(s.keeper, s.spawner?.process?.takeUnless { keepSpawner })
         procs.forEach { it.destroy() }
         val reap = { procs.forEach { if (!it.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) it.destroyForcibly() } }
         if (wait) reap() else Thread(reap).start()

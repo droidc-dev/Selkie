@@ -25,6 +25,9 @@ class ContainersTest {
         assertEquals(File("/files/guest/run/user/10234/wayland-0"), env.waylandSocket)
         assertEquals(File("/cache/droidc.log"), env.droidcLog)
         assertEquals(File("/cache/desktop.log"), env.desktopLog)
+        // The guest's /run/selkie/spawner.log, so it can be read from a terminal (#236).
+        assertEquals(File("/files/guest/run/selkie/spawner.log"), env.spawnerLog)
+        assertEquals(File("/cache/spawner.listener"), env.spawnerListener)
         // A droidc from before containers has no --container.
         assertEquals(listOf("/lib/libdroidc.so", "--root", "/files/droidc", "--json"), DroidcArgs.global(env, true))
     }
@@ -38,6 +41,8 @@ class ContainersTest {
         assertEquals(File("/files/c/dev/run/user/10234/wayland-0"), dev.waylandSocket)
         assertEquals(File("/cache/droidc-dev.log"), dev.droidcLog)
         assertEquals(File("/cache/desktop-dev.log"), dev.desktopLog)
+        assertEquals(File("/files/c/dev/run/selkie/spawner.log"), dev.spawnerLog)
+        assertEquals(File("/cache/spawner-dev.listener"), dev.spawnerListener)
         // Shared: one droidc root (images are shared) and one proot tmp.
         assertEquals(TestEnv.env().droidcRoot, dev.droidcRoot)
         assertEquals(TestEnv.env().prootTmp, dev.prootTmp)

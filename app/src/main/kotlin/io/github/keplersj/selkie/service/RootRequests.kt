@@ -115,7 +115,7 @@ object RootRequests {
 
 /**
  * A running `droidc spawn-server` in ask mode: reads its questions from stdout on a thread of its own and
- * writes answers to its stdin. Its stderr (the log) goes to [log]. [onEvent] runs on the reader thread;
+ * writes answers to its stdin. Its stderr (the log) is appended to [log]. [onEvent] runs on the reader thread;
  * [onEnd] runs there once the spawner's stdout closes, as it does when it stops.
  */
 class RootAskHost private constructor(
@@ -161,7 +161,8 @@ class RootAskHost private constructor(
             onEvent: (SpawnerEvent) -> Unit,
             onEnd: () -> Unit = {},
         ): RootAskHost {
-            val pb = ProcessBuilder(inv.argv).redirectError(log)
+            // Appended to: the caller may have written why it had to free the socket first.
+            val pb = ProcessBuilder(inv.argv).redirectError(ProcessBuilder.Redirect.appendTo(log))
             pb.environment().apply { clear(); putAll(inv.env) }
             return RootAskHost(pb.start(), container, rootfs, onEvent, onEnd).also { it.reader.start() }
         }
