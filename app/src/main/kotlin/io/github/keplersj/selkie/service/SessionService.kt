@@ -116,6 +116,8 @@ class SessionService : Service() {
     private var watchLink: AutoCloseable? = null
     private var foreground = false
     private var lastNotify = 0L
+    private var cpuGroupJob: Job? = null
+    private var cpuWarning: String? = null
 
     /** A terminal and the container it runs in. */
     private class Term(val container: String, val session: TerminalSession)
@@ -1290,6 +1292,7 @@ class SessionService : Service() {
         terminals.values.forEach { it.session.finishIfRunning() }
         terminals.clear()
         publishSessions()
+        stopCpuGroupMonitor()
         foreground = false
         stopForeground(STOP_FOREGROUND_REMOVE)
         prefs.edit().remove(KEY_RUNNING).apply()
@@ -1301,11 +1304,26 @@ class SessionService : Service() {
         val op = _state.value.operation
         val active = op is Operation.Running || runningSessions() > 0 || desktopActive()
         if (!active) {
+            stopCpuGroupMonitor()
             if (foreground) { foreground = false; stopForeground(STOP_FOREGROUND_REMOVE) }
             if (_state.value.sessions.isEmpty() && op !is Operation.Running) {
                 // Idle: keep service object alive only while bound; nothing else to do.
             }
             return
+        }
+        if (cpuGroupJob == null) {
+            cpuGroupJob = scope.launch {
+                while (isActive) {
+                    val warning = withContext(Dispatchers.IO) {
+                        cpuGroupWarning(runCatching { File("/proc/self/cpuset").readText() }.getOrNull())
+                    }
+                    if (warning != cpuWarning) {
+                        cpuWarning = warning
+                        updateForeground(force = true)
+                    }
+                    delay(CPU_GROUP_REFRESH_MS)
+                }
+            }
         }
         val now = System.currentTimeMillis()
         if (!force && now - lastNotify < 1000) return
@@ -1326,26 +1344,36 @@ class SessionService : Service() {
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open)
             .addAction(0, "Stop", stop)
-        if (op is Operation.Running) {
+        val text = if (op is Operation.Running) {
             b.setContentTitle("${op.kind.label} ${op.ref ?: ""}".trim())
-            b.setContentText(op.message ?: op.phase)
             val total = op.total
             if (total != null && total > 0) b.setProgress(100, (op.current * 100 / total).toInt().coerceIn(0, 100), false)
             else b.setProgress(0, 0, true)
+            op.message ?: op.phase
         } else {
             val n = runningSessions()
-            val text = listOfNotNull(
+            b.setContentTitle("Selkie")
+            listOfNotNull(
                 "Desktop running".takeIf { desktopActive() },
                 "$n terminal${if (n == 1) "" else "s"} running".takeIf { n > 0 },
             ).joinToString(" · ")
-            b.setContentTitle("Selkie").setContentText(text)
         }
+        val content = cpuGroupNotificationText(text, cpuWarning)
+        b.setContentText(content)
+        if (cpuWarning != null) b.setStyle(NotificationCompat.BigTextStyle().bigText(content))
         return b.build()
+    }
+
+    private fun stopCpuGroupMonitor() {
+        cpuGroupJob?.cancel()
+        cpuGroupJob = null
+        cpuWarning = null
     }
 
     companion object {
         /** How long the document picker has to come up before its dialog is answered with an error. */
         private const val PICKER_START_TIMEOUT_MS = 15_000L
+        private const val CPU_GROUP_REFRESH_MS = 5_000L
         const val ACTION_STOP = "io.github.keplersj.selkie.STOP"
         const val ACTION_MEDIA = "io.github.keplersj.selkie.MEDIA"
         const val EXTRA_VERB = "verb"

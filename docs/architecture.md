@@ -164,6 +164,20 @@ Operations (switch/upgrade/rollback) and terminal sessions live in `SessionServi
 The service enters the foreground (type `specialUse`) while an operation runs or a session is open; the
 notification shows progress or "N sessions running" with a Stop action. The activity re-binds and re-attaches.
 
+Android controls CPU groups separately from process importance and the foreground service. On the reported
+Samsung device, both Selkie and its guest were moved to `/background` while another app had focus; the
+specific device policy and whether the window was visible are not known. A foreground service, its
+`specialUse` type, and disabling child process restrictions do not guarantee a foreground CPU set.
+In [Android 16 AOSP's OomAdjuster](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android16-release/services/core/java/com/android/server/am/OomAdjuster.java),
+an ordinary non-short foreground service is normally promoted to the default scheduling group; visible
+activities are also promoted. The reported state does not establish why the device chose otherwise, or
+whether its multi-window policy was involved.
+An unprivileged app cannot force Android to assign a different CPU group. Keeping Selkie focused can help
+CPU-heavy work, but the available cores and policy vary by device. While work is active, the service checks
+its own `/proc/self/cpuset` every five seconds and adds a notification warning for the known `/background`
+group. Other or unreadable values show no warning, not a guarantee of full speed. This is not a measurement
+of each guest process; root-mode guests in particular may be outside the app process tree.
+
 ## Phantom-process check
 
 The Developer-options toggle writes the system property `persist.sys.fflag.override.settings_enable_monitor_phantom_procs`;
