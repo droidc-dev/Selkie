@@ -113,6 +113,52 @@ class GuestPreloadTest {
         } finally { dir.deleteRecursively() }
     }
 
+    @Test fun link2symlinkShellAndLoaderAreResolvedInTheGuest() {
+        val dir = Files.createTempDirectory("selkie-preload").toFile()
+        try {
+            val root = File(dir, "root").apply { mkdirs() }
+            shell(root, "/lib64/ld-linux-x86-64.so.2")
+            val shell = File(root, "usr/bin/sh")
+            val final = File(root, "usr/bin/.l2s.sh0001.0002")
+            val intermediate = File(root, "usr/bin/.l2s.sh0001")
+            Files.move(shell.toPath(), final.toPath())
+            Files.createSymbolicLink(intermediate.toPath(), final.toPath())
+            Files.createSymbolicLink(shell.toPath(), intermediate.toPath())
+            val libs = File(dir, "lib").apply { mkdirs() }
+            File(libs, "libifshim.so").writeText("")
+            val env = TestEnv.env().copy(nativeLibDir = libs, filesDir = File(dir, "files"))
+            File(root, "etc").mkdirs()
+            val spec = ShellSpec(root.path, emptyList(), emptyMap(), "/")
+            assertTrue(GuestPreload.prepare(env, spec).getValue("/etc/ld.so.preload").readText()
+                .contains("/usr/lib/droidc/ifshim.so"))
+            val current = File(dir, "current")
+            Files.createSymbolicLink(current.toPath(), root.toPath())
+            assertTrue(GuestPreload.prepare(env, spec.copy(rootfs = current.path)).isNotEmpty())
+
+            val store = env.prootL2s.apply { mkdirs() }
+            val stored = File(store, ".l2s.sh0001.0002")
+            Files.move(final.toPath(), stored.toPath())
+            Files.delete(intermediate.toPath())
+            Files.createSymbolicLink(intermediate.toPath(), stored.toPath())
+            assertTrue(GuestPreload.prepare(env, spec).isNotEmpty())
+
+            File(root, "lib64").mkdirs()
+            val loader = File(root, "lib64/ld-linux-x86-64.so.2")
+            val loaderData = File(root, "lib64/.l2s.ld-linux-x86-64.so.20001.0002").apply { writeText("") }
+            Files.createSymbolicLink(loader.toPath(), loaderData.toPath())
+            assertTrue(GuestPreload.prepare(env, spec).isNotEmpty())
+            Files.delete(loader.toPath())
+            Files.createSymbolicLink(loader.toPath(), java.nio.file.Paths.get("ld-musl-x86_64.so.1"))
+            Files.createSymbolicLink(File(root, "lib64/ld-musl-x86_64.so.1").toPath(), loaderData.toPath())
+            assertTrue(GuestPreload.prepare(env, spec).isEmpty())
+
+            val outside = File(dir, ".l2s.outside0001.0002").apply { writeBytes(stored.readBytes()) }
+            Files.delete(intermediate.toPath())
+            Files.createSymbolicLink(intermediate.toPath(), outside.toPath())
+            assertTrue(GuestPreload.prepare(env, spec).isEmpty())
+        } finally { dir.deleteRecursively() }
+    }
+
     @Test fun guestLdVariablesAreNotPassedToHostProot() {
         val spec = ShellSpec("/rootfs", emptyList(), mapOf("LD_PRELOAD" to "/image.so", "LD_LIBRARY_PATH" to "/lib"), "/")
         val b = ProotCommandBuilder(TestEnv.env(), spec)

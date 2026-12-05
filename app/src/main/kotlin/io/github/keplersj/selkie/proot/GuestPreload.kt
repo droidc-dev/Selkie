@@ -3,9 +3,9 @@ package io.github.keplersj.selkie.proot
 import io.github.keplersj.selkie.engine.EngineEnv
 import io.github.keplersj.selkie.engine.ShellSpec
 import java.io.File
-import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.channels.SeekableByteChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
@@ -20,8 +20,9 @@ object GuestPreload {
 
     @Synchronized
     fun prepare(env: EngineEnv, spec: ShellSpec): Map<String, File> {
-        val root = File(spec.rootfs)
-        if (!runsOnGlibc(root)) return emptyMap()
+        val root = File(spec.rootfs).canonicalFile
+        val l2s = env.prootL2s.canonicalFile
+        if (!runsOnGlibc(root, l2s)) return emptyMap()
         val shims = listOf(
             Triple("DROIDC_IFSHIM", ProotCommandBuilder.IFSHIM_GUEST_PATH, env.ifshimLib),
             Triple("DROIDC_USBSHIM", ProotCommandBuilder.USBSHIM_GUEST_PATH, env.usbshimLib),
@@ -30,13 +31,15 @@ object GuestPreload {
             when {
                 path.isEmpty() -> null
                 path == default && library.isFile -> path
-                path != default && path.startsWith("/") && guestFile(root, path)?.isFile == true -> path
+                path != default && path.startsWith("/") && guestFile(root, l2s, path)?.file?.isFile == true -> path
                 else -> null
             }
         }
         if (shims.isEmpty()) return emptyMap()
-        val imageFile = guestFile(root, PRELOAD) ?: error("Cannot resolve guest $PRELOAD")
-        val original = try { readImageFile(root, imageFile) } catch (_: NoSuchFileException) { "" }
+        val imageFile = guestFile(root, l2s, PRELOAD) ?: error("Cannot resolve guest $PRELOAD")
+        val original = try {
+            withGuestFile(imageFile) { Channels.newInputStream(it).bufferedReader().readText() }
+        } catch (_: NoSuchFileException) { "" }
         val entries = original.lineSequence().flatMap { it.substringBefore('#').split(Regex("[\\s:]+")).asSequence() }.toSet()
         val additions = shims.filterNot { it in entries }
         val content = original + (if (additions.isNotEmpty() && original.isNotEmpty() && !original.endsWith('\n')) "\n" else "") +
@@ -56,12 +59,13 @@ object GuestPreload {
         return mapOf(PRELOAD to target)
     }
 
-    private fun readImageFile(root: File, file: File): String {
-        val parts = root.toPath().toAbsolutePath().normalize()
-            .relativize(file.toPath().toAbsolutePath().normalize()).toList()
+    private data class GuestPath(val root: File, val file: File, val name: String)
+
+    private fun <T> withGuestFile(path: GuestPath, read: (SeekableByteChannel) -> T): T {
+        val parts = path.root.toPath().relativize(path.file.toPath()).toList()
         val opened = mutableListOf<SecureDirectoryStream<java.nio.file.Path>>()
         try {
-            val initial = Files.newDirectoryStream(root.toPath())
+            val initial = Files.newDirectoryStream(path.root.toPath())
             if (initial !is SecureDirectoryStream<java.nio.file.Path>) {
                 initial.close()
                 error("Secure directory access is required for guest preload")
@@ -71,66 +75,82 @@ object GuestPreload {
                 opened.add(opened.last().newDirectoryStream(part, LinkOption.NOFOLLOW_LINKS))
             }
             val options = setOf(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
-            return opened.last().newByteChannel(parts.last(), options).use { channel ->
-                Channels.newInputStream(channel).bufferedReader().readText()
-            }
+            return opened.last().newByteChannel(parts.last(), options).use(read)
         } finally {
             opened.asReversed().forEach { it.close() }
         }
     }
 
-    /** Resolve guest absolute symlinks inside the image, never against the Android host root. */
-    private fun guestFile(root: File, path: String): File? {
+    /** Resolve guest links and link2symlink's absolute host paths without following other host paths. */
+    private fun guestFile(root: File, l2s: File, path: String): GuestPath? {
         val pending = ArrayDeque(path.split('/').filter { it.isNotEmpty() })
         val parts = mutableListOf<String>()
+        var base = root
+        var name = ""
+        var linkName: String? = null
         var links = 0
         while (pending.isNotEmpty()) {
             when (val part = pending.removeFirst()) {
                 "." -> continue
                 ".." -> if (parts.isNotEmpty()) parts.removeAt(parts.lastIndex)
                 else -> {
-                    val file = File(root, (parts + part).joinToString("/"))
+                    val file = File(base, (parts + part).joinToString("/"))
+                    if (!part.startsWith(".l2s.")) name = part
                     if (Files.isSymbolicLink(file.toPath())) {
                         if (++links > 40) return null
                         val target = Files.readSymbolicLink(file.toPath()).toString()
-                        if (target.startsWith('/')) parts.clear()
-                        target.split('/').filter { it.isNotEmpty() }.asReversed().forEach { pending.addFirst(it) }
+                        var relative = target
+                        if (target.startsWith('/')) {
+                            val absolute = File(target).toPath().normalize()
+                            val hostRoot = listOf(root, l2s).firstOrNull {
+                                absolute.startsWith(it.toPath()) && absolute.fileName.toString().startsWith(".l2s.")
+                            }
+                            if (hostRoot != null && linkName == null) linkName = name
+                            base = hostRoot ?: root
+                            parts.clear()
+                            relative = if (hostRoot != null) hostRoot.toPath().relativize(absolute).toString() else target
+                        }
+                        relative.split('/').filter { it.isNotEmpty() }.asReversed().forEach { pending.addFirst(it) }
                     } else parts.add(part)
                 }
             }
         }
-        return File(root, parts.joinToString("/"))
+        return GuestPath(base, File(base, parts.joinToString("/")), linkName ?: name)
     }
 
     /** Match droidc's 64-bit little-endian ELF PT_INTERP check, including gcompat's musl alias. */
-    private fun runsOnGlibc(root: File): Boolean {
+    private fun runsOnGlibc(root: File, l2s: File): Boolean {
         return try {
-            val shell = guestFile(root, "/bin/sh") ?: return false
-            RandomAccessFile(shell, "r").use { elf ->
+            val shell = guestFile(root, l2s, "/bin/sh") ?: return false
+            withGuestFile(shell) { elf ->
                 val header = ByteArray(64)
-                elf.readFully(header)
-                if (!header.copyOfRange(0, 6).contentEquals(byteArrayOf(0x7f, 0x45, 0x4c, 0x46, 2, 1))) return false
+                fun readFully(bytes: ByteArray) {
+                    val buffer = ByteBuffer.wrap(bytes)
+                    while (buffer.hasRemaining()) if (elf.read(buffer) < 0) throw java.io.EOFException()
+                }
+                readFully(header)
+                if (!header.copyOfRange(0, 6).contentEquals(byteArrayOf(0x7f, 0x45, 0x4c, 0x46, 2, 1))) return@withGuestFile false
                 val h = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
                 val offset = h.getLong(32)
                 val size = h.getShort(54).toInt() and 0xffff
                 val count = h.getShort(56).toInt() and 0xffff
-                if (offset < 0 || size < 56 || offset > elf.length() || count.toLong() * size > elf.length() - offset) return false
+                if (offset < 0 || size < 56 || offset > elf.size() || count.toLong() * size > elf.size() - offset) return@withGuestFile false
                 for (i in 0 until count) {
-                    elf.seek(offset + i.toLong() * size)
+                    elf.position(offset + i.toLong() * size)
                     val ph = ByteArray(56)
-                    elf.readFully(ph)
+                    readFully(ph)
                     val p = ByteBuffer.wrap(ph).order(ByteOrder.LITTLE_ENDIAN)
                     if (p.getInt(0) != 3) continue
                     val start = p.getLong(8)
                     val len = p.getLong(32)
-                    if (start < 0 || len !in 1..4096 || start > elf.length() || len > elf.length() - start) return false
+                    if (start < 0 || len !in 1..4096 || start > elf.size() || len > elf.size() - start) return@withGuestFile false
                     val bytes = ByteArray(len.toInt())
-                    elf.seek(start)
-                    elf.readFully(bytes)
+                    elf.position(start)
+                    readFully(bytes)
                     val interp = String(bytes.takeWhile { it != 0.toByte() }.toByteArray(), Charsets.UTF_8)
-                    if (!interp.startsWith("/")) return false
-                    val loader = guestFile(root, interp)?.name ?: return false
-                    return loader.startsWith("ld-linux") || (interp.substringAfterLast('/').startsWith("ld-linux") &&
+                    if (!interp.startsWith("/")) return@withGuestFile false
+                    val loader = guestFile(root, l2s, interp)?.name ?: return@withGuestFile false
+                    return@withGuestFile loader.startsWith("ld-linux") || (interp.substringAfterLast('/').startsWith("ld-linux") &&
                         Regex("""ld-\d+(\.\d+)+\.so""").matches(loader))
                 }
                 false

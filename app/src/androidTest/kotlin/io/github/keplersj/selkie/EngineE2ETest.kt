@@ -123,7 +123,12 @@ class EngineE2ETest {
         // 2. commands inside proot with the same argv builder and overlays the terminal uses (the SELinux
         // hiding matters: without it systemd --user cannot label, so cannot create, the session bus socket)
         val spec = (client.shellSpec() as DroidcOutcome.Success).shellSpec()
+        for (name in listOf("usr/bin/sh", "usr/bin/bash")) {
+            val path = File(spec.rootfs, name).toPath()
+            log("image $name link=${runCatching { java.nio.file.Files.readSymbolicLink(path) }.getOrNull()}")
+        }
         val fake = GuestFiles.prepare(env, spec)
+        assertTrue("glibc guest preload was not generated", fake.containsKey("/etc/ld.so.preload"))
         val b = ProotCommandBuilder(env, spec, fake,
             overlays = GuestFiles.prepareIdentity(env, spec) + GuestFiles.prepareSelinuxHiding(env))
         log("proot argv: ${b.command(listOf("/bin/true")).argv}")
@@ -172,6 +177,16 @@ class EngineE2ETest {
         // USB devices (droidc's usbshim, UsbBridge): preloaded the same way.
         assertTrue("usbshim not preloaded: $ifs", ifs.contains("/usr/lib/droidc/usbshim.so"))
         if (ifs.contains("names=")) assertTrue("no loopback listed: $ifs", Regex("names=.*\\blo\\b").containsMatchIn(ifs))
+        val (preloadExit, preloadOutput) = inGuest(b.command(listOf(
+            "/usr/bin/env", "-i", "/bin/sh", "-c",
+            "cat /etc/ld.so.preload; grep -E 'lib(if|usb)shim[.]so' /proc/\$\$/maps",
+        )))
+        log("clean environment preload exit=$preloadExit\n$preloadOutput")
+        assertEquals("guest preload file and mappings: $preloadOutput", 0, preloadExit)
+        assertTrue("guest preload missing ifshim: $preloadOutput", preloadOutput.contains("/usr/lib/droidc/ifshim.so"))
+        assertTrue("guest preload missing usbshim: $preloadOutput", preloadOutput.contains("/usr/lib/droidc/usbshim.so"))
+        assertTrue("ifshim not mapped: $preloadOutput", preloadOutput.contains("libifshim.so"))
+        assertTrue("usbshim not mapped: $preloadOutput", preloadOutput.contains("libusbshim.so"))
         val (cleanExit, cleanOutput) = inGuest(b.command(listOf(
             "/usr/bin/droidc", "supervise", "--", "/usr/bin/env", "-i", "/usr/bin/hostname", "-I",
         )))
