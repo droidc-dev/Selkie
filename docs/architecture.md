@@ -3,7 +3,7 @@
 ```
 MainActivity (Compose) --binds--> SessionService (foreground, specialUse)
                                     |-- DroidcClient  --ProcessBuilder--> libdroidc.so (bionic) --json (NDJSON)
-                                    |-- terminal sessions: TerminalSession(libproot.so ... droidc supervise -- bash -l)
+                                    |-- terminal sessions: TerminalSession(sh -c "umask 022; exec" libproot.so ... droidc supervise -- bash -l)
                                     |-- desktop: NativeCompositor (libselkie_compositor.so) + libproot.so ... droidc supervise --session
                                     |-- per container: libproot.so ... droidc user-services --stay, libdroidc.so spawn-server
                                     '-- StateFlow<ServiceState>  (operation, status, sessions)

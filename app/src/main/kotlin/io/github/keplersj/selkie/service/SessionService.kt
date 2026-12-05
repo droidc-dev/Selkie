@@ -542,8 +542,7 @@ class SessionService : Service() {
                 }
             }
             if (env.useRoot) rootPidFiles[id] = pidFile
-            val session = TerminalSession(inv.argv.first(), spec.cwd.let { env.filesDir.path },
-                inv.argv.drop(1).toTypedArray(), inv.envArray, 4000, sessionClient)
+            val session = terminalSession(inv, env.filesDir.path, 4000, sessionClient)
             terminals[id] = Term(container, session)
             _state.update { it.copy(closed = it.closed.filterNot { c -> c.container == container }) }
             val n = terminals.values.count { it.container == container }
