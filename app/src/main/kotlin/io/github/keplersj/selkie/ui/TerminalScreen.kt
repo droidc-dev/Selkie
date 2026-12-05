@@ -126,6 +126,7 @@ fun TerminalScreen(service: SessionService, onBack: () -> Unit, initialSession: 
     var error by remember { mutableStateOf<String?>(null) }
     client.onToggleChange = { ctrlOn = client.ctrl; altOn = client.alt }
     val homeContainer = service.state.collectAsState().value.container
+    VisibleGuestSource(service, current?.let { service.containerOf(it) })
 
     DisposableEffect(service) {
         service.uiSessionClient = client

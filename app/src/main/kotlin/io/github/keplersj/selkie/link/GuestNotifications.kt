@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.text.Html
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
@@ -20,6 +21,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 
 /** One button on a guest notification. [reply] buttons take typed text. */
@@ -39,6 +41,11 @@ data class GuestNotification(
     val priority: String = "normal",
     val category: String? = null,
     val actions: List<GuestAction> = emptyList(),
+    val lockScreen: String? = null,
+    val transient: Boolean = false,
+    val bodyMarkup: Boolean = false,
+    val job: Boolean = false,
+    val progress: Int? = null,
 ) {
     /** What the notification shade shows as the sender: the app's own name, else the last part of its ID. */
     val source: String? get() = appName ?: appId?.substringAfterLast('.')
@@ -67,7 +74,19 @@ data class GuestNotification(
                 priority = o.str("priority") ?: "normal",
                 category = o.str("category"),
                 actions = actions,
+                lockScreen = o.str("lock_screen"),
+                transient = (o["transient"] as? JsonPrimitive)?.booleanOrNull == true,
+                bodyMarkup = (o["body_markup"] as? JsonPrimitive)?.booleanOrNull == true,
+                job = o["job"] is JsonObject || o["progress"] is JsonObject,
+                progress = ((o["progress"] as? JsonObject)?.get("value") as? JsonPrimitive)
+                    ?.intOrNull?.takeIf { it in 0..100 },
             )
+        }
+
+        fun visibility(lockScreen: String?, transient: Boolean): Int = when {
+            transient || lockScreen == "hide" -> NotificationCompat.VISIBILITY_SECRET
+            lockScreen == "show" -> NotificationCompat.VISIBILITY_PUBLIC
+            else -> NotificationCompat.VISIBILITY_PRIVATE
         }
 
         /**
@@ -128,7 +147,7 @@ data class GuestNotification(
  * (replies included). Taps, button presses and dismissals come back to [SessionService] as intents
  * ([ACTION_TAP], [ACTION_BUTTON], [ACTION_DISMISSED]) and go to the guest as host-link lines.
  */
-class GuestNotifier(private val context: Context) {
+class GuestNotifier(private val context: Context, private val isVisible: (String) -> Boolean = { false }) {
     private val shown = mutableSetOf<String>()
     private var channelsMade = false
 
@@ -167,18 +186,31 @@ class GuestNotifier(private val context: Context) {
         val dismissed = PendingIntent.getService(context, requestCode("dismissed", n.key),
             serviceIntent(ACTION_DISMISSED, n.key),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val b = NotificationCompat.Builder(context, GuestNotification.channelFor(n.priority))
+        val channel = GuestNotification.channelFor(n.priority)
+        val container = GuestNotification.splitScopedKey(n.key)?.first.orEmpty()
+        val public = NotificationCompat.Builder(context, channel)
+            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setContentTitle(n.source ?: "Desktop app")
+            .setSubText(container)
+            .setContentText(if (n.job) "Running" else "New notification")
+            .setContentIntent(tap)
+        if (n.job) public.setProgress(100, n.progress ?: 0, n.progress == null)
+        val b = NotificationCompat.Builder(context, channel)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
             .setContentTitle(n.title)
             .setContentIntent(tap)
             .setDeleteIntent(dismissed)
+            .setVisibility(GuestNotification.visibility(n.lockScreen, n.transient))
+            .setPublicVersion(public.build())
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .extend(NotificationCompat.WearableExtender().setDismissalId(n.key))
+        if (GuestNotification.splitScopedKey(n.key)?.first?.let(isVisible) == true) b.setSilent(true)
         if (n.body.isNotEmpty()) {
-            b.setContentText(n.body).setStyle(NotificationCompat.BigTextStyle().bigText(n.body))
+            val body = if (n.bodyMarkup) Html.fromHtml(n.body, Html.FROM_HTML_MODE_COMPACT).toString() else n.body
+            b.setContentText(body).setStyle(NotificationCompat.BigTextStyle().bigText(body))
         }
-        n.source?.let { b.setSubText(it) }
+        b.setSubText(listOfNotNull(n.source, container.takeIf { it.isNotEmpty() }).joinToString(" · "))
         GuestNotification.androidCategory(n.category)?.let { b.setCategory(it) }
         b.setPriority(when (n.priority) {
             "low" -> NotificationCompat.PRIORITY_LOW
@@ -207,8 +239,8 @@ class GuestNotifier(private val context: Context) {
         try {
             NotificationManagerCompat.from(context).notify(n.key, NOTIFICATION_ID, b.build())
             shown += n.key
-        } catch (e: SecurityException) {
-            android.util.Log.w(TAG, "desktop notification not shown", e)
+        } catch (_: SecurityException) {
+            android.util.Log.w(TAG, "desktop notification not shown")
         }
     }
 
