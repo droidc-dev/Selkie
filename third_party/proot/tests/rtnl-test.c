@@ -329,6 +329,21 @@ static void test_single_requests(void)
 	r = request(RTM_GETLINK, NLM_F_REQUEST | NLM_F_DUMP, 28, sizeof(struct ifinfomsg));
 	CHECK(answer(&r, sizeof(struct nlmsghdr) - 1, m, &out) == 0);
 
+	/* A last message whose length isn't aligned ends the batch, with no
+	 * read past it (run.sh builds this test with AddressSanitizer).  */
+	{
+		struct nlmsghdr *odd = calloc(1, sizeof(struct nlmsghdr) + 1);
+
+		CHECK(odd != NULL);
+		odd->nlmsg_len = sizeof(struct nlmsghdr) + 1;
+		odd->nlmsg_type = NLMSG_NOOP;
+		odd->nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK;
+		odd->nlmsg_seq = 29;
+		CHECK(rtnl_needs_ifs(odd, odd->nlmsg_len) == 0);
+		CHECK(answer(odd, odd->nlmsg_len, m, &out) == 1 && error_of(m[0]) == 0);
+		free(odd);
+	}
+
 	free(out.data);
 }
 

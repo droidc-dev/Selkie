@@ -64,6 +64,7 @@ The build's version string ends in `-selkie<N>`, the number of them applied.
 | `0002-seccomp-creat.patch` | Runs a `creat(2)` that seccomp blocked as `openat(2)`, as proot already does for `open(2)`. Android's app seccomp policy blocks `creat` on x86_64 (the emulator); before this, GNU tar couldn't create an archive there. |
 | `0003-seccomp-openat2.patch` | Runs an `openat2(2)` that seccomp blocked: the checks from 0001 run in the SIGSYS handler, which answers their error or makes the call as `openat`. Android's app seccomp policy blocks `openat2` (seen on the x86_64 emulator, API 34); before this, the call got `ENOSYS` there, and GNU tar in a glibc 2.43 guest still failed. |
 | `0004-proc-root-guest-path.patch` | Converts a traced process's host root to the caller's guest view when emulating `/proc/PID/root` (including `/proc/self/root`). Previously proot treated the host path as a guest path, so following the link failed with `ENOENT`, and xdg-desktop-portal refused apps started by the same proot's user manager (Selkie #176). Unknown processes still use the kernel's links and access checks. |
+| `0005-netlink-route-emulation.patch` | Answers `NETLINK_ROUTE` `RTM_GETLINK` and `RTM_GETADDR` dumps (and `RTM_GETLINK` for one interface) where the host denies netlink, as Android does to apps targeting API 30+. The guest's netlink socket becomes an `AF_UNIX` datagram socket; proot emulates `bind`, `connect` and `getsockname` on it and, for each request sent with `sendto(2)` or `sendmsg(2)`, queues kernel-style replies built from the same data droidc's ifshim reads: `SIOCGIFCONF` and the other `SIOCGIF*` ioctls, `/proc/net/dev` and `/proc/net/if_inet6` where readable. Go's `net.Interfaces()`, other static binaries and `ip addr`/`ip link` then work (Selkie #14). Changes (`RTM_NEW*`, `RTM_DEL*`, `RTM_SET*`) get `EPERM`, other requests `EOPNOTSUPP`. Not covered: socket listing (`ss`, `NETLINK_SOCK_DIAG`), notifications from multicast groups, requests made with `write(2)`, 32-bit tracees, and what the ioctls don't show (route metrics, qdiscs, masters). `PROOT_NETLINK=off` disables it and `PROOT_NETLINK=emulate` forces it; by default proot probes netlink at startup and only emulates when the probe fails. While it is active, every `sendto(2)` stops in proot. |
 
 ## Tests
 
@@ -74,7 +75,13 @@ PID cases), then `openat2-resolve.c`
 natively (the kernel is the reference) and under proot with and without
 `--link2symlink`, and with `creat(2)` and `openat2(2)` blocked by seccomp as on
 x86_64 Android (`android-seccomp.c`), then, given a glibc 2.43 rootfs such as
-Fedora 44, the tar repro from Selkie #195, also under `android-seccomp.c`. The `host-test` job in `.github/workflows/proot.yml`
+Fedora 44, the tar repro from Selkie #195, also under `android-seccomp.c`.
+For 0005, `rtnl-test.c` unit-tests the netlink answers, and `netlink.c` (glibc's
+`getifaddrs` and `if_nameindex`, plus raw requests: `bind`, `getsockname`, the
+reply's sender address, `EPERM` for changes, a forked child) must print the same
+interfaces under proot with `PROOT_NETLINK=emulate` as natively; so must
+`interfaces.go` (a static Go `net.Interfaces()`) and `ip addr` when Go and
+iproute2 are installed. The `host-test` job in `.github/workflows/proot.yml`
 runs it, and the app's emulator tests run the same tar and `openat2` checks in
 the CentOS guest and in Pinniped OS Monk 45 (`GlibcGuestE2ETest`).
 `DesktopE2ETest.gnomeHeadless` also checks the portal's appearance setting from a

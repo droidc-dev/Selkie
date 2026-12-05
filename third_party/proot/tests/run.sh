@@ -43,7 +43,8 @@ SRC=$(echo "$WORK"/src/proot-src-*/proot/src)
 "$WORK/how-test" || rc=1
 
 echo "== rtnl-test"
-"$CC" -O2 -Wall -Wextra -Werror -I"$SRC" -o "$WORK/rtnl-test" "$HERE/rtnl-test.c" "$SRC/extension/netlink/rtnl.c"
+"$CC" -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Werror -I"$SRC" \
+  -o "$WORK/rtnl-test" "$HERE/rtnl-test.c" "$SRC/extension/netlink/rtnl.c"
 "$WORK/rtnl-test" || rc=1
 
 echo "== openat2-resolve (native)"

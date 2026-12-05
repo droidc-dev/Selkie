@@ -784,10 +784,10 @@ index 0000000..d68d579
 +}
 diff --git a/src/extension/netlink/rtnl.c b/src/extension/netlink/rtnl.c
 new file mode 100644
-index 0000000..ae619ce
+index 0000000..0a5aeba
 --- /dev/null
 +++ b/src/extension/netlink/rtnl.c
-@@ -0,0 +1,937 @@
+@@ -0,0 +1,954 @@
 +/* -*- c-set-style: "K&R"; c-basic-offset: 8 -*-
 + *
 + * This file is part of PRoot.
@@ -1653,10 +1653,27 @@ index 0000000..ae619ce
 +	return put_done(out, request, portid);
 +}
 +
++/* Like NLMSG_NEXT(), but the length stays unsigned: past an unaligned
++ * last message, like netlink_rcv_skb(), the rest is empty instead of
++ * wrapping around.  */
++static const struct nlmsghdr *next_request(const struct nlmsghdr *request, size_t *len)
++{
++	size_t step = NLMSG_ALIGN((size_t) request->nlmsg_len);
++
++	if (step >= *len) {
++		*len = 0;
++		return request;
++	}
++	*len -= step;
++	return (const struct nlmsghdr *) ((const char *) request + step);
++}
++
 +#define FOR_EACH_REQUEST(request, req, len)					\
 +	for (request = (const struct nlmsghdr *) (req);				\
-+	     NLMSG_OK(request, (unsigned int) len);				\
-+	     request = NLMSG_NEXT(request, len))
++	     len >= sizeof(struct nlmsghdr)					\
++		     && request->nlmsg_len >= sizeof(struct nlmsghdr)		\
++		     && request->nlmsg_len <= len;				\
++	     request = next_request(request, &len))
 +
 +int rtnl_needs_ifs(const void *req, size_t len)
 +{

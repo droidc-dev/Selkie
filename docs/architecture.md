@@ -90,6 +90,9 @@ binds from `droidc shell-spec`). Environment is built from scratch (shell-spec e
 It is bound into every proot (including the fake-root spawner) at the same absolute path, so new
 and previously recorded hard-link targets remain readable without exposing the rest of `filesDir`.
 `DROIDC_ROOT=/run/droidc/root` is bound inside the guest so `droidc status` works from the terminal.
+Android denies netlink to apps, so the bundled proot answers the guest's `NETLINK_ROUTE` interface and
+address dumps itself from the `SIOCGIF*` ioctls (patch 0005 in `third_party/proot`), covering static
+binaries and `ip addr` that ifshim's `getifaddrs` can't reach. Socket listing (`ss`) stays unsupported.
 The shim is bound in so `droidc supervise --systemd auto|on` can run the image's real `systemd --user` on a fake
 cgroup tree.
 
