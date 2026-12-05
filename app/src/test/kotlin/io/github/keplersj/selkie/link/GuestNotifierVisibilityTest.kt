@@ -2,6 +2,7 @@ package io.github.keplersj.selkie.link
 
 import android.app.Notification
 import android.app.NotificationManager
+import android.os.Looper
 import androidx.core.app.NotificationCompat
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -9,11 +10,71 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [32])
 class GuestNotifierVisibilityTest {
+    @Test fun summaryDismissalIntentsDoNotCollideOnHash() {
+        val context = RuntimeEnvironment.getApplication()
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val notifier = GuestNotifier(context)
+        for (app in listOf("Aa", "BB")) {
+            repeat(11) {
+                notifier.show(GuestNotification(
+                    GuestNotification.scopedKey("bluefin", "$app:$it"), "private", appId = app,
+                ))
+            }
+        }
+        shadowOf(Looper.getMainLooper()).idleFor(5, TimeUnit.SECONDS)
+        val summaries = manager.activeNotifications.filter {
+            it.notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString().startsWith("1 more from")
+        }
+        assertEquals(2, summaries.size)
+        assertNotEquals(summaries[0].notification.deleteIntent, summaries[1].notification.deleteIntent)
+        assertNotEquals(
+            shadowOf(summaries[0].notification.deleteIntent).savedIntent.getStringExtra(GuestNotifier.EXTRA_KEY),
+            shadowOf(summaries[1].notification.deleteIntent).savedIntent.getStringExtra(GuestNotifier.EXTRA_KEY),
+        )
+    }
+
+    @Test fun burstSummaryIsPostedAndRemovedWithItsContainer() {
+        val context = RuntimeEnvironment.getApplication()
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val notifier = GuestNotifier(context)
+        repeat(12) {
+            notifier.show(GuestNotification(
+                GuestNotification.scopedKey("bluefin", "fdo:$it"), "private $it", appName = "Mail",
+            ))
+        }
+        shadowOf(Looper.getMainLooper()).idleFor(2, TimeUnit.SECONDS)
+        assertEquals(11, manager.activeNotifications.size)
+        val summary = manager.activeNotifications.single {
+            it.notification.extras.getCharSequence(Notification.EXTRA_TITLE) == "2 more from Mail"
+        }.notification
+        assertEquals(NotificationCompat.VISIBILITY_PRIVATE, summary.visibility)
+        notifier.cancelContainer("bluefin")
+        assertEquals(0, manager.activeNotifications.size)
+    }
+
+    @Test fun delayedUpdateUsesCurrentVisibilityAndKeepsPrivacy() {
+        val context = RuntimeEnvironment.getApplication()
+        val manager = context.getSystemService(NotificationManager::class.java)
+        var visible = false
+        val notifier = GuestNotifier(context) { visible }
+        val n = GuestNotification(GuestNotification.scopedKey("bluefin", "fdo:1"), "private")
+        repeat(4) { notifier.show(n.copy(title = "private $it")) }
+        notifier.show(n.copy(title = "latest", lockScreen = "hide"))
+        visible = true
+        shadowOf(Looper.getMainLooper()).idleFor(250, TimeUnit.MILLISECONDS)
+        val posted = manager.activeNotifications.single().notification
+        assertEquals("latest", posted.extras.getCharSequence(Notification.EXTRA_TITLE))
+        assertEquals(NotificationCompat.VISIBILITY_SECRET, posted.visibility)
+        assertEquals(NotificationCompat.GROUP_ALERT_SUMMARY, posted.groupAlertBehavior)
+    }
+
     @Test fun sameNotificationIsSilentOnlyWhileItsContainerIsVisible() {
         val context = RuntimeEnvironment.getApplication()
         val manager = context.getSystemService(NotificationManager::class.java)

@@ -184,7 +184,8 @@ class SessionService : Service() {
             intent.getStringExtra(EXTRA_VERB)?.let { mediaBridge?.handleAction(it) }
             return START_NOT_STICKY
         }
-        if (intent?.action == GuestNotifier.ACTION_BUTTON || intent?.action == GuestNotifier.ACTION_DISMISSED) {
+        if (intent?.action == GuestNotifier.ACTION_BUTTON || intent?.action == GuestNotifier.ACTION_DISMISSED ||
+            intent?.action == GuestNotifier.ACTION_SUMMARY_DISMISSED) {
             onGuestNotificationIntent(intent)
             return START_NOT_STICKY
         }
@@ -976,6 +977,7 @@ class SessionService : Service() {
     /** The user tapped a guest notification: the activity opens the desktop, the app hears of it. */
     fun openedGuestNotification(scoped: String) {
         val (container, key) = GuestNotification.splitScopedKey(scoped) ?: return
+        guestNotifier.cancel(scoped)
         linkOf(container)?.send(GuestNotification.actionLine(key, null, null))
     }
 
@@ -985,13 +987,17 @@ class SessionService : Service() {
         val (container, key) = GuestNotification.splitScopedKey(scoped) ?: return
         val l = linkOf(container)
         when (intent.action) {
+            GuestNotifier.ACTION_SUMMARY_DISMISSED -> guestNotifier.dismissSummary(container, key)
             GuestNotifier.ACTION_BUTTON -> {
                 val text = GuestNotifier.replyText(intent)
                 l?.send(GuestNotification.actionLine(key, intent.getStringExtra(GuestNotifier.EXTRA_BUTTON), text))
                 // Done with it here; the app updates or withdraws it in the guest as it sees fit.
                 guestNotifier.cancel(scoped)
             }
-            GuestNotifier.ACTION_DISMISSED -> l?.send(GuestNotification.closedLine(key))
+            GuestNotifier.ACTION_DISMISSED -> {
+                guestNotifier.cancel(scoped)
+                l?.send(GuestNotification.closedLine(key))
+            }
         }
     }
 
