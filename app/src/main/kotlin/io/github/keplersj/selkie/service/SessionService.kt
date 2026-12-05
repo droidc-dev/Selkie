@@ -1130,6 +1130,7 @@ class SessionService : Service() {
         (apps as? DroidcOutcome.Success)?.let { result ->
             runCatching { result.apps() }.getOrNull()?.let {
                 guestNotifier.setApps(env.container, it.apps, it.hidden.map { app -> app.id })
+                AppShortcuts.removeUnavailable(this@SessionService, env.container, it.apps)
             }
         }
         synchronized(services) {
