@@ -57,6 +57,10 @@ echo "== SmokeTest"
 timeout 300 adb shell am instrument -w -e class $PKG.SmokeTest $RUNNER | tee "$OUT/smoke.txt"
 grep -q '^OK (' "$OUT/smoke.txt" || { echo "smoke test failed"; rc=1; diag; }
 
+echo "== TerminalLaunchTest"
+timeout 300 adb shell am instrument -w -e class $PKG.TerminalLaunchTest $RUNNER | tee "$OUT/terminal-launch.txt"
+grep -q '^OK (' "$OUT/terminal-launch.txt" || { echo "terminal launch test failed"; rc=1; diag; }
+
 echo "== AppShortcutTest"
 timeout 300 adb shell am instrument -w -e class $PKG.AppShortcutTest $RUNNER | tee "$OUT/app-shortcut.txt"
 grep -q '^OK (' "$OUT/app-shortcut.txt" || { echo "app shortcut test failed"; rc=1; diag; }
