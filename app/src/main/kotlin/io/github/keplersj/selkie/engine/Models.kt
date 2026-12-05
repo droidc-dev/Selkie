@@ -3,6 +3,7 @@ package io.github.keplersj.selkie.engine
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -278,5 +279,8 @@ fun DroidcOutcome.Success.containers(): List<ContainerInfo> =
     SelkieJson.decodeFromJsonElement<ContainerList>(data ?: JsonObject(emptyMap())).containers
 fun DroidcOutcome.Success.shellSpec(): ShellSpec =
     SelkieJson.decodeFromJsonElement(data ?: error("shell-spec returned no data"))
-fun DroidcOutcome.Success.apps(): AppList =
-    SelkieJson.decodeFromJsonElement(data ?: error("apps returned no data"))
+fun DroidcOutcome.Success.apps(): AppList {
+    val result = data as? JsonObject ?: error("apps returned no data")
+    require(result["apps"] is JsonArray) { "apps returned no app list" }
+    return SelkieJson.decodeFromJsonElement(result)
+}

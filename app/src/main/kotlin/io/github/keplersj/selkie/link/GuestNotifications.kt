@@ -322,7 +322,10 @@ class GuestNotifier(private val context: Context, private val isVisible: (String
         limiter.removeContainer(container)
     }
 
-    fun setApps(container: String, apps: List<AppEntry>) = channels.setApps(container, apps)
+    fun setApps(container: String, apps: List<AppEntry>, hiddenIds: List<String> = emptyList()) =
+        channels.setApps(container, apps, hiddenIds)
+
+    fun terminalChannel(container: String): String = channels.terminalChannel(container)
 
     @Synchronized
     fun removeContainer(container: String) {

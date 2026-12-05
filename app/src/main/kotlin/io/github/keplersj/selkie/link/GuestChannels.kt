@@ -9,8 +9,35 @@ internal class GuestChannels(private val manager: NotificationManager) {
     private val apps = mutableMapOf<String, List<AppEntry>>()
 
     @Synchronized
-    fun setApps(container: String, entries: List<AppEntry>) {
+    fun setApps(container: String, entries: List<AppEntry>, hiddenIds: List<String> = emptyList()) {
         apps[container] = entries
+        val installed = (entries.map { it.id } + hiddenIds).map { it.removeSuffix(".desktop") }.toSet()
+        val group = "guest/$container"
+        try {
+            manager.notificationChannels.filter { it.group == group }.forEach { channel ->
+                val relative = channel.id.removePrefix("$group/")
+                val id = relative.removeSuffix("/urgent")
+                if (channel.id.startsWith("$group/") && usableId(id) && id !in installed) {
+                    manager.deleteNotificationChannel(channel.id)
+                }
+            }
+        } catch (_: RuntimeException) {
+            // Channel management can be unavailable; app metadata is still useful for later posts.
+        }
+    }
+
+    @Synchronized
+    fun terminalChannel(container: String): String {
+        if (container.isBlank()) return GuestNotification.channelFor("normal")
+        val group = "guest/$container"
+        val id = "$group/~terminal"
+        return try {
+            manager.createNotificationChannelGroup(NotificationChannelGroup(group, "Linux apps · $container"))
+            create(id, "Terminal", NotificationManager.IMPORTANCE_DEFAULT, group)
+            id
+        } catch (_: RuntimeException) {
+            GuestNotification.channelFor("normal")
+        }
     }
 
     @Synchronized
