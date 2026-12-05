@@ -5,17 +5,16 @@ enum class DeviceClass { Phone, Foldable, Tablet, Desktop, Xr, Tv, Car, Watch }
 
 /**
  * Pinniped OS, the distro droidc-tuned images come from. Its factory (github.com/Pinniped-OS/factory) tags
- * images `<image>:<release>[-<platform>]`: no suffix is the generic multi-arch UEFI image, and `-droidc` is the
- * overlay tuned for droidc and Selkie, with aarch64 and x86_64 (the emulator) in one index.
+ * images `<image>:<release>[-<platform>]` and provides floating base aliases. The `-droidc` overlay is tuned for
+ * droidc and Selkie, with aarch64 and x86_64 (the emulator) in one index.
  */
 object PinnipedOs {
     const val REGISTRY = "ghcr.io/pinniped-os"
-    /** Follows Fedora. */
-    const val RELEASE = "45"
+    const val BASE = "fedora"
     const val PLATFORM = "droidc"
 
-    /** The droidc overlay of [image], such as `ghcr.io/pinniped-os/monk:45-droidc`. */
-    fun droidcRef(image: String): String = "$REGISTRY/$image:$RELEASE-$PLATFORM"
+    /** The floating droidc overlay of [image], such as `ghcr.io/pinniped-os/monk:fedora-droidc`. */
+    fun droidcRef(image: String): String = "$REGISTRY/$image:$BASE-$PLATFORM"
 }
 
 /**
@@ -170,10 +169,19 @@ object ImageCatalog {
         orderedFor(device, variants).firstOrNull { it.ready && it.signed }?.let { ImageSelection.Tuned(it.name) }
             ?: ImageSelection.Known(known.first { it.signed }.id)
 
+    /** Finds the catalog entry for the current alias or a previously offered release tag. */
+    fun tunedForRef(ref: String, variants: List<TunedVariant> = tuned): TunedVariant? =
+        variants.firstOrNull { it.ref == ref } ?: variants.firstOrNull {
+            val current = it.ref
+            current != null && current.startsWith("${PinnipedOs.REGISTRY}/") &&
+                current.endsWith(":${PinnipedOs.BASE}-${PinnipedOs.PLATFORM}") &&
+                ref == current.substringBeforeLast(':') + ":45-${PinnipedOs.PLATFORM}"
+        }
+
     /** The selection that matches an image already in use, or a custom address. */
     fun selectionFor(ref: String?, device: DeviceClass, variants: List<TunedVariant> = tuned): ImageSelection {
         if (ref.isNullOrBlank()) return defaultSelection(device, variants)
-        variants.firstOrNull { it.ref == ref }?.let { return ImageSelection.Tuned(it.name) }
+        tunedForRef(ref, variants)?.let { return ImageSelection.Tuned(it.name) }
         listed.firstOrNull { it.ref == ref }?.let { return ImageSelection.Known(it.id) }
         return ImageSelection.Custom
     }
