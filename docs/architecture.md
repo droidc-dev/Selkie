@@ -92,6 +92,11 @@ and previously recorded hard-link targets remain readable without exposing the r
 `DROIDC_ROOT=/run/droidc/root` is bound inside the guest so `droidc status` works from the terminal.
 The shim is bound in so `droidc supervise --systemd auto|on` can run the image's real `systemd --user` on a fake
 cgroup tree.
+For glibc guests, Selkie binds a generated `/etc/ld.so.preload` containing the image's entries and the
+installed, enabled network and USB shims. This also covers processes with a clean environment; musl
+guests retain their image file. The cgroup shim stays scoped to `systemd --user`. Guest `LD_*`
+variables are set inside proot, not passed to the host launcher. Static binaries and direct netlink
+callers still need the separate network work (#14).
 
 ### Per-container services
 

@@ -172,6 +172,12 @@ class EngineE2ETest {
         // USB devices (droidc's usbshim, UsbBridge): preloaded the same way.
         assertTrue("usbshim not preloaded: $ifs", ifs.contains("/usr/lib/droidc/usbshim.so"))
         if (ifs.contains("names=")) assertTrue("no loopback listed: $ifs", Regex("names=.*\\blo\\b").containsMatchIn(ifs))
+        val (cleanExit, cleanOutput) = inGuest(b.command(listOf(
+            "/usr/bin/droidc", "supervise", "--", "/usr/bin/env", "-i", "/usr/bin/hostname", "-I",
+        )))
+        log("clean environment hostname -I exit=$cleanExit\n$cleanOutput")
+        assertEquals("env -i hostname -I: $cleanOutput", 0, cleanExit)
+        assertTrue("env -i hostname -I returned no addresses: $cleanOutput", cleanOutput.isNotBlank())
 
         // sudo (droidc's spawner): the shim asks Selkie's host spawn-server, which asks Selkie (here, this
         // test) over its stdin and stdout and, once allowed, runs the command under proot -0.

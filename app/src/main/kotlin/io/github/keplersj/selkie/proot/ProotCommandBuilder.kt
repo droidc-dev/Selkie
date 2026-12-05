@@ -73,8 +73,8 @@ class ProotCommandBuilder(
 
     /** Environment for the proot process; proot passes it through to the guest command. */
     fun environment(): Map<String, String> = LinkedHashMap<String, String>().apply {
-        putAll(spec.env)
-        for ((k, v) in guestEnv) putIfAbsent(k, v)
+        putAll(spec.env.filterKeys { !it.startsWith("LD_") })
+        for ((k, v) in guestEnv) if (!k.startsWith("LD_")) putIfAbsent(k, v)
         // Guest journal and unit output to `adb logcat`. Opt-in upstream (logs can hold paths and user
         // names, and logcat lands in bug reports), so only debuggable builds turn it on.
         if (BuildConfig.DEBUG) put("DROIDC_LOGCAT", "auto")
@@ -92,8 +92,12 @@ class ProotCommandBuilder(
     val hasShims: Boolean get() = spec.shims.isNotEmpty()
 
     /** Run an arbitrary guest command (non-interactive; used by tests and tools). */
-    fun command(guestCmd: List<String>, rootMode: Boolean = false): Invocation =
-        Invocation(guestCommand(prootArgs(rootMode) + guestCmd), environment())
+    fun command(guestCmd: List<String>, rootMode: Boolean = false): Invocation {
+        val ld = (guestEnv + spec.env).filterKeys { it.startsWith("LD_") }
+        val cmd = if (ld.isEmpty()) guestCmd else
+            listOf("/usr/bin/env") + ld.map { (key, value) -> "$key=$value" } + guestCmd
+        return Invocation(guestCommand(prootArgs(rootMode) + cmd), environment())
+    }
 
     /**
      * Interactive login shell under the guest supervisor, which joins the container's session bus (or

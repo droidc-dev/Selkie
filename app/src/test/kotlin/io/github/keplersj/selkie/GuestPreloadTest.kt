@@ -1,0 +1,93 @@
+package io.github.keplersj.selkie
+
+import io.github.keplersj.selkie.engine.ShellSpec
+import io.github.keplersj.selkie.proot.GuestPreload
+import io.github.keplersj.selkie.proot.ProotCommandBuilder
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.file.Files
+
+class GuestPreloadTest {
+    private fun shell(root: File, interpreter: String) {
+        val interp = (interpreter + "\u0000").toByteArray()
+        val bytes = ByteArray(120 + interp.size)
+        val b = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        b.put(byteArrayOf(0x7f, 0x45, 0x4c, 0x46, 2, 1))
+        b.putLong(32, 64)
+        b.putShort(54, 56)
+        b.putShort(56, 1)
+        b.putInt(64, 3)
+        b.putLong(72, 120)
+        b.putLong(96, interp.size.toLong())
+        System.arraycopy(interp, 0, bytes, 120, interp.size)
+        File(root, "usr/bin").mkdirs()
+        File(root, "usr/bin/sh").writeBytes(bytes)
+        Files.createSymbolicLink(File(root, "bin").toPath(), java.nio.file.Paths.get("/usr/bin"))
+    }
+
+    @Test fun glibcPreloadPreservesImageAndIsBoundOnlyInsideProot() {
+        val dir = Files.createTempDirectory("selkie-preload").toFile()
+        try {
+            val root = File(dir, "root").apply { mkdirs() }
+            shell(root, "/lib64/ld-linux-x86-64.so.2")
+            File(root, "etc").mkdirs()
+            val image = File(root, "etc/ld.so.preload")
+            image.writeText("# image\n/image.so # keep")
+            val libs = File(dir, "lib").apply { mkdirs() }
+            File(libs, "libifshim.so").writeText("")
+            File(libs, "libusbshim.so").writeText("")
+            val env = TestEnv.env().copy(nativeLibDir = libs, filesDir = File(dir, "files"))
+            val spec = ShellSpec(root.path, emptyList(), emptyMap(), "/")
+            val overlay = GuestPreload.prepare(env, spec)
+            val file = overlay.getValue("/etc/ld.so.preload")
+            val content = "# image\n/image.so # keep\n/usr/lib/droidc/ifshim.so\n/usr/lib/droidc/usbshim.so\n"
+            assertEquals(content, file.readText())
+            assertEquals("# image\n/image.so # keep", image.readText())
+            assertEquals(content, GuestPreload.prepare(env, spec).getValue("/etc/ld.so.preload").readText())
+            val b = ProotCommandBuilder(env, spec, overlay)
+            for (inv in listOf(b.interactiveShell(), b.userServices(), b.command(listOf("/bin/true"), true), b.spawnServer())) {
+                assertTrue(inv.argv.windowed(2).contains(listOf("-b", "${file.path}:/etc/ld.so.preload")))
+                assertFalse(inv.env.keys.any { it.startsWith("LD_") })
+            }
+            assertFalse(file.readText().contains("cgshim"))
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun muslMissingDisabledAndDuplicateShims() {
+        val dir = Files.createTempDirectory("selkie-preload").toFile()
+        try {
+            val root = File(dir, "root").apply { mkdirs() }
+            shell(root, "/lib/ld-musl-x86_64.so.1")
+            val libs = File(dir, "lib").apply { mkdirs() }
+            File(libs, "libifshim.so").writeText("")
+            val env = TestEnv.env().copy(nativeLibDir = libs, filesDir = File(dir, "files"))
+            val spec = ShellSpec(root.path, emptyList(), emptyMap(), "/")
+            assertTrue(GuestPreload.prepare(env, spec).isEmpty())
+            File(root, "bin").delete()
+            shell(root, "/lib/ld-linux-x86-64.so.2")
+            File(root, "lib").mkdirs()
+            Files.createSymbolicLink(File(root, "lib/ld-linux-x86-64.so.2").toPath(),
+                java.nio.file.Paths.get("ld-musl-x86_64.so.1"))
+            assertTrue(GuestPreload.prepare(env, spec).isEmpty())
+            File(root, "lib/ld-linux-x86-64.so.2").delete()
+            File(root, "etc").mkdirs()
+            File(root, "etc/ld.so.preload").writeText("# /usr/lib/droidc/ifshim.so\n/usr/lib/droidc/ifshim.so: /other.so\n")
+            val output = GuestPreload.prepare(env, spec).getValue("/etc/ld.so.preload").readText()
+            assertEquals(File(root, "etc/ld.so.preload").readText(), output)
+            assertTrue(GuestPreload.prepare(env, spec.copy(env = mapOf("DROIDC_IFSHIM" to ""))).isEmpty())
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun guestLdVariablesAreNotPassedToHostProot() {
+        val spec = ShellSpec("/rootfs", emptyList(), mapOf("LD_PRELOAD" to "/image.so", "LD_LIBRARY_PATH" to "/lib"), "/")
+        val b = ProotCommandBuilder(TestEnv.env(), spec)
+        val inv = b.command(listOf("/bin/true"))
+        assertNull(inv.env["LD_PRELOAD"])
+        assertNull(inv.env["LD_LIBRARY_PATH"])
+        assertEquals(listOf("/usr/bin/env", "LD_PRELOAD=/image.so", "LD_LIBRARY_PATH=/lib", "/bin/true"), inv.argv.takeLast(4))
+        assertFalse(b.spawnServer().env.keys.any { it.startsWith("LD_") })
+    }
+}
