@@ -17,6 +17,13 @@
 #     android-seccomp.
 #  4. proc-root natively and in each proot mode above, checking traced and
 #     untraced processes, readlink, followed opens and no-follow opens.
+#  5. rtnl-test: unit test of the NETLINK_ROUTE answers
+#     (src/extension/netlink/rtnl.c), then netlink natively and in each proot
+#     mode above with PROOT_NETLINK=emulate (as on Android, which denies
+#     netlink), also with -i as Selkie passes it, and by default (the host
+#     allows netlink, so proot passes it through); the outputs must match.
+#     With Go and iproute2 on the machine, also Go's net.Interfaces() from a
+#     static binary and `ip addr`.
 set -euo pipefail
 OUT=$(cd "${1:?usage: $0 <outdir> [rootfs]}" && pwd)
 ROOTFS=${2:-}
@@ -35,6 +42,10 @@ SRC=$(echo "$WORK"/src/proot-src-*/proot/src)
 "$CC" -O2 -Wall -Wextra -Werror -I"$SRC" -o "$WORK/how-test" "$HERE/openat2-how-test.c"
 "$WORK/how-test" || rc=1
 
+echo "== rtnl-test"
+"$CC" -O2 -Wall -Wextra -Werror -I"$SRC" -o "$WORK/rtnl-test" "$HERE/rtnl-test.c" "$SRC/extension/netlink/rtnl.c"
+"$WORK/rtnl-test" || rc=1
+
 echo "== openat2-resolve (native)"
 "$CC" -static -O2 -Wall -Wextra -Werror -o "$WORK/openat2-resolve" "$HERE/openat2-resolve.c"
 mkdir "$WORK/native"
@@ -44,6 +55,17 @@ mkdir "$WORK/native"
 echo "== proc-root (native)"
 "$CC" -static -O2 -Wall -Wextra -Werror -o "$WORK/proc-root" "$HERE/proc-root.c"
 "$WORK/proc-root" || rc=1
+
+# Interface order within a dump, and IPv6 addresses within a link, may differ: compare sorted.
+echo "== netlink (native)"
+"$CC" -static -O2 -Wall -Wextra -Werror -o "$WORK/netlink" "$HERE/netlink.c"
+"$WORK/netlink" > "$WORK/netlink.out" || { cat "$WORK/netlink.out"; rc=1; }
+sort "$WORK/netlink.out" > "$WORK/netlink.native"
+cat "$WORK/netlink.native"
+# Compare stdin, sorted, with the native output file $1.
+same() {
+  if sort | diff -u "$1" -; then echo "same as native"; else echo "FAIL: differs from native"; return 1; fi
+}
 
 # Selkie also sets PROOT_L2S_DIR, a host directory outside the rootfs. It is bound here at its own
 # path, because link2symlink's files must be reachable from the guest (Selkie #168).
@@ -65,7 +87,35 @@ for mode in plain l2s l2s-dir android; do
   echo "== proc-root (proot, $mode)"
   PROOT_L2S_DIR=$([[ $mode == l2s-dir ]] && echo "$WORK/l2s") \
     "${run[@]}" "${args[@]}" /proc-root || rc=1
+  cp "$WORK/netlink" "$R/"
+  echo "== netlink (proot, $mode, PROOT_NETLINK=emulate)"
+  PROOT_NETLINK=emulate PROOT_L2S_DIR=$([[ $mode == l2s-dir ]] && echo "$WORK/l2s") \
+    "${run[@]}" "${args[@]}" /netlink | same "$WORK/netlink.native" || rc=1
 done
+
+R=$WORK/rootfs-plain
+echo "== netlink (proot -i 1000:1000 --link2symlink, PROOT_NETLINK=emulate)"
+PROOT_NETLINK=emulate "$PROOT" -i 1000:1000 --link2symlink -w / -r "$R" -b /proc /netlink \
+  | same "$WORK/netlink.native" || rc=1
+echo "== netlink (proot, default: the host allows netlink)"
+"$PROOT" -w / -r "$R" -b /proc /netlink | same "$WORK/netlink.native" || rc=1
+
+if command -v go > /dev/null; then
+  echo "== Go net.Interfaces(), static (native, then proot with PROOT_NETLINK=emulate)"
+  CGO_ENABLED=0 go build -o "$R/interfaces" "$HERE/interfaces.go"
+  "$R/interfaces" | sort > "$WORK/interfaces.native" || rc=1
+  cat "$WORK/interfaces.native"
+  PROOT_NETLINK=emulate "$PROOT" -w / -r "$R" -b /proc /interfaces | same "$WORK/interfaces.native" || rc=1
+fi
+
+if command -v ip > /dev/null; then
+  # Names, families and addresses; the emulation can't know routes' metrics or qdiscs.
+  ip_addr() { "$@" ip -o addr | awk '{ print $2, $3, $4 }'; }
+  echo "== ip addr (native, then proot -r / with PROOT_NETLINK=emulate)"
+  ip_addr env | sort > "$WORK/ip.native"
+  cat "$WORK/ip.native"
+  ip_addr env PROOT_NETLINK=emulate "$PROOT" -r / | same "$WORK/ip.native" || rc=1
+fi
 
 if [[ -n $ROOTFS ]]; then
   echo "== tar in a glibc 2.43 guest (Selkie #195)"
