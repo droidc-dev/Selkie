@@ -109,8 +109,13 @@ class AppActivity : ComponentActivity() {
             if (st.status?.current == null) {
                 problem = "${target.container} has no image yet. Open Selkie to set it up."; return@LaunchedEffect
             }
-            st.appsError?.let { problem = it; return@LaunchedEffect }
-            val list = st.apps?.takeIf { it.container.isEmpty() || it.container == target.container } ?: return@LaunchedEffect
+            val list = service.readApps(target.container).getOrElse {
+                problem = it.message ?: "Selkie couldn't read this container's apps."; return@LaunchedEffect
+            }
+            if (service.state.value.container != target.container) return@LaunchedEffect
+            if (list.container.isNotEmpty() && list.container != target.container) {
+                problem = "Selkie received the app list for another container."; return@LaunchedEffect
+            }
             val app = list.apps.firstOrNull { it.id == target.app }
             if (app == null) {
                 gone = true; problem = "${target.name} isn't in ${target.container} any more."; return@LaunchedEffect

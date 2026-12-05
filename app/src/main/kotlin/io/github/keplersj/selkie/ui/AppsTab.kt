@@ -158,7 +158,7 @@ internal fun AppsTab(
                 val available = apps.apps.filter { it.available }
                 val unavailable = apps.apps.filterNot { it.available }
                 val chips = categoryFilters(available)
-                if (chips.isNotEmpty()) Row(
+                if (chips.isNotEmpty() || filter != null) Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {

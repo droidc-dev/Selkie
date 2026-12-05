@@ -25,6 +25,7 @@ import io.github.keplersj.selkie.FilePickerActivity
 import io.github.keplersj.selkie.MainActivity
 import io.github.keplersj.selkie.audio.GuestAudio
 import io.github.keplersj.selkie.engine.AppEntry
+import io.github.keplersj.selkie.engine.AppList
 import io.github.keplersj.selkie.engine.DroidcClient
 import io.github.keplersj.selkie.engine.DroidcError
 import io.github.keplersj.selkie.engine.DroidcEvent
@@ -47,6 +48,7 @@ import io.github.keplersj.selkie.engine.containers
 import io.github.keplersj.selkie.engine.engineEnvFrom
 import io.github.keplersj.selkie.engine.setRootModeEnabled
 import io.github.keplersj.selkie.engine.shellSpec
+import io.github.keplersj.selkie.engine.launchAvailabilityProblem
 import io.github.keplersj.selkie.link.AdbRequests
 import io.github.keplersj.selkie.usb.UsbBridge
 import io.github.keplersj.selkie.link.Appearance
@@ -229,6 +231,19 @@ class SessionService : Service() {
     }
 
     // ---------------- status ----------------
+
+    suspend fun readApps(container: String): Result<AppList> {
+        val outcome = withContext(Dispatchers.IO) { client(container).apps() }
+        val result = when (outcome) {
+            is DroidcOutcome.Success -> runCatching { outcome.apps() }
+            is DroidcOutcome.Failure -> Result.failure(IllegalStateException(outcome.error.message))
+        }
+        result.getOrNull()?.takeIf { it.container.isEmpty() || it.container == container }?.let {
+            guestNotifier.setApps(container, it.apps, it.hidden.map { app -> app.id })
+            AppShortcuts.removeUnavailable(this, container, it.apps)
+        }
+        return result
+    }
 
     fun refreshStatus() {
         scope.launch {
@@ -723,6 +738,7 @@ class SessionService : Service() {
      */
     fun prepareApp(app: AppEntry): String? {
         val st = _state.value
+        app.launchAvailabilityProblem()?.let { return it }
         if (st.desktop is DesktopState.Starting || st.desktop is DesktopState.Running) {
             if (st.desktopContainer == st.container && st.desktopApp?.id == app.id) return null
             val what = st.desktopApp?.name ?: "the desktop"

@@ -6,6 +6,7 @@ import io.github.keplersj.selkie.engine.DroidcOutcome
 import io.github.keplersj.selkie.engine.HiddenApp
 import io.github.keplersj.selkie.engine.SelkieJson
 import io.github.keplersj.selkie.engine.apps
+import io.github.keplersj.selkie.engine.launchAvailabilityProblem
 import io.github.keplersj.selkie.engine.unavailableDescription
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -52,6 +53,8 @@ class AppsModelTest {
             "The Flatpak app is not installed.", "The app cannot start: new-reason", "The app cannot start."),
             entries.drop(1).map { it.unavailableDescription() })
         assertEquals(AppOpen.None, appOpen(entries[1].copy(argv = listOf("b"), needsDesktop = true)))
+        assertNull(entries[0].launchAvailabilityProblem())
+        assertEquals("The program in Exec was not found.", entries[1].launchAvailabilityProblem())
     }
 
     @Test fun appListRequiresAnExplicitArray() {

@@ -265,6 +265,8 @@ fun AppEntry.unavailableDescription(): String = when (unavailableReason) {
     else -> "The app cannot start: $unavailableReason"
 }
 
+fun AppEntry.launchAvailabilityProblem(): String? = if (available) null else unavailableDescription()
+
 @Serializable
 data class HiddenApp(val id: String, val origin: AppOrigin = AppOrigin.IMAGE, val reason: String = "")
 

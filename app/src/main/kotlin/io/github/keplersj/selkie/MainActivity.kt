@@ -205,7 +205,11 @@ class MainActivity : ComponentActivity() {
         val power = remember { ctx.getSystemService(android.os.PowerManager::class.java) }
         val batteryLimited = { power?.isIgnoringBatteryOptimizations(ctx.packageName) == false }
         var limited by remember { mutableStateOf(batteryLimited()) }
-        LifecycleResumeEffect(Unit) { phantom = check.check(); limited = batteryLimited(); onPauseOrDispose {} }
+        LifecycleResumeEffect(Unit) {
+            phantom = check.check(); limited = batteryLimited()
+            service.refreshStatus()
+            onPauseOrDispose {}
+        }
 
         // Start again on an app in another container waits for that container's apps to be read.
         var reopenApp by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -215,7 +219,9 @@ class MainActivity : ComponentActivity() {
             val apps = state.apps ?: return@LaunchedEffect
             reopenApp = null
             val app = apps.apps.firstOrNull { it.id == id }
-            if (app != null) openApp(app) else openDesktop()
+            if (app != null) {
+                openApp(app)?.let { android.widget.Toast.makeText(ctx, it, android.widget.Toast.LENGTH_LONG).show() }
+            } else openDesktop()
         }
         val closedNotices: @Composable () -> Unit = {
             ClosedNotices(state.closed,
@@ -276,8 +282,8 @@ class MainActivity : ComponentActivity() {
                     },
                     onCleanUp = { done -> service.cleanUpImages(done) })
                 screen == "terminal" -> {
-                    BackHandler { screen = "auto"; openSession = null }
-                    TerminalScreen(service, onBack = { screen = "auto"; openSession = null }, initialSession = openSession)
+                    BackHandler { screen = "auto"; openSession = null; service.refreshStatus() }
+                    TerminalScreen(service, onBack = { screen = "auto"; openSession = null; service.refreshStatus() }, initialSession = openSession)
                 }
                 // The desktop handles Back itself: the first press shows its controls.
                 screen == "desktop" -> DesktopScreen(service,
@@ -285,7 +291,7 @@ class MainActivity : ComponentActivity() {
                         state.desktopContainer?.let { if (it != state.container) service.selectContainer(it) }
                         openTerminal()
                     },
-                    onBack = { screen = "auto" })
+                    onBack = { screen = "auto"; service.refreshStatus() })
                 screen == "tv-pointer" -> {
                     BackHandler { screen = "auto" }
                     // Pairing a mouse from the gate carries on into the desktop.
@@ -444,10 +450,10 @@ class MainActivity : ComponentActivity() {
                             state.desktopContainer?.let { if (it != state.container) service.selectContainer(it) }
                             xrTerminal = true
                         },
-                        onBack = { xrDesktop = false })
+                        onBack = { xrDesktop = false; service.refreshStatus() })
                 }) else null,
                 terminal = if (xrTerminal) ({
-                    key(openSession) { TerminalScreen(service, onBack = { xrTerminal = false; openSession = null },
+                    key(openSession) { TerminalScreen(service, onBack = { xrTerminal = false; openSession = null; service.refreshStatus() },
                         initialSession = openSession) }
                 }) else null,
             )
