@@ -36,6 +36,7 @@ import io.github.keplersj.selkie.display.GuestClipboard
 import io.github.keplersj.selkie.display.NativeCompositor
 import io.github.keplersj.selkie.engine.RootShell
 import io.github.keplersj.selkie.engine.SessionChoice
+import io.github.keplersj.selkie.engine.SessionDefaults
 import io.github.keplersj.selkie.engine.SessionEntry
 import io.github.keplersj.selkie.engine.SessionPick
 import io.github.keplersj.selkie.engine.OnShapeChange
@@ -776,6 +777,7 @@ class SessionService : Service() {
         desktopJob = scope.launch {
             val p = try {
                 withContext(Dispatchers.IO) {
+                    if (!env.useRoot) SessionDefaults.refresh(env)
                     val outcome = DroidcClient(env).shellSpec()
                     val spec = (outcome as? DroidcOutcome.Success)?.shellSpec()
                         ?: error("shell-spec failed: ${(outcome as? DroidcOutcome.Failure)?.error?.message}")
@@ -1228,9 +1230,19 @@ class SessionService : Service() {
 
     /** Writes the session override (`droidc session set`) and refreshes. */
     fun configureSession(renderer: String, exec: String, services: String?, name: String?, onDone: (String?) -> Unit) {
+        val env = newEnv()
         scope.launch {
-            val outcome = withContext(Dispatchers.IO) { client().setSession(renderer, exec, services, name) }
-            onDone((outcome as? DroidcOutcome.Failure)?.error?.message)
+            val error = withContext(Dispatchers.IO) {
+                val outcome = DroidcClient(env).setSession(renderer, exec, services, name)
+                if (outcome is DroidcOutcome.Failure) outcome.error.message
+                else try {
+                    if (!env.useRoot) SessionDefaults.refresh(env)
+                    null
+                } catch (e: Exception) {
+                    "Session saved, but could not update generated services: ${e.message ?: e.javaClass.simpleName}"
+                }
+            }
+            onDone(error)
             refreshStatus()
         }
     }
