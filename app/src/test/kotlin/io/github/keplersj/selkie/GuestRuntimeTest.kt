@@ -10,10 +10,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
-import java.net.StandardProtocolFamily
-import java.net.UnixDomainSocketAddress
-import java.nio.channels.ServerSocketChannel
 import java.nio.file.Files
+import java.util.concurrent.TimeUnit
 
 class GuestRuntimeTest {
     @get:Rule val temporary = TemporaryFolder()
@@ -38,9 +36,16 @@ class GuestRuntimeTest {
         repeat(2) {
             val files = stale(env)
             val socket = File(env.guestRuntimeDir, "dead.sock")
-            ServerSocketChannel.open(StandardProtocolFamily.UNIX).use {
-                it.bind(UnixDomainSocketAddress.of(socket.toPath()))
+            val process = ProcessBuilder("python3", "-c",
+                "import socket; s = socket.socket(socket.AF_UNIX); s.bind('dead.sock'); s.close()")
+                .directory(env.guestRuntimeDir).redirectErrorStream(true).start()
+            try {
+                assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+                assertEquals(process.inputStream.bufferedReader().readText(), 0, process.exitValue())
+            } finally {
+                process.destroyForcibly()
             }
+            assertTrue(Files.exists(socket.toPath()))
             assertTrue(GuestRuntime.clearForBoot(env, servicesRunning = false, proc = proc))
             assertTrue(files.none { it.exists() })
             assertFalse(Files.exists(socket.toPath()))
