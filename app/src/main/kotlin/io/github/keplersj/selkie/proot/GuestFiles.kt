@@ -196,6 +196,8 @@ object GuestFiles {
         readableFile(File(env.guestGenerated, "resolv.conf").apply { writeText(resolvConf(env.dns)) })
 
         val out = linkedMapOf<String, File>()
+        // Before anything reads the rootfs: also in root mode, after earlier proot runs.
+        GuestPreload.removeStubs(env, spec)
         if (!env.useRoot) out.putAll(GuestPreload.prepare(env, spec))
         val k by lazy { try { kernel() } catch (_: Exception) { Kernel("", "") } }
         val h by lazy { try { host() } catch (_: Exception) { Host(cpus = cpus) } }

@@ -56,11 +56,12 @@ object AppShortcuts {
 
     /** Asks the launcher to pin [app]; the system shows its own "Add to Home screen" dialog. */
     fun pin(context: Context, container: String, app: AppEntry): Boolean =
-        runCatching { ShortcutManagerCompat.requestPinShortcut(context, info(context, container, app), null) }
+        app.available && runCatching { ShortcutManagerCompat.requestPinShortcut(context, info(context, container, app), null) }
             .getOrDefault(false)
 
     /** Adds [app] to the shortcuts on a long press of Selkie's icon, most recent first. */
     fun opened(context: Context, container: String, app: AppEntry) {
+        if (!app.available) return
         runCatching { ShortcutManagerCompat.pushDynamicShortcut(context, info(context, container, app)) }
     }
 
@@ -79,6 +80,12 @@ object AppShortcuts {
             if (shortcuts.isEmpty() || ShortcutManagerCompat.updateShortcuts(context, shortcuts))
                 prefs.edit().putBoolean("migrated", true).apply()
         }
+    }
+
+    @Synchronized
+    fun removeUnavailable(context: Context, container: String, apps: List<AppEntry>) {
+        val ids = apps.filterNot { it.available }.map { id(container, it.id) }
+        if (ids.isNotEmpty()) runCatching { ShortcutManagerCompat.removeDynamicShortcuts(context, ids) }
     }
 
     /** Greys out a pinned shortcut whose app or container is gone (launchers can't remove pins). */

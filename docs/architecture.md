@@ -136,6 +136,10 @@ guests retain their image file. The cgroup shim stays scoped to `systemd --user`
 variables are set inside proot, not passed to the host launcher. Static binaries and direct netlink
 callers still need the separate network work (#14).
 
+proot creates a bound `/etc/ld.so.preload`, `/etc/hosts` or `/etc/hostname` in the rootfs when the image
+lacks it, as an empty file with mode 000, and cannot delete it if it is killed. Selkie removes such leftovers
+before each start.
+
 ### Per-container services
 
 A container's terminals and desktop share one session bus (or the image's `systemd --user`), so a bus a terminal
@@ -228,6 +232,13 @@ channel per container. The per-container "Terminal" channel is available for ter
 once they are implemented. Channel settings survive link restarts; app channels are removed when a
 successful app-list refresh no longer contains their desktop entry, and all channels are removed with
 the container. Hidden desktop entries still count as installed.
+Apps that droidc reports unavailable also remain installed for notification channels, but are left
+out of the Apps tab's normal list, the TV app row, and launcher shortcuts. The Apps tab can show
+them and their reported reasons, as can the TV home screen. Existing pinned shortcuts explain the problem rather than launch
+the app. Older engines without availability metadata show all entries as before. Availability is a
+static check, not a guarantee that an app or its services will run.
+Selkie refreshes app metadata when returning from guest screens and checks it again before opening a
+launcher shortcut, so changes made inside the guest can be reflected without restarting Selkie.
 Across containers, guest posts share a four-per-second token bucket; queued updates coalesce by key.
 After ten new notifications from one app in a rolling minute, further ones are represented by a
 per-app summary until they age out. At most 40 guest notifications (including summaries) are shown
