@@ -154,8 +154,13 @@ impl State {
     fn rect_to_view(&self, surface: &ObjectId, [x, y, w, h]: [i32; 4]) -> [i32; 4] {
         if let Some(scale) = self.app {
             let (ox, oy) = self.surface_origin(surface);
-            let s = |v: i32| (v as f64 * scale).round() as i32;
-            return [s(ox + x), s(oy + y), s(w), s(h)];
+            let s = |v: i64| (v as f64 * scale).round() as i32;
+            return [
+                s(ox + i64::from(x)),
+                s(oy + i64::from(y)),
+                s(i64::from(w)),
+                s(i64::from(h)),
+            ];
         }
         match &self.frame {
             Some(f) if !crate::unscaled((f.width, f.height), (self.width, self.height)) => {

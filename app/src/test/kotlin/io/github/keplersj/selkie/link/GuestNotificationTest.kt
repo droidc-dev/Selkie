@@ -2,6 +2,7 @@ package io.github.keplersj.selkie.link
 
 import android.app.Notification
 import android.app.NotificationManager
+import android.os.Looper
 import androidx.core.app.NotificationCompat
 import io.github.keplersj.selkie.engine.SelkieJson
 import kotlinx.serialization.json.JsonObject
@@ -14,7 +15,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [32])
@@ -75,6 +78,7 @@ class GuestNotificationTest {
             val n = GuestNotification.parse(obj("""{"key":"fdo:1"${if (fields.isEmpty()) "" else ",$fields"}}"""))!!
             assertEquals(expected, GuestNotification.visibility(n.lockScreen, n.transient))
             notifier.show(n.copy(key = GuestNotification.scopedKey("bluefin", n.key)))
+            shadowOf(Looper.getMainLooper()).idleFor(250, TimeUnit.MILLISECONDS)
             val posted = manager.activeNotifications.single().notification
             assertEquals(expected, posted.visibility)
             assertEquals("New notification", posted.publicVersion!!.extras.getCharSequence(Notification.EXTRA_TEXT))

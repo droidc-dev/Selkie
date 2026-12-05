@@ -259,6 +259,21 @@ class DesktopE2ETest {
         } catch (e: Throwable) { log("SELKIE_GUEST $label failed: $e"); "" }
     }
 
+    private fun checkPortalSettings() {
+        // A terminal's separate proot can work while apps activated by systemd are refused (#176).
+        val out = guestProbe("portal-settings", """
+            systemd-run --user --wait --pipe -q \
+                gdbus call --session \
+                -d org.freedesktop.portal.Desktop -o /org/freedesktop/portal/desktop \
+                -m org.freedesktop.portal.Settings.ReadOne org.freedesktop.appearance color-scheme \
+                && echo SELKIE_PORTAL_SETTINGS_OK
+        """.trimIndent(), timeoutSec = 60, supervised = true)
+        assertTrue("portal Settings.ReadOne from a user service failed: $out",
+            out.lineSequence().any { it.trim() == "SELKIE_PORTAL_SETTINGS_OK" })
+        assertTrue("portal Settings.ReadOne returned no color-scheme value: $out",
+            Regex("""\(<?uint32 [012]>?,?\)""").containsMatchIn(out))
+    }
+
     /**
      * Turns Android's night mode on and checks that GNOME's color scheme follows it through
      * `droidc host-link`, then puts night mode back. Logged as a metric, like the sound check.
@@ -381,6 +396,43 @@ class DesktopE2ETest {
         }
     }
 
+    /**
+     * The command lines of processes whose parent is a terminal process but which are not one
+     * themselves: the shell a terminal (or its agent, as ptyxis-agent for Ptyxis) started.
+     */
+    private fun terminalShells(): List<String> {
+        val re = Regex(terminalProcs, RegexOption.IGNORE_CASE)
+        fun cmdline(pid: String) = try {
+            java.io.File("/proc/$pid/cmdline").readText().replace('\u0000', ' ').trim()
+        } catch (e: Exception) { "" }
+        fun ppid(pid: String) = try {
+            java.io.File("/proc/$pid/stat").readText().substringAfterLast(')').trim().split(' ').getOrNull(1)
+        } catch (e: Exception) { null }
+        return java.io.File("/proc").listFiles { f -> f.name.all { it.isDigit() } }.orEmpty().mapNotNull { d ->
+            val c = cmdline(d.name)
+            if (c.isEmpty() || re.containsMatchIn(c)) return@mapNotNull null
+            val parent = ppid(d.name) ?: return@mapNotNull null
+            if (re.containsMatchIn(cmdline(parent))) "${d.name}: ${c.take(160)}" else null
+        }
+    }
+
+    /**
+     * Waits (up to [timeoutMs], without failing) until the terminal's shell runs and the picture has
+     * settled after it, so the terminal's window is up and focused before keys are typed into it: keys
+     * sent while it is still opening go nowhere on llvmpipe.
+     */
+    private fun awaitTerminalShell(s: SessionService, timeoutMs: Long = 60_000) {
+        val t0 = SystemClock.uptimeMillis()
+        var shells = terminalShells()
+        while (shells.isEmpty() && SystemClock.uptimeMillis() - t0 < timeoutMs) {
+            rule.mainClock.advanceTimeBy(500); Thread.sleep(500)
+            shells = terminalShells()
+        }
+        log("SELKIE_METRIC terminal_shell_seconds=${(SystemClock.uptimeMillis() - t0) / 1000.0} shells=$shells")
+        settle(s, 3000, 30_000)
+        screenshot("terminal-2-ready.png")
+    }
+
     /** Types [query] into the open overview, presses Enter, and reports whether a terminal process appeared. */
     private fun launchFromOverview(s: SessionService, query: String, shot: String): Boolean {
         val h0 = hash(s)
@@ -423,6 +475,7 @@ class DesktopE2ETest {
         settle(s)
         screenshot("gnome-1.png")
         checkSound(s)
+        checkPortalSettings()
         checkAppearance()
         checkMedia(s)
 
@@ -487,10 +540,22 @@ class DesktopE2ETest {
             launched = launchFromOverview(s, "ptyxis", "terminal-1b")
         }
         log("SELKIE_METRIC terminal_launched_from_overview=$launched")
-        typeText("touch /tmp/selkie-terminal-ok\n")
+        if (launched) awaitTerminalShell(s)
+        val command = "touch /tmp/selkie-terminal-ok\n"
+        typeText(command)
+        val typedAt = SystemClock.uptimeMillis()
+        var retyped = false
         try {
             try {
-                waitFor("a command typed into the terminal to run", 120_000, 1000) { marker.exists() }
+                waitFor("a command typed into the terminal to run", 120_000, 1000) {
+                    // Typed once more if the first keys still reached no shell (the window took focus late).
+                    if (!retyped && !marker.exists() && SystemClock.uptimeMillis() - typedAt > 45_000) {
+                        retyped = true
+                        log("SELKIE_METRIC terminal_command_retyped=true shells=${terminalShells()}")
+                        typeText(command)
+                    }
+                    marker.exists()
+                }
             } catch (t: AssertionError) {
                 // The shell's search/launch did not start a terminal. Ask the guest directly: is the
                 // session bus there, which terminal apps are installed, and does one run if started by hand?

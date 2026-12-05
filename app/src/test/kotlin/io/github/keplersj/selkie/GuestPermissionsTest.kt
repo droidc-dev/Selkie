@@ -77,9 +77,13 @@ class GuestPermissionsTest {
                     kernel = { GuestFiles.Kernel("6.6", "#1") }, host = { GuestFiles.Host() },
                     extraBinds = listOf(Bind("/storage", "/run/media/selkie/Internal")))
                 val identity = GuestFiles.prepareIdentity(env.copy(timeZone = "UTC", locale = "en_US"), s, intArrayOf())
+                assertFalse("/etc/localtime" in identity)
+                assertEquals("../usr/share/zoneinfo/UTC",
+                    Files.readSymbolicLink(File(rootfs, "etc/localtime").toPath()).toString())
                 val selinux = GuestFiles.prepareSelinuxHiding(env, read = { "nodev\tproc\n" })
                 val files = fake.values + identity.values + selinux.getValue("/proc/filesystems") +
-                    File(env.guestGenerated, "resolv.conf") + File(rootfs, "etc/locale.conf")
+                    File(env.guestGenerated, "resolv.conf") + File(rootfs, "etc/locale.conf") +
+                    File(env.guestGenerated, "localtime")
                 for (file in files) assertMode(file, "644")
                 for (file in directories) {
                     val mode = when (file) {
@@ -94,6 +98,27 @@ class GuestPermissionsTest {
                     Files.setAttribute(file.toPath(), "unix:mode", "600".toInt(8))
                 }
                 for (file in directories) Files.setAttribute(file.toPath(), "unix:mode", "700".toInt(8))
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun localtimeBindFallbackIsReadableAndRepairsOldModes() {
+        val dir = Files.createTempDirectory("selkie-localtime-permissions").toFile()
+        try {
+            val env = TestEnv.env().copy(filesDir = File(dir, "files"), timeZone = "UTC")
+            val rootfs = File(dir, "rootfs")
+            // A nonempty directory prevents replacement with a symlink.
+            File(rootfs, "etc/localtime/keep").apply { parentFile.mkdirs(); writeText("keep") }
+            File(rootfs, "usr/share/zoneinfo/UTC").apply { parentFile.mkdirs(); writeText("TZif") }
+            repeat(2) {
+                val identity = GuestFiles.prepareIdentity(env, spec.copy(rootfs = rootfs.path), intArrayOf())
+                val fallback = identity.getValue("/etc/localtime")
+                assertFalse(Files.isSymbolicLink(fallback.toPath()))
+                assertEquals("TZif", fallback.readText())
+                assertMode(fallback, "644")
+                Files.setAttribute(fallback.toPath(), "unix:mode", "600".toInt(8))
             }
         } finally {
             dir.deleteRecursively()

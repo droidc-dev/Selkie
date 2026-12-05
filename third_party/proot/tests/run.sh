@@ -15,6 +15,8 @@
 #  3. given a rootfs with glibc >= 2.43 and GNU tar (Fedora 44 or later), the
 #     tar repro from Selkie #195 under proot --link2symlink, then again under
 #     android-seccomp.
+#  4. proc-root natively and in each proot mode above, checking traced and
+#     untraced processes, readlink, followed opens and no-follow opens.
 set -euo pipefail
 OUT=$(cd "${1:?usage: $0 <outdir> [rootfs]}" && pwd)
 ROOTFS=${2:-}
@@ -39,6 +41,10 @@ mkdir "$WORK/native"
 "$WORK/openat2-resolve" "$WORK/native" || rc=1
 "$CC" -O2 -Wall -Wextra -Werror -o "$WORK/android-seccomp" "$HERE/android-seccomp.c"
 
+echo "== proc-root (native)"
+"$CC" -static -O2 -Wall -Wextra -Werror -o "$WORK/proc-root" "$HERE/proc-root.c"
+"$WORK/proc-root" || rc=1
+
 # Selkie also sets PROOT_L2S_DIR, a host directory outside the rootfs. It is bound here at its own
 # path, because link2symlink's files must be reachable from the guest (Selkie #168).
 for mode in plain l2s l2s-dir android; do
@@ -46,6 +52,7 @@ for mode in plain l2s l2s-dir android; do
   R=$WORK/rootfs-$mode
   mkdir -p "$R/proc" "$R/tmp/s"
   cp "$WORK/openat2-resolve" "$R/"
+  cp "$WORK/proc-root" "$R/"
   args=(-w / -r "$R" -b /proc)
   run=("$PROOT")
   case $mode in
@@ -55,6 +62,9 @@ for mode in plain l2s l2s-dir android; do
   esac
   PROOT_L2S_DIR=$([[ $mode == l2s-dir ]] && echo "$WORK/l2s") \
     "${run[@]}" "${args[@]}" /openat2-resolve /tmp/s --proot || rc=1
+  echo "== proc-root (proot, $mode)"
+  PROOT_L2S_DIR=$([[ $mode == l2s-dir ]] && echo "$WORK/l2s") \
+    "${run[@]}" "${args[@]}" /proc-root || rc=1
 done
 
 if [[ -n $ROOTFS ]]; then
