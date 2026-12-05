@@ -80,10 +80,9 @@ int main(int argc, char **argv)
 	struct stat st;
 	struct statx sx;
 	int dirfd, fd;
-	int fallback = argc == 3 && !strcmp(argv[2], "--fallback");
 	if (argc == 2 && !strcmp(argv[1], "--null-probe"))
 		return syscall(SYS_statx, AT_FDCWD, NULL, AT_EMPTY_PATH, STATX_BASIC_STATS, &sx) != 0;
-	if ((argc != 2 && !fallback) || chdir(argv[1]) || (dirfd = open(".", O_RDONLY | O_DIRECTORY)) < 0 ||
+	if (argc != 2 || chdir(argv[1]) || (dirfd = open(".", O_RDONLY | O_DIRECTORY)) < 0 ||
 	    (fd = open("a", O_CREAT | O_EXCL | O_RDWR, 0600)) < 0 || fstat(fd, &identity)) {
 		perror("setup");
 		return 1;
@@ -110,17 +109,20 @@ int main(int argc, char **argv)
 		fprintf(stderr, "statx empty cwd failed\n");
 		failures++;
 	}
-	if (!fallback) {
-		errno = 0;
-		if (syscall(SYS_statx, dirfd, "a", 0x80000000U, STATX_BASIC_STATS, &sx) != -1 || errno != EINVAL) {
-			fprintf(stderr, "statx invalid flags did not return EINVAL\n");
-			failures++;
-		}
-		errno = 0;
-		if (syscall(SYS_statx, dirfd, "a", 0, 0x80000000U, &sx) != -1 || errno != EINVAL) {
-			fprintf(stderr, "statx reserved mask did not return EINVAL\n");
-			failures++;
-		}
+	errno = 0;
+	if (syscall(SYS_statx, dirfd, "a", 0x80000000U, STATX_BASIC_STATS, &sx) != -1 || errno != EINVAL) {
+		fprintf(stderr, "statx invalid flags did not return EINVAL\n");
+		failures++;
+	}
+	errno = 0;
+	if (syscall(SYS_statx, dirfd, "a", 0x6000, STATX_BASIC_STATS, &sx) != -1 || errno != EINVAL) {
+		fprintf(stderr, "statx conflicting sync flags did not return EINVAL\n");
+		failures++;
+	}
+	errno = 0;
+	if (syscall(SYS_statx, dirfd, "a", 0, 0x80000000U, &sx) != -1 || errno != EINVAL) {
+		fprintf(stderr, "statx reserved mask did not return EINVAL\n");
+		failures++;
 	}
 	errno = 0;
 	if (syscall(SYS_statx, dirfd, "missing", 0, STATX_BASIC_STATS, &sx) != -1 || errno != ENOENT) {

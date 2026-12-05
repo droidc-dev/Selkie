@@ -20,7 +20,7 @@ diff --git a/src/extension/link2symlink/link2symlink.c b/src/extension/link2syml
 diff --git a/src/tracee/statx.c b/src/tracee/statx.c
 --- a/src/tracee/statx.c
 +++ b/src/tracee/statx.c
-@@ -12,11 +12,19 @@ int handle_statx_syscall(Tracee *tracee, bool from_sigsys) {
+@@ -12,11 +12,25 @@ int handle_statx_syscall(Tracee *tracee, bool from_sigsys) {
  	struct stat stat_buf = {};
  	bool do_fstat = false;
  
@@ -34,6 +34,12 @@ diff --git a/src/tracee/statx.c b/src/tracee/statx.c
  	word_t flags = peek_reg(tracee, regVersion, SYSARG_3);
  	bool do_lstat = ((flags & AT_SYMLINK_NOFOLLOW) != 0);
  	word_t mask = peek_reg(tracee, regVersion, SYSARG_4);
++	if (from_sigsys || (int) peek_reg(tracee, CURRENT, SYSARG_RESULT) == -ENOSYS) {
++		unsigned int statx_flags = (unsigned int) flags;
++		if ((statx_flags & ~(AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT | AT_EMPTY_PATH | 0x6000U)) ||
++		    (statx_flags & 0x6000U) == 0x6000U || ((unsigned int) mask & 0x80000000U))
++			return -EINVAL;
++	}
 -	int status = read_string(tracee, guest_path, peek_reg(tracee, regVersion, SYSARG_2), PATH_MAX);
 +	word_t path_addr = peek_reg(tracee, regVersion, SYSARG_2);
 +	int status = path_addr == 0 && (flags & AT_EMPTY_PATH)

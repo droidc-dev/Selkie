@@ -117,7 +117,7 @@ mkdir "$R/tmp/stat-id"
 echo "== link2symlink stat (statx ENOSYS fallback)"
 mkdir "$R/tmp/stat-fallback"
 PROOT_NO_SECCOMP=1 "$WORK/android-seccomp" --statx-enosys "$PROOT" --link2symlink \
-  -w / -r "$R" -b /proc /link2symlink-stat /tmp/stat-fallback --fallback || rc=1
+  -w / -r "$R" -b /proc /link2symlink-stat /tmp/stat-fallback || rc=1
 
 echo "== link2symlink tar roundtrip"
 mkdir "$WORK/tar" "$WORK/tar-l2s"
