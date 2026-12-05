@@ -145,6 +145,11 @@ class EngineE2ETest {
         assertEquals("id output: $id", 0, c4)
         val (c5, root) = inGuest(b.command(listOf("/usr/bin/id", "-u"), rootMode = true))
         assertEquals("root id output: $root", 0, c5); assertEquals("0", root.trim())
+        val (linksExit, links) = inGuest(b.command(listOf("/bin/sh", "-c", GuestRepros.HARD_LINKS)))
+        log("hard links exit=$linksExit\n$links")
+        assertEquals("hard links output: $links", 0, linksExit)
+        assertTrue("hard links output: $links", links.contains("HARD-LINKS-OK"))
+        assertTrue("git commit output: $links", links.contains("GIT-COMMIT-OK") || links.contains("GIT-MISSING"))
         // Selkie #195: tar's openat2(RESOLVE_BENEATH), and the raw call, under proot (CentOS's glibc here;
         // GlibcGuestE2ETest runs the same in a glibc 2.43 guest).
         val (tarExit, tar) = inGuest(b.command(listOf("/bin/sh", "-c", GuestRepros.TAR)))
