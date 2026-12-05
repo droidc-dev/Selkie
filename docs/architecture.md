@@ -12,7 +12,7 @@ MainActivity (Compose) --binds--> SessionService (foreground, specialUse)
 ## Packages (`io.github.keplersj.selkie`)
 
 - `engine/` `EngineEnv` (paths, uid, DNS), `DroidcClient` (command line, process, ring buffer, `Flow<DroidcEvent>`), `Models.kt` (sealed events, `NdjsonParser`, status/shell-spec models).
-- `proot/` `ProotCommandBuilder` (pure argv/env, unit-tested) and `GuestFiles` (creates the host dirs/files that binds refer to: writable `/tmp`, `/run`, `/dev/shm` (`/tmp` and `/dev/shm` 1777), generated `resolv.conf`, `/etc/passwd`, `/etc/group`, `/etc/hostname` (the container's name, `selkie` for the default one) and `/etc/timezone` (the device's zone id), fake `/proc/{stat,version,loadavg,uptime}` and the `/proc/sys` values tools read (overflowuid, cap_last_cap, inotify and file limits, hostname, osrelease) only when unreadable; `/proc/version` uses the real `uname` release, and `SessionService` advances `/proc/uptime` every second while a container runs). Every guest process also gets `TZ` and `LANG` from the device unless the image sets them; `LANG` falls back to `C.UTF-8` when the image lacks the device's locale.
+- `proot/` `ProotCommandBuilder` (pure argv/env, unit-tested) and `GuestFiles` (creates the host dirs/files that binds refer to: writable `/tmp`, `/run`, `/dev/shm` (`/tmp` and `/dev/shm` 1777), generated `resolv.conf`, `/etc/passwd`, `/etc/group`, `/etc/hostname`, `/etc/hosts`, and `/etc/timezone` (the device's zone id), fake `/proc/{stat,version,loadavg,uptime}` and selected `/proc/sys` values when unreadable, and a per-container `/proc/sys/kernel/hostname` even when the host file is readable; `/proc/version` uses the real `uname` release, and `SessionService` advances `/proc/uptime` every second while a container runs). Every guest process also gets `TZ` and `LANG` from the device unless the image sets them; `LANG` falls back to `C.UTF-8` when the image lacks the device's locale.
 - `usb/` `UsbBridge` (USB devices for the guest), `UsbTree` and `UsbProtocol` (pure, unit-tested).
 - `platform/PhantomProcessCheck` the one class that decides whether "Disable child process restrictions" is on.
 - `service/` `SessionService`, `ServiceState`/`Operation` state.
@@ -89,6 +89,11 @@ binds from `droidc shell-spec`). Environment is built from scratch (shell-spec e
 `PROOT_L2S_DIR=filesDir/proot-l2s` keeps link2symlink's backing files outside guest directories.
 It is bound into every proot (including the fake-root spawner) at the same absolute path, so new
 and previously recorded hard-link targets remain readable without exposing the rest of `filesDir`.
+
+Each proot guest uses its container name (`selkie` for the default) in `/etc/hostname`,
+`/proc/sys/kernel/hostname`, and `uname(2)`/`gethostname`. Selkie binds a generated `/etc/hosts` with
+IPv4 and IPv6 loopback entries for that name, followed by the image's original entries.
+
 `DROIDC_ROOT=/run/droidc/root` is bound inside the guest so `droidc status` works from the terminal.
 Android denies netlink to apps, so the bundled proot answers the guest's `NETLINK_ROUTE` interface and
 address dumps itself from the `SIOCGIF*` ioctls (patch 0005 in `third_party/proot`), covering static

@@ -24,6 +24,8 @@
 #     allows netlink, so proot passes it through); the outputs must match.
 #     With Go and iproute2 on the machine, also Go's net.Interfaces() from a
 #     static binary and `ip addr`.
+#  6. Hostname from raw uname and libc gethostname, with and without a
+#     configured name. Other uname fields must match the host.
 set -euo pipefail
 OUT=$(cd "${1:?usage: $0 <outdir> [rootfs]}" && pwd)
 ROOTFS=${2:-}
@@ -56,6 +58,11 @@ mkdir "$WORK/native"
 echo "== proc-root (native)"
 "$CC" -static -O2 -Wall -Wextra -Werror -o "$WORK/proc-root" "$HERE/proc-root.c"
 "$WORK/proc-root" || rc=1
+
+echo "== hostname (native)"
+"$CC" -static -O2 -Wall -Wextra -Werror -o "$WORK/hostname" "$HERE/hostname.c"
+host_name=$(uname -n)
+"$WORK/hostname" "$host_name" > "$WORK/uts.native" || rc=1
 
 # Interface order within a dump, and IPv6 addresses within a link, may differ: compare sorted.
 echo "== netlink (native)"
@@ -95,6 +102,15 @@ for mode in plain l2s l2s-dir android; do
 done
 
 R=$WORK/rootfs-plain
+cp "$WORK/hostname" "$R/"
+echo "== hostname (proot, with and without overrides)"
+env -u PROOT_HOSTNAME "$PROOT" -w / -r "$R" /hostname "$host_name" \
+  | diff -u "$WORK/uts.native" - || rc=1
+PROOT_HOSTNAME=selkie "$PROOT" -i 1000:1000 -w / -r "$R" /hostname selkie \
+  | diff -u "$WORK/uts.native" - || rc=1
+PROOT_NO_SECCOMP=1 PROOT_HOSTNAME=work "$PROOT" -0 -w / -r "$R" /hostname work \
+  | diff -u "$WORK/uts.native" - || rc=1
+
 echo "== netlink (proot -i 1000:1000 --link2symlink, PROOT_NETLINK=emulate)"
 PROOT_NETLINK=emulate "$PROOT" -i 1000:1000 --link2symlink -w / -r "$R" -b /proc /netlink \
   | same "$WORK/netlink.native" || rc=1

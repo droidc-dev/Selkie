@@ -65,6 +65,7 @@ The build's version string ends in `-selkie<N>`, the number of them applied.
 | `0003-seccomp-openat2.patch` | Runs an `openat2(2)` that seccomp blocked: the checks from 0001 run in the SIGSYS handler, which answers their error or makes the call as `openat`. Android's app seccomp policy blocks `openat2` (seen on the x86_64 emulator, API 34); before this, the call got `ENOSYS` there, and GNU tar in a glibc 2.43 guest still failed. |
 | `0004-proc-root-guest-path.patch` | Converts a traced process's host root to the caller's guest view when emulating `/proc/PID/root` (including `/proc/self/root`). Previously proot treated the host path as a guest path, so following the link failed with `ENOENT`, and xdg-desktop-portal refused apps started by the same proot's user manager (Selkie #176). Unknown processes still use the kernel's links and access checks. |
 | `0005-netlink-route-emulation.patch` | Answers `NETLINK_ROUTE` `RTM_GETLINK` and `RTM_GETADDR` dumps (and `RTM_GETLINK` for one interface) where the host denies netlink, as Android does to apps targeting API 30+. The guest's netlink socket becomes an `AF_UNIX` datagram socket; proot emulates `bind`, `connect` and `getsockname` on it and, for each request sent with `sendto(2)` or `sendmsg(2)`, queues kernel-style replies built from the same data droidc's ifshim reads: `SIOCGIFCONF` and the other `SIOCGIF*` ioctls, `/proc/net/dev` and `/proc/net/if_inet6` where readable. Go's `net.Interfaces()`, other static binaries and `ip addr`/`ip link` then work (Selkie #14). Changes (`RTM_NEW*`, `RTM_DEL*`, `RTM_SET*`) get `EPERM`, other requests `EOPNOTSUPP`. Not covered: socket listing (`ss`, `NETLINK_SOCK_DIAG`), notifications from multicast groups, requests made with `write(2)`, 32-bit tracees, and what the ioctls don't show (route metrics, qdiscs, masters). `PROOT_NETLINK=off` disables it and `PROOT_NETLINK=emulate` forces it; by default proot probes netlink at startup and only emulates when the probe fails. While it is active, every `sendto(2)` stops in proot. |
+| `0006-hostname.patch` | Replaces just the node name in `uname(2)` results (also used by libc `gethostname`) with `PROOT_HOSTNAME`. The host node name is preserved if the variable is unset, empty, or longer than 64 bytes. |
 
 ## Tests
 
@@ -84,6 +85,8 @@ interfaces under proot with `PROOT_NETLINK=emulate` as natively; so must
 iproute2 are installed. The `host-test` job in `.github/workflows/proot.yml`
 runs it, and the app's emulator tests run the same tar and `openat2` checks in
 the CentOS guest and in Pinniped OS Monk 45 (`GlibcGuestE2ETest`).
+For 0006, `hostname.c` checks raw `uname` and libc `gethostname` in a static binary
+with and without the override, and compares the remaining UTS fields to the host.
 `DesktopE2ETest.gnomeHeadless` also checks the portal's appearance setting from a
 `systemd-run --user --wait --pipe` service, not just a separate terminal proot.
 
