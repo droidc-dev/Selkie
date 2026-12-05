@@ -25,6 +25,7 @@ import io.github.keplersj.selkie.FilePickerActivity
 import io.github.keplersj.selkie.MainActivity
 import io.github.keplersj.selkie.audio.GuestAudio
 import io.github.keplersj.selkie.engine.AppEntry
+import io.github.keplersj.selkie.engine.AppList
 import io.github.keplersj.selkie.engine.DroidcClient
 import io.github.keplersj.selkie.engine.DroidcError
 import io.github.keplersj.selkie.engine.DroidcEvent
@@ -47,6 +48,7 @@ import io.github.keplersj.selkie.engine.containers
 import io.github.keplersj.selkie.engine.engineEnvFrom
 import io.github.keplersj.selkie.engine.setRootModeEnabled
 import io.github.keplersj.selkie.engine.shellSpec
+import io.github.keplersj.selkie.engine.launchAvailabilityProblem
 import io.github.keplersj.selkie.link.AdbRequests
 import io.github.keplersj.selkie.usb.UsbBridge
 import io.github.keplersj.selkie.link.Appearance
@@ -69,6 +71,7 @@ import io.github.keplersj.selkie.engine.status
 import io.github.keplersj.selkie.media.GuestMedia
 import io.github.keplersj.selkie.media.GuestMediaSnapshot
 import io.github.keplersj.selkie.media.MediaBridge
+import io.github.keplersj.selkie.platform.AppShortcuts
 import io.github.keplersj.selkie.platform.PhantomProcessCheck
 import io.github.keplersj.selkie.platform.RootAccess
 import io.github.keplersj.selkie.proot.EnterCommandBuilder
@@ -229,6 +232,19 @@ class SessionService : Service() {
 
     // ---------------- status ----------------
 
+    suspend fun readApps(container: String): Result<AppList> {
+        val outcome = withContext(Dispatchers.IO) { client(container).apps() }
+        val result = when (outcome) {
+            is DroidcOutcome.Success -> runCatching { outcome.apps() }
+            is DroidcOutcome.Failure -> Result.failure(IllegalStateException(outcome.error.message))
+        }
+        result.getOrNull()?.takeIf { it.container.isEmpty() || it.container == container }?.let {
+            guestNotifier.setApps(container, it.apps, it.hidden.map { app -> app.id })
+            AppShortcuts.removeUnavailable(this, container, it.apps)
+        }
+        return result
+    }
+
     fun refreshStatus() {
         scope.launch {
             val container = _state.value.container
@@ -269,7 +285,10 @@ class SessionService : Service() {
                 val apps = withContext(Dispatchers.IO) { c.apps() }
                 if (_state.value.container != container) return@launch
                 val parsedApps = (apps as? DroidcOutcome.Success)?.let { runCatching { it.apps() } }
-                parsedApps?.getOrNull()?.let { guestNotifier.setApps(container, it.apps, it.hidden.map { app -> app.id }) }
+                parsedApps?.getOrNull()?.let {
+                    guestNotifier.setApps(container, it.apps, it.hidden.map { app -> app.id })
+                    AppShortcuts.removeUnavailable(this@SessionService, container, it.apps)
+                }
                 _state.update {
                     when (apps) {
                         is DroidcOutcome.Success -> parsedApps!!.fold(
@@ -719,6 +738,7 @@ class SessionService : Service() {
      */
     fun prepareApp(app: AppEntry): String? {
         val st = _state.value
+        app.launchAvailabilityProblem()?.let { return it }
         if (st.desktop is DesktopState.Starting || st.desktop is DesktopState.Running) {
             if (st.desktopContainer == st.container && st.desktopApp?.id == app.id) return null
             val what = st.desktopApp?.name ?: "the desktop"
@@ -814,15 +834,21 @@ class SessionService : Service() {
                             overlays = GuestFiles.prepareIdentity(env, spec) + GuestFiles.prepareSelinuxHiding(env),
                             guestEnv = GuestFiles.guestEnv(env, spec), storage = storage.binds)
                     }
-                    val (sw, sh) = DisplayScale.sessionSize(width, height)
+                    val phone = app == null && DisplayScale.phoneSession(
+                        io.github.keplersj.selkie.engine.ShapeChange.shapeOf(resources.configuration),
+                        if (chosen != null) chosen.renderer else spec.session?.renderer)
+                    val (sw, sh) = if (phone) width to height else DisplayScale.sessionSize(width, height)
                     val inv = if (app != null) b.app(app.argv) else b.graphicalSession(sw, sh, scale, sessionId = chosen?.id)
                     // An app runs in app mode at the display's scale, so adaptive apps get about the
                     // width an Android app has, and its menus and popovers show. The session's own
-                    // scale is [scale], applied by GNOME; its compositor stays 1x.
+                    // scale is [scale], applied by GNOME; screencast and non-phone compositors stay 1x.
                     val appMode = app != null
                     if (compositor != null && compositorAppMode != appMode) stopCompositor()
                     compositor = compositor ?: (if (appMode)
                         NativeCompositor.startApp(env.waylandSocket, width, height, DisplayScale.of(this@SessionService))
+                    else if (phone) resources.displayMetrics.let { metrics ->
+                        NativeCompositor.startPhone(env.waylandSocket, width, height, scale, metrics.xdpi, metrics.ydpi)
+                    }
                     else NativeCompositor.start(env.waylandSocket, width, height)).also {
                         compositorAppMode = appMode
                         // What guest apps copy becomes Android's clip; CompositorView offers Android's back.
@@ -1126,6 +1152,7 @@ class SessionService : Service() {
         (apps as? DroidcOutcome.Success)?.let { result ->
             runCatching { result.apps() }.getOrNull()?.let {
                 guestNotifier.setApps(env.container, it.apps, it.hidden.map { app -> app.id })
+                AppShortcuts.removeUnavailable(this@SessionService, env.container, it.apps)
             }
         }
         synchronized(services) {

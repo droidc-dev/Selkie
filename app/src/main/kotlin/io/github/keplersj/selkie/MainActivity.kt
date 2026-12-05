@@ -31,12 +31,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.keplersj.selkie.engine.AppEntry
 import io.github.keplersj.selkie.engine.EngineEnv
+import io.github.keplersj.selkie.engine.ShapeChange
 import io.github.keplersj.selkie.link.GuestNotifier
 import io.github.keplersj.selkie.platform.AppShortcuts
 import io.github.keplersj.selkie.platform.PhantomProcessCheck
@@ -205,7 +207,11 @@ class MainActivity : ComponentActivity() {
         val power = remember { ctx.getSystemService(android.os.PowerManager::class.java) }
         val batteryLimited = { power?.isIgnoringBatteryOptimizations(ctx.packageName) == false }
         var limited by remember { mutableStateOf(batteryLimited()) }
-        LifecycleResumeEffect(Unit) { phantom = check.check(); limited = batteryLimited(); onPauseOrDispose {} }
+        LifecycleResumeEffect(Unit) {
+            phantom = check.check(); limited = batteryLimited()
+            service.refreshStatus()
+            onPauseOrDispose {}
+        }
 
         // Start again on an app in another container waits for that container's apps to be read.
         var reopenApp by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -215,7 +221,9 @@ class MainActivity : ComponentActivity() {
             val apps = state.apps ?: return@LaunchedEffect
             reopenApp = null
             val app = apps.apps.firstOrNull { it.id == id }
-            if (app != null) openApp(app) else openDesktop()
+            if (app != null) {
+                openApp(app)?.let { android.widget.Toast.makeText(ctx, it, android.widget.Toast.LENGTH_LONG).show() }
+            } else openDesktop()
         }
         val closedNotices: @Composable () -> Unit = {
             ClosedNotices(state.closed,
@@ -247,7 +255,12 @@ class MainActivity : ComponentActivity() {
         val op = state.operation
         val needPhantom = (phantom == PhantomProcessCheck.State.RESTRICTED || phantom == PhantomProcessCheck.State.UNVERIFIED) && !acknowledged
 
-        val main: @Composable () -> Unit = { Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+        val phoneDesktop = screen == "desktop" && state.desktopApp == null &&
+            ShapeChange.shapeOf(LocalConfiguration.current) == "phone" &&
+            rootRequest == null && !needPhantom && op is Operation.Idle
+        val main: @Composable () -> Unit = { Box(
+            if (phoneDesktop) Modifier.fillMaxSize() else Modifier.fillMaxSize().safeDrawingPadding()
+        ) {
             when {
                 // A security screen leaves whatever was showing, a session included, and comes back to it after.
                 rootRequest != null -> {
@@ -276,8 +289,8 @@ class MainActivity : ComponentActivity() {
                     },
                     onCleanUp = { done -> service.cleanUpImages(done) })
                 screen == "terminal" -> {
-                    BackHandler { screen = "auto"; openSession = null }
-                    TerminalScreen(service, onBack = { screen = "auto"; openSession = null }, initialSession = openSession)
+                    BackHandler { screen = "auto"; openSession = null; service.refreshStatus() }
+                    TerminalScreen(service, onBack = { screen = "auto"; openSession = null; service.refreshStatus() }, initialSession = openSession)
                 }
                 // The desktop handles Back itself: the first press shows its controls.
                 screen == "desktop" -> DesktopScreen(service,
@@ -285,7 +298,7 @@ class MainActivity : ComponentActivity() {
                         state.desktopContainer?.let { if (it != state.container) service.selectContainer(it) }
                         openTerminal()
                     },
-                    onBack = { screen = "auto" })
+                    onBack = { screen = "auto"; service.refreshStatus() })
                 screen == "tv-pointer" -> {
                     BackHandler { screen = "auto" }
                     // Pairing a mouse from the gate carries on into the desktop.
@@ -444,10 +457,10 @@ class MainActivity : ComponentActivity() {
                             state.desktopContainer?.let { if (it != state.container) service.selectContainer(it) }
                             xrTerminal = true
                         },
-                        onBack = { xrDesktop = false })
+                        onBack = { xrDesktop = false; service.refreshStatus() })
                 }) else null,
                 terminal = if (xrTerminal) ({
-                    key(openSession) { TerminalScreen(service, onBack = { xrTerminal = false; openSession = null },
+                    key(openSession) { TerminalScreen(service, onBack = { xrTerminal = false; openSession = null; service.refreshStatus() },
                         initialSession = openSession) }
                 }) else null,
             )

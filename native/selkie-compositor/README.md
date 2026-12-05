@@ -26,8 +26,13 @@ for an app opened from a home screen shortcut. The output has a scale (pass Andr
 `wp_fractional_scale_v1` and `wp_viewporter`. The toplevel is configured maximized and tiled at the
 logical size (a 1080x2340 phone at 2.625 is 411x891), so adaptive apps take their phone layout.
 Subsurfaces and `xdg_popup`s (menus, popovers, tooltips) are placed from their positioners and drawn
-with it into one frame; a touch or click outside a grabbing popup dismisses it. Session mode is
-unchanged.
+with it into one frame; a touch or click outside a grabbing popup dismisses it.
+
+**Phone session mode** (`server::start_phone`, `NativeCompositor.startPhone`) gives nested shells
+the same scale protocols, but configures the toplevel fullscreen rather than maximized. Output modes
+use the exact surface pixel size, physical dimensions come from Android's x/y DPI, and multitouch
+coordinates honor the client's committed buffer scale or viewport destination. Other sessions
+remain unscaled. Phoc also needs its guest-side output scale configured; see `docs/architecture.md`.
 
 ```
 cargo test                                   # protocol tests with a real wayland-client

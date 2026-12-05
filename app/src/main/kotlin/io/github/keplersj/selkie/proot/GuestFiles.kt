@@ -28,6 +28,7 @@ object GuestFiles {
         Files.setPosixFilePermissions(toPath(), PosixFilePermissions.fromString("rw-r--r--"))
     }
 
+    private const val PROC_HOSTNAME = "/proc/sys/kernel/hostname"
     private const val AID_USER_OFFSET = 100_000
     private const val AID_APP_START = 10_000
     private const val AID_CACHE_GID_START = 20_000
@@ -73,9 +74,9 @@ object GuestFiles {
     val PROC_FILES = listOf("/proc/swaps", "/proc/vmstat", "/proc/diskstats",
         "/proc/pressure/cpu", "/proc/pressure/memory", "/proc/pressure/io")
 
-    /** Entries Android commonly hides from apps; we only fake the ones we cannot read. */
+    /** Entries Android commonly hides from apps, plus hostname, which is always per container. */
     val FAKE_PROC_ENTRIES = listOf("/proc/stat", "/proc/version", "/proc/loadavg", "/proc/uptime") +
-        PROC_SYS_DEFAULTS.keys + listOf("/proc/sys/kernel/osrelease", "/proc/sys/kernel/hostname") + PROC_FILES
+        PROC_SYS_DEFAULTS.keys + listOf("/proc/sys/kernel/osrelease", PROC_HOSTNAME) + PROC_FILES
 
     /** Fakes that change while the guest runs, rewritten by [refresh]. */
     val REFRESHED_ENTRIES = listOf("/proc/uptime", "/proc/vmstat", "/proc/swaps")
@@ -195,12 +196,14 @@ object GuestFiles {
         readableFile(File(env.guestGenerated, "resolv.conf").apply { writeText(resolvConf(env.dns)) })
 
         val out = linkedMapOf<String, File>()
+        // Before anything reads the rootfs: also in root mode, after earlier proot runs.
+        GuestPreload.removeStubs(env, spec)
         if (!env.useRoot) out.putAll(GuestPreload.prepare(env, spec))
         val k by lazy { try { kernel() } catch (_: Exception) { Kernel("", "") } }
         val h by lazy { try { host() } catch (_: Exception) { Host(cpus = cpus) } }
         val sys by lazy { procSysValues(k.release, h) }
         for (guest in FAKE_PROC_ENTRIES) {
-            if (readable(guest)) continue
+            if (guest != PROC_HOSTNAME && readable(guest)) continue
             val f = fakeProcFile(env, guest)
             f.writeText(fakeProcContent(guest, uptimeSeconds, cpus, env.hostname, k, sys, h))
             readableFile(f)
@@ -305,8 +308,18 @@ object GuestFiles {
         readableFile(passwd)
         readableFile(group)
         val hostname = readableFile(File(env.guestGenerated, "hostname").apply { writeText(env.hostname + "\n") })
+        val hosts = readableFile(File(env.guestGenerated, "hosts").apply {
+            // Keep the image's other names, but don't read a host file through an image symlink.
+            val base = runCatching {
+                val root = File(spec.rootfs).canonicalFile
+                File(root, "etc/hosts").canonicalFile
+                    .takeIf { it.toPath().startsWith(root.toPath()) && it.isFile }
+                    ?.readText().orEmpty()
+            }.getOrDefault("")
+            writeText("127.0.0.1\t${env.hostname}\n::1\t${env.hostname}\n$base")
+        })
         val out =
-            linkedMapOf("/etc/passwd" to passwd, "/etc/group" to group, "/etc/hostname" to hostname)
+            linkedMapOf("/etc/passwd" to passwd, "/etc/group" to group, "/etc/hostname" to hostname, "/etc/hosts" to hosts)
         localtime(env, spec)?.let { out["/etc/localtime"] = it }
         if (isZoneId(env.timeZone)) {
             out["/etc/timezone"] = readableFile(File(env.guestGenerated, "timezone").apply {
@@ -477,7 +490,7 @@ object GuestFiles {
         "/proc/version" -> if (kernel.release.isEmpty()) "Linux version unknown (selkie@android) #1 SMP PREEMPT\n"
             else "Linux version ${kernel.release} (selkie@android) ${kernel.version}\n"
         "/proc/sys/kernel/osrelease" -> kernel.release + "\n"
-        "/proc/sys/kernel/hostname" -> hostname + "\n"
+        PROC_HOSTNAME -> hostname + "\n"
         in PROC_SYS_DEFAULTS -> (sys[guest] ?: PROC_SYS_DEFAULTS.getValue(guest)) + "\n"
         "/proc/swaps" -> swaps(host.meminfo)
         "/proc/vmstat" -> vmstat(host.meminfo, host.pageSize)

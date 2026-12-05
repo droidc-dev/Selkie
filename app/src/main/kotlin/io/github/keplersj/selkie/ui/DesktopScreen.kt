@@ -66,7 +66,8 @@ fun DesktopScreen(service: SessionService, onTerminal: () -> Unit = {}, onBack: 
     var size by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     val ctx = LocalContext.current
     // In an XR panel the system bars aren't over the desktop, so there is nothing to hide.
-    if (immersive) ImmersiveMode()
+    if (immersive) ImmersiveMode(fullPanel = state.desktopApp == null &&
+        ShapeChange.shapeOf(LocalConfiguration.current) == "phone")
     val keepAwake by service.keepAwake.collectAsState()
     KeepScreenOn(keepAwake)
     VisibleGuestSource(service, state.desktopContainer, surfaceExists && desktop is DesktopState.Running)
@@ -537,13 +538,24 @@ private fun KeepScreenOn(on: Boolean) {
 }
 
 @Composable
-private fun ImmersiveMode() {
+private fun ImmersiveMode(fullPanel: Boolean) {
     val view = LocalView.current
-    DisposableEffect(view) {
+    DisposableEffect(view, fullPanel) {
         val window = (view.context as? android.app.Activity)?.window
+        val cutoutMode = window?.attributes?.layoutInDisplayCutoutMode
+        if (fullPanel) window?.attributes = window?.attributes?.apply {
+            layoutInDisplayCutoutMode = if (android.os.Build.VERSION.SDK_INT >= 30)
+                android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            else android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
         val c = window?.let { WindowCompat.getInsetsController(it, view) }
         c?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         c?.hide(WindowInsetsCompat.Type.systemBars())
-        onDispose { c?.show(WindowInsetsCompat.Type.systemBars()) }
+        onDispose {
+            if (fullPanel && cutoutMode != null) window?.attributes = window?.attributes?.apply {
+                layoutInDisplayCutoutMode = cutoutMode
+            }
+            c?.show(WindowInsetsCompat.Type.systemBars())
+        }
     }
 }

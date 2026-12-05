@@ -24,10 +24,13 @@ fun AboutScreen(onBack: () -> Unit) {
     val uri = LocalUriHandler.current
     var droidc by remember { mutableStateOf("…") }
     var protocol by remember { mutableStateOf<Int?>(null) }
+    var downloaded by remember { mutableStateOf(false) }
     var proot by remember { mutableStateOf("…") }
     var platform by remember { mutableStateOf("…") }
     LaunchedEffect(Unit) {
-        val c = DroidcClient(engineEnvFrom(ctx))
+        val env = engineEnvFrom(ctx)
+        downloaded = env.isDownloadedEngine
+        val c = DroidcClient(env)
         droidc = c.version(); protocol = c.versionInfo()?.hostLinkProtocol; proot = c.prootVersion()
         platform = withContext(Dispatchers.IO) {
             when (val o = c.platform()) {
@@ -39,20 +42,20 @@ fun AboutScreen(onBack: () -> Unit) {
     }
     AboutContent(BuildConfig.VERSION_NAME, BuildConfig.SELKIE_COMMIT, BuildConfig.DROIDC_REF,
         droidc, proot, platform, onOpenSource = { uri.openUri(BuildConfig.PROOT_SOURCE_URL) },
-        onBack = onBack, protocol = protocol)
+        onBack = onBack, protocol = protocol, downloaded = downloaded)
 }
 
 @Composable
 fun AboutContent(
     version: String, selkieCommit: String, droidcRef: String, droidc: String, proot: String, platform: String,
-    onOpenSource: () -> Unit, onBack: () -> Unit, protocol: Int? = null,
+    onOpenSource: () -> Unit, onBack: () -> Unit, protocol: Int? = null, downloaded: Boolean = false,
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("About Selkie", style = MaterialTheme.typography.headlineMedium)
         Text("Selkie $version ($selkieCommit) (MIT license)")
         Text("Bundled droidc revision $droidcRef")
-        Text("droidc: $droidc (host-link protocol ${protocol ?: "unknown"})")
+        Text("droidc: $droidc (${if (downloaded) "downloaded" else "bundled"}, host-link protocol ${protocol ?: "unknown"})")
         Text("proot: $proot")
         HorizontalDivider()
         Text("Device", style = MaterialTheme.typography.titleMedium)

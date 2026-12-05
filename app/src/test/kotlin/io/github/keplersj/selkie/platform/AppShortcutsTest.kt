@@ -1,12 +1,14 @@
 package io.github.keplersj.selkie.platform
 
 import android.content.Intent
+import androidx.core.content.pm.ShortcutManagerCompat
 import org.robolectric.RuntimeEnvironment
 import io.github.keplersj.selkie.AppActivity
 import io.github.keplersj.selkie.engine.AppEntry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -42,5 +44,25 @@ class AppShortcutsTest {
 
     @Test fun idsNameTheContainerAndTheApp() {
         assertEquals("app:fedora/org.gnome.TextEditor.desktop", AppShortcuts.id("fedora", "org.gnome.TextEditor.desktop"))
+    }
+
+    @Test fun unavailableAppsCannotBePinned() {
+        assertFalse(AppShortcuts.pin(ctx, "fedora", editor.copy(available = false)))
+    }
+
+    @Test fun refreshRemovesOnlyUnavailableDynamicShortcutsInThatContainer() {
+        val missing = editor.copy(id = "missing.desktop", name = "Missing")
+        AppShortcuts.opened(ctx, "fedora", editor)
+        AppShortcuts.opened(ctx, "fedora", missing)
+        AppShortcuts.opened(ctx, "bluefin", missing)
+
+        AppShortcuts.removeUnavailable(ctx, "fedora", listOf(editor, missing.copy(available = false)))
+        val ids = ShortcutManagerCompat.getDynamicShortcuts(ctx).map { it.id }
+        assertEquals(true, AppShortcuts.id("fedora", editor.id) in ids)
+        assertEquals(false, AppShortcuts.id("fedora", missing.id) in ids)
+        assertEquals(true, AppShortcuts.id("bluefin", missing.id) in ids)
+
+        AppShortcuts.opened(ctx, "fedora", missing.copy(available = false))
+        assertEquals(false, AppShortcuts.id("fedora", missing.id) in ShortcutManagerCompat.getDynamicShortcuts(ctx).map { it.id })
     }
 }
