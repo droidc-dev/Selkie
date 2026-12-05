@@ -1152,7 +1152,8 @@ class SessionService : Service() {
             // Whatever still holds the socket (an earlier spawner's commands, or a spawner from an old app
             // process) would keep this one from binding and leave sudo and bwrap waiting on nothing (#236).
             val freed = stale.clear(env.spawnerSocket, env.spawnerListener, boot,
-                kill = { android.os.Process.killProcess(it) }, bound = { abstractBound(env.spawnerSocket) })
+                kill = { android.os.Process.killProcess(it) }, bound = { abstractBound(env.spawnerSocket) },
+                sessionRunning = sessionRunning(container))
             if (freed.isNotEmpty()) {
                 freed.forEach { android.util.Log.w(TAG, it) }
                 log.appendText(freed.joinToString("\n", postfix = "\n"))
@@ -1326,6 +1327,15 @@ class SessionService : Service() {
     fun clearSessionOverride() {
         scope.launch { withContext(Dispatchers.IO) { client().clearSession() }; refreshStatus() }
     }
+
+    /**
+     * Whether [container] has a terminal or desktop running now (not the one being started). Assumes so if
+     * the terminals can't be read from this thread, so nothing of the user's is stopped by mistake.
+     */
+    private fun sessionRunning(container: String): Boolean =
+        (desktop?.isAlive == true && _state.value.desktopContainer == container) ||
+            runCatching { terminals.values.toList() }.getOrNull()
+                ?.any { it.container == container && it.session.isRunning } ?: true
 
     private fun desktopActive() = _state.value.desktop.let { it is DesktopState.Starting || it is DesktopState.Running }
 

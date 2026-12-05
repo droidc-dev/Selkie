@@ -115,8 +115,9 @@ the abstract name bound after it stops, with nothing accepting on it: a new spaw
 guest's `sudo` and `bwrap` would wait on it for nothing (#236). So `StaleSpawners` notes the socket inode of each
 spawner Selkie starts (`cacheDir/spawner[-<container>].listener`, with `Settings.Global.BOOT_COUNT`) and, before
 the next one starts, stops whatever of the app's processes still runs a `spawn-server` for that name (one left
-from an older app process, say) or holds a noted listener. If the name is still held after that, the spawner's
-log says so. A spawner that still runs is kept when the container's other services are restarted.
+from an older app process, say) or holds a noted listener. While the container has a terminal or the desktop
+running, only leftover spawners are stopped: other holders can be an open Flatpak app's sandbox or a root shell, so
+they are only named in the log. If the name is still held after that, the spawner's log says so. A spawner that still runs is kept when the container's other services are restarted.
 
 Both run while the container has a terminal or the desktop and stop with the last one. Root-mode terminals
 (`droidc enter` through `su`) use neither: they are real root, and chroot has no shims.

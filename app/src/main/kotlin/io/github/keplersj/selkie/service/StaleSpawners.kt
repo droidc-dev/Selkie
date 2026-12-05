@@ -50,8 +50,10 @@ class StaleSpawners(private val proc: File = File("/proc"), private val self: In
     /**
      * Frees [socket] for a new spawner: stops ([kill]) every process [stale] finds, using the listeners
      * noted in [record] in this boot ([boot], `Settings.Global.BOOT_COUNT`), and waits up to
-     * [waitMillis] for them to go. Returns what happened, for the spawner's log: nothing if there was
-     * nothing to stop and [bound] says the name is free.
+     * [waitMillis] for them to go. While [sessionRunning] (the container has a terminal or desktop open),
+     * only spawners are stopped: the other holders can be a user's open Flatpak app or root shell, and
+     * stopping them would lose their work, so they are only named. Returns what happened, for the
+     * spawner's log: nothing if there was nothing to stop and [bound] says the name is free.
      */
     fun clear(
         socket: String,
@@ -59,10 +61,17 @@ class StaleSpawners(private val proc: File = File("/proc"), private val self: In
         boot: Int?,
         kill: (Int) -> Unit,
         bound: () -> Boolean,
+        sessionRunning: Boolean = false,
         waitMillis: Long = 2000,
     ): List<String> {
         val out = ArrayList<String>()
-        val stale = stale(socket, noted(record, boot))
+        val found = stale(socket, noted(record, boot))
+        val spawners = spawners(socket).toSet()
+        val stale = if (sessionRunning) found.filter { it in spawners } else found
+        found.filterNot { it in stale }.takeIf { it.isNotEmpty() }?.let {
+            out += "selkie: leaving ${it.size} process(es) holding @$socket alone while a session runs: " +
+                it.joinToString(" ")
+        }
         if (stale.isNotEmpty()) {
             out += "selkie: stopping ${stale.size} process(es) left holding @$socket: ${stale.joinToString(" ")}"
             stale.forEach { runCatching { kill(it) } }

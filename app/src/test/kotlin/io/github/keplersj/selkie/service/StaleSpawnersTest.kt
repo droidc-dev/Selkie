@@ -106,6 +106,19 @@ class StaleSpawnersTest {
         assertTrue(File(root, "201").exists() && File(root, "400").exists())
     }
 
+    @Test fun clearWhileASessionRunsStopsOnlySpawners() {
+        val root = table()
+        val record = tmp.newFile("spawner.listener").apply { writeText("boot=7\ninodes=900\n") }
+        val killed = ArrayList<Int>()
+        val log = StaleSpawners(root, self = 100).clear(socket, record, 7, waitMillis = 0, sessionRunning = true,
+            kill = { pid -> killed += pid; File(root, "$pid").deleteRecursively() }, bound = { true })
+        // The root shell and sandbox that only inherited the listener may hold the user's work.
+        assertEquals(listOf(200), killed)
+        assertTrue(File(root, "300").exists() && File(root, "301").exists())
+        assertTrue(log[0], log[0].contains("leaving 2") && log[0].contains("300 301"))
+        assertTrue(log.last(), log.last().contains("still held"))
+    }
+
     @Test fun clearFromAnotherBootStopsOnlySpawners() {
         val root = table()
         val record = tmp.newFile("spawner.listener").apply { writeText("boot=6\ninodes=900\n") }
