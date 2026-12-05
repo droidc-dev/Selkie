@@ -253,7 +253,19 @@ data class AppEntry(
     val path: String = "",
     val icon: AppIcon? = null,
     val actions: List<AppAction> = emptyList(),
+    val available: Boolean = true,
+    @SerialName("unavailable_reason") val unavailableReason: String? = null,
 )
+
+fun AppEntry.unavailableDescription(): String = when (unavailableReason) {
+    "exec-not-found" -> "The program in Exec was not found."
+    "try-exec-not-found" -> "The program in TryExec was not found."
+    "flatpak-not-installed" -> "The Flatpak app is not installed."
+    null -> "The app cannot start."
+    else -> "The app cannot start: $unavailableReason"
+}
+
+fun AppEntry.launchAvailabilityProblem(): String? = if (available) null else unavailableDescription()
 
 @Serializable
 data class HiddenApp(val id: String, val origin: AppOrigin = AppOrigin.IMAGE, val reason: String = "")

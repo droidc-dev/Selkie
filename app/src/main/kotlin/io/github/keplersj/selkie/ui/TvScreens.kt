@@ -53,6 +53,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.keplersj.selkie.engine.AppEntry
+import io.github.keplersj.selkie.engine.unavailableDescription
 import io.github.keplersj.selkie.service.DesktopState
 import io.github.keplersj.selkie.service.ServiceState
 
@@ -370,6 +371,21 @@ private fun TvAppsRow(
             }
         }
         message?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+        TvUnavailableApps(state.apps?.apps.orEmpty())
+    }
+}
+
+@Composable
+internal fun TvUnavailableApps(apps: List<AppEntry>) {
+    val unavailable = apps.filterNot { it.available }
+    var show by remember { mutableStateOf(false) }
+    if (unavailable.isNotEmpty()) {
+        TvButton(if (show) "Hide apps that cannot start" else "Show apps that cannot start (${unavailable.size})",
+            onClick = { show = !show })
+        if (show) Group {
+            for (app in unavailable) GroupItem(app.name, supporting = app.unavailableDescription(),
+                leading = { AppIconView(app) })
+        }
     }
 }
 
