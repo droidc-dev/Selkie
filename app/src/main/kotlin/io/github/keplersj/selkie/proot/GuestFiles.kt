@@ -191,6 +191,7 @@ object GuestFiles {
         readableFile(File(env.guestGenerated, "resolv.conf").apply { writeText(resolvConf(env.dns)) })
 
         val out = linkedMapOf<String, File>()
+        if (!env.useRoot) out.putAll(GuestPreload.prepare(env, spec))
         val k by lazy { try { kernel() } catch (_: Exception) { Kernel("", "") } }
         val h by lazy { try { host() } catch (_: Exception) { Host(cpus = cpus) } }
         val sys by lazy { procSysValues(k.release, h) }
