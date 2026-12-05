@@ -136,6 +136,10 @@ guests retain their image file. The cgroup shim stays scoped to `systemd --user`
 variables are set inside proot, not passed to the host launcher. Static binaries and direct netlink
 callers still need the separate network work (#14).
 
+proot creates a bound `/etc/ld.so.preload`, `/etc/hosts` or `/etc/hostname` in the rootfs when the image
+lacks it, as an empty file with mode 000, and cannot delete it if it is killed. Selkie removes such leftovers
+before each start.
+
 ### Per-container services
 
 A container's terminals and desktop share one session bus (or the image's `systemd --user`), so a bus a terminal
