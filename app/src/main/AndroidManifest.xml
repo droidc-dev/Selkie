@@ -34,6 +34,12 @@
 
         <uses-library android:name="android.car" android:required="false" />
 
+        <receiver android:name=".platform.ShortcutUpgradeReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
