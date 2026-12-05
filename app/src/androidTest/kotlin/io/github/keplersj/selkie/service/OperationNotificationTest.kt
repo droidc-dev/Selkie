@@ -31,7 +31,9 @@ class OperationNotificationTest {
         assertTrue(notification.hasPromotableCharacteristics())
         assertEquals("50%", notification.shortCriticalText)
         assertTrue(notification.flags and Notification.FLAG_ONGOING_EVENT != 0)
+        assertTrue(notification.extras.getBoolean("android.requestPromotedOngoing"))
         val demoted = notifications.running(running, "test", false)
+        assertFalse(demoted.extras.getBoolean("android.requestPromotedOngoing"))
         assertFalse(demoted.hasPromotableCharacteristics())
         try {
             if (manager.canPostPromotedNotifications()) {

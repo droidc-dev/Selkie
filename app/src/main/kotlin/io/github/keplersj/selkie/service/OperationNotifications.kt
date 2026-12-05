@@ -100,9 +100,9 @@ internal class OperationNotifications(private val context: Context) {
             .setStyle(style)
         if (position != null) builder.setShortCriticalText("${OperationProgress.percent(position)}%")
         if (promote) {
+            builder.addExtras(Bundle().apply { putBoolean("android.requestPromotedOngoing", true) })
             // Android 16.0 requires colorization; 16.1 uses the promotion request extra instead.
             if (Build.VERSION.SDK_INT_FULL < 3600001) builder.setColorized(true)
-            else builder.addExtras(Bundle().apply { putBoolean("android.requestPromotedOngoing", true) })
         }
         return builder.build()
     }
