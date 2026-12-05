@@ -73,6 +73,7 @@ import io.github.keplersj.selkie.platform.PhantomProcessCheck
 import io.github.keplersj.selkie.platform.RootAccess
 import io.github.keplersj.selkie.proot.EnterCommandBuilder
 import io.github.keplersj.selkie.proot.GuestFiles
+import io.github.keplersj.selkie.proot.GuestRuntime
 import io.github.keplersj.selkie.proot.Invocation
 import io.github.keplersj.selkie.proot.ProotCommandBuilder
 import io.github.keplersj.selkie.storage.SharedStorage
@@ -507,15 +508,16 @@ class SessionService : Service() {
             val pidFile = File(env.rootSessions, "$id.pid")
             val inv = withContext(Dispatchers.IO) {
                 val storage = storageFor(env, spec)
-                val fake = GuestFiles.prepare(env, spec, extraBinds = storage.binds)
                 if (env.useRoot) {
+                    GuestFiles.prepare(env, spec, extraBinds = storage.binds)
                     env.rootSessions.mkdirs()
                     EnterCommandBuilder(env, spec, overlays = GuestFiles.prepareSelinuxHiding(env)).interactiveShell(pidFile)
                 } else {
-                    val b = ProotCommandBuilder(env, spec, fake,
-                        overlays = GuestFiles.prepareIdentity(env, spec) + GuestFiles.prepareSelinuxHiding(env),
-                        guestEnv = GuestFiles.guestEnv(env, spec), storage = storage.binds)
-                    ensureServices(env, b)
+                    val b = ensureServices(env) {
+                        ProotCommandBuilder(env, spec, GuestFiles.prepare(env, spec, extraBinds = storage.binds),
+                            overlays = GuestFiles.prepareIdentity(env, spec) + GuestFiles.prepareSelinuxHiding(env),
+                            guestEnv = GuestFiles.guestEnv(env, spec), storage = storage.binds)
+                    }
                     b.interactiveShell()
                 }
             }
@@ -807,11 +809,11 @@ class SessionService : Service() {
                     if (env.useRoot) error(if (app != null) "Apps don't open in root mode yet. Turn root mode off for this container to use them."
                         else "The desktop doesn't run in root mode yet. Turn root mode off for this container to use it.")
                     val storage = storageFor(env, spec)
-                    val fake = GuestFiles.prepare(env, spec, extraBinds = storage.binds)
-                    val b = ProotCommandBuilder(env, spec, fake,
-                        overlays = GuestFiles.prepareIdentity(env, spec) + GuestFiles.prepareSelinuxHiding(env),
-                        guestEnv = GuestFiles.guestEnv(env, spec), storage = storage.binds)
-                    ensureServices(env, b)
+                    val b = ensureServices(env) {
+                        ProotCommandBuilder(env, spec, GuestFiles.prepare(env, spec, extraBinds = storage.binds),
+                            overlays = GuestFiles.prepareIdentity(env, spec) + GuestFiles.prepareSelinuxHiding(env),
+                            guestEnv = GuestFiles.guestEnv(env, spec), storage = storage.binds)
+                    }
                     val (sw, sh) = DisplayScale.sessionSize(width, height)
                     val inv = if (app != null) b.app(app.argv) else b.graphicalSession(sw, sh, scale, sessionId = chosen?.id)
                     // An app runs in app mode at the display's scale, so adaptive apps get about the
@@ -1116,25 +1118,31 @@ class SessionService : Service() {
 
     fun storageSettings(container: String) = SharedStorage.read(prefs, container)
 
-    private fun ensureServices(env: EngineEnv, b: ProotCommandBuilder) {
-        if (synchronized(services) { services[env.container]?.alive == true }) return
+    private fun ensureServices(env: EngineEnv, prepare: () -> ProotCommandBuilder): ProotCommandBuilder {
+        synchronized(services) {
+            if (services[env.container]?.alive == true) return prepare()
+        }
         val apps = kotlinx.coroutines.runBlocking { client(env.container).apps() }
         (apps as? DroidcOutcome.Success)?.let { result ->
             runCatching { result.apps() }.getOrNull()?.let { guestNotifier.setApps(env.container, it.apps) }
         }
         synchronized(services) {
             val cur = services[env.container]
-            if (cur != null && cur.alive) return
+            if (cur != null && cur.alive) return prepare()
             // One of them died (an image without a bus, say): start it again, so the next session has it. A
             // spawner that still runs stays: a new one would have to stop the root commands it started (#236).
             val spawner = cur?.spawner?.takeIf { it.process.isAlive }
             cur?.let { stopServices(it, wait = true, keepSpawner = spawner != null) }
+            // Before the spawner starts, so its log in the guest's /run is created after the clear.
+            GuestRuntime.clearForBoot(env, servicesRunning = cur != null)
+            val b = prepare()
             services[env.container] = ContainerServices(
                 container = env.container,
                 keeper = startService(b.userServices(), env.userServicesLog),
                 spawner = spawner ?: if (b.hasShims) startSpawner(env, b) else null,
                 link = startLink(b, env),
             )
+            return b
         }
     }
 

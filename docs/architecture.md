@@ -103,6 +103,16 @@ proot of its own (`ProotCommandBuilder.userServices`: `droidc user-services --sy
 `DROIDC_USER_SERVICES_WAIT=10`. The first keeper's `--systemd` decides for the container, so terminals get the
 user manager too where the image has one.
 
+Before creating a container's first keeper, Selkie empties its disk-backed `/run`, `/tmp` and
+`/dev/shm`, then recreates the bind mount points (`/run/droidc`, private 0700
+`/run/user/<uid>`, and 1777 `/tmp` and `/dev/shm`). Each cold container start is a new boot;
+this also clears leftovers after an app force-stop or device reboot, without relying on wall-clock
+timestamps or PID-based socket checks. Additional sessions and keeper restarts preserve runtime
+files. Cleanup is serialized with keeper creation and skipped if an app-owned proot still has
+that container's `/run` bind (including an orphan or a process still exiting). Symlinks are removed,
+never followed. `/var/tmp`, `/var`, `/home` and the shared hard-link backing store are not swept.
+Root-mode `enter` uses its own private runtime mounts instead.
+
 The guest's `sudo`, `su` and `pkexec` are the guest droidc (`shell-spec`'s `shims`, bound like
 `/usr/bin/droidc`). They ask `droidc spawn-server` on the host, over the abstract socket in `DROIDC_SPAWNER`
 (`selkie-<uid>-spawner-<container>`), to run the command in a second proot of the same container with `-0`.
