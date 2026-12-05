@@ -209,6 +209,24 @@ fn start(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_io_github_keplersj_selkie_display_NativeCompositor_nativeSetPanel(
+    _: JNIEnv<'_>,
+    _: JClass<'_>,
+    h: jlong,
+    scale: jfloat,
+    xdpi: jfloat,
+    ydpi: jfloat,
+) {
+    if let Some(h) = handle(h) {
+        h.send(server::Command::Panel(server::Panel {
+            scale: scale as f64,
+            xdpi: xdpi as f64,
+            ydpi: ydpi as f64,
+        }));
+    }
+}
+
+#[no_mangle]
 pub extern "system" fn Java_io_github_keplersj_selkie_display_NativeCompositor_nativeSetSurface<
     'l,
 >(

@@ -165,7 +165,8 @@ when the screen is left; Stop ends it.
 On phones, whole sessions fill the panel, including the cutout area; Android's system bars are
 transient and Selkie's controls remain overlaid. Nested `wayland` sessions use the exact surface
 pixel size rather than rounding it for Mutter. The host output reports Android's density as
-integer and fractional Wayland scales and its physical size from the display's x/y DPI. A nested
+integer and fractional Wayland scales and its physical size from the display's x/y DPI. The
+output's density is refreshed from the view on surface and configuration changes. A nested
 shell gets a fullscreen configure in logical pixels (1080×2340 at 3× is 360×780), and all touch
 pointer IDs and coordinates reach it in surface-local logical pixels, honoring buffer scale or
 viewport destination. Tablets, desktops and GNOME's `screencast` scaling keep their existing behavior.

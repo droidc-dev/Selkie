@@ -410,6 +410,20 @@ fn phone_output_fullscreen_density_and_multitouch() {
             c.configures.last().map(|(w, h, _)| (*w, *h)),
             Some((height, w))
         );
+        h.send(server::Command::Panel(server::Panel {
+            scale: 2.0,
+            xdpi: 400.0,
+            ydpi: 450.0,
+        }));
+        until(&mut q, &mut c, "changed density", |c| {
+            c.preferred_scale == 240 && c.physical_size == (149, 61)
+        });
+        assert_eq!(c.output_scale, 2);
+        assert_eq!(c.preferred_buffer_scale, 2);
+        assert_eq!(
+            c.configures.last().map(|(w, h, _)| (*w, *h)),
+            Some((1170, 540))
+        );
         h.stop();
     }
 }
@@ -430,6 +444,11 @@ fn desktop_session_output_stays_unscaled() {
     assert_eq!(c.output_mode, (2560, 1600));
     assert_eq!(c.physical_size, (0, 0));
     assert!(c.fractional.is_none());
+    h.send(server::Command::Panel(server::Panel {
+        scale: 3.0,
+        xdpi: 450.0,
+        ydpi: 450.0,
+    }));
     let surface = c.compositor.as_ref().unwrap().create_surface(&qh, ());
     let xs = c.wm.as_ref().unwrap().get_xdg_surface(&surface, &qh, ());
     let _top = xs.get_toplevel(&qh, ());
@@ -439,6 +458,8 @@ fn desktop_session_output_stays_unscaled() {
         c.configures.last().map(|(w, h, _)| (*w, *h)),
         Some((2560, 1600))
     );
+    assert_eq!(c.output_scale, 1);
+    assert_eq!(c.physical_size, (0, 0));
     h.stop();
 }
 

@@ -816,7 +816,7 @@ class SessionService : Service() {
                     }
                     val phone = app == null && DisplayScale.phoneSession(
                         io.github.keplersj.selkie.engine.ShapeChange.shapeOf(resources.configuration),
-                        chosen?.renderer ?: spec.session?.renderer)
+                        if (chosen != null) chosen.renderer else spec.session?.renderer)
                     val (sw, sh) = if (phone) width to height else DisplayScale.sessionSize(width, height)
                     val inv = if (app != null) b.app(app.argv) else b.graphicalSession(sw, sh, scale, sessionId = chosen?.id)
                     // An app runs in app mode at the display's scale, so adaptive apps get about the

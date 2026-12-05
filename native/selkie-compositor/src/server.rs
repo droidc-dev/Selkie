@@ -49,6 +49,8 @@ pub enum Command {
         width: u32,
         height: u32,
     },
+    /// Refresh a phone output's density when the platform display changes.
+    Panel(Panel),
     Sink(Option<Box<dyn FrameSink>>),
     Input(Input),
     /// Where text clients copy goes (Android's clipboard); `None` stops sending it.
@@ -278,6 +280,7 @@ fn run(
                     return;
                 }
                 Command::Output { width, height } => state.set_output(width, height),
+                Command::Panel(p) => state.set_panel(p),
                 Command::Sink(s) => state.set_sink(s),
                 Command::Input(i) => state.input(i),
                 Command::ClipboardSink(s) => state.set_clipboard_sink(s),
@@ -440,6 +443,7 @@ pub struct State {
     /// App mode: output pixels per logical pixel.
     app: Option<f64>,
     phone: Option<Panel>,
+    fractional_scales: Vec<wp_fractional_scale_v1::WpFractionalScaleV1>,
     positioners: HashMap<ObjectId, Positioner>,
     /// Open popups, bottom to top.
     popups: Vec<Popup>,
@@ -495,6 +499,7 @@ impl State {
             inputs: 0,
             app: None,
             phone: None,
+            fractional_scales: Vec::new(),
             positioners: HashMap::new(),
             popups: Vec::new(),
             kb_focus: None,
@@ -567,6 +572,37 @@ impl State {
         if self.app.is_some() {
             self.dismiss_popups(0);
             self.recompose();
+        }
+    }
+
+    fn set_panel(&mut self, mut panel: Panel) {
+        let Some(old) = self.phone else { return };
+        panel.scale = valid_scale(panel.scale);
+        if (old.scale, old.xdpi, old.ydpi) == (panel.scale, panel.xdpi, panel.ydpi) {
+            return;
+        }
+        self.phone = Some(panel);
+        for output in &self.outputs {
+            send_output(
+                output,
+                self.width,
+                self.height,
+                self.int_scale(),
+                self.physical_size(),
+            );
+        }
+        if old.scale != panel.scale {
+            for surface in self.surfaces.values().filter_map(|s| s.resource.as_ref()) {
+                if surface.version() >= 6 {
+                    surface.preferred_buffer_scale(self.int_scale());
+                }
+            }
+            for fractional in &self.fractional_scales {
+                fractional.preferred_scale((panel.scale * 120.0).round() as u32);
+            }
+            for i in 0..self.toplevels.len() {
+                self.configure(i);
+            }
         }
     }
 
@@ -2375,6 +2411,9 @@ impl Dispatch<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1, ()> fo
             let f = di.init(id, ());
             // In 120ths, as the protocol counts.
             f.preferred_scale((st.output_scale() * 120.0).round() as u32);
+            if st.phone.is_some() {
+                st.fractional_scales.push(f);
+            }
         }
     }
 }
@@ -2389,5 +2428,14 @@ impl Dispatch<wp_fractional_scale_v1::WpFractionalScaleV1, ()> for State {
         _: &DisplayHandle,
         _: &mut DataInit<'_, Self>,
     ) {
+    }
+
+    fn destroyed(
+        st: &mut Self,
+        _: ClientId,
+        r: &wp_fractional_scale_v1::WpFractionalScaleV1,
+        _: &(),
+    ) {
+        st.fractional_scales.retain(|f| f != r);
     }
 }

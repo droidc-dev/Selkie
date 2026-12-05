@@ -13,6 +13,11 @@ class NativeCompositor private constructor(@Volatile private var handle: Long) {
         if (handle != 0L) nativeSetSurface(handle, surface, width, height)
     }
 
+    /** Refreshes a phone session's panel density; other compositor modes ignore it. */
+    fun setPanel(scale: Float, xdpi: Float, ydpi: Float) {
+        if (handle != 0L) nativeSetPanel(handle, scale, xdpi, ydpi)
+    }
+
     fun input(kind: Int, code: Int = 0, pressed: Boolean = false, x: Float = 0f, y: Float = 0f) {
         if (handle != 0L) nativeInput(handle, kind, code, pressed, x, y)
     }
@@ -104,6 +109,7 @@ class NativeCompositor private constructor(@Volatile private var handle: Long) {
         @JvmStatic private external fun nativeStart(socket: String, width: Int, height: Int): Long
         @JvmStatic private external fun nativeStartPhone(socket: String, width: Int, height: Int, scale: Float, xdpi: Float, ydpi: Float): Long
         @JvmStatic private external fun nativeStartApp(socket: String, width: Int, height: Int, scale: Float): Long
+        @JvmStatic private external fun nativeSetPanel(handle: Long, scale: Float, xdpi: Float, ydpi: Float)
         @JvmStatic private external fun nativeSetSurface(handle: Long, surface: android.view.Surface?, width: Int, height: Int)
         @JvmStatic private external fun nativeInput(handle: Long, kind: Int, code: Int, pressed: Boolean, x: Float, y: Float)
         @JvmStatic private external fun nativeSetClipboardListener(handle: Long, listener: ClipboardListener?)
