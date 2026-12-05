@@ -176,14 +176,17 @@ class ProotCommandBuilder(
      * stdin, a channel the guest can't reach (see [io.github.keplersj.selkie.service.RootAskHost]).
      */
     fun spawnServer(ask: Boolean = true): Invocation = Invocation(
-        guestCommand(listOf(env.droidcBin.path, "spawn-server", "--socket", env.spawnerSocket, "--uid", env.uid.toString(),
+        guestCommand(env.droidcCommand + listOf("spawn-server", "--socket", env.spawnerSocket, "--uid", env.uid.toString(),
             "--") + prootArgs(rootMode = true)),
         linkedMapOf(
             "HOME" to env.filesDir.path, "TMPDIR" to env.cacheDir.path, "PATH" to "/system/bin",
             // The launcher it starts is proot, which needs these as every other proot does.
             "PROOT_LOADER" to env.prootLoader.path, "PROOT_TMP_DIR" to env.prootTmp.path,
             "PROOT_L2S_DIR" to env.prootL2s.path,
-        ).apply { if (ask) put(SPAWNER_ASK_ENV, "1") },
+        ).apply {
+            putAll(env.droidcLaunchEnv)
+            if (ask) put(SPAWNER_ASK_ENV, "1")
+        },
     )
 
     /** The guest root the spawner's commands run in, for showing which program a root request names. */

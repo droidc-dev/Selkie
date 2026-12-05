@@ -191,7 +191,7 @@ class DroidcClient(private val env: EngineEnv) {
     }
 
     suspend fun versionInfo(): EngineVersion? = withContext(Dispatchers.IO) {
-        parseEngineVersion(runPlain(listOf(env.droidcBin.path, "--json", "version")))
+        parseEngineVersion(runPlain(env.droidcCommand + listOf("--json", "version"), env.droidcLaunchEnv))
     }
 
     /** `libproot.so --version`, first lines. */

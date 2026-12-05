@@ -125,6 +125,15 @@ class ProotCommandBuilderTest {
         assertNull(b.spawnServer(ask = false).env["DROIDC_SPAWNER_ASK"])
     }
 
+    @Test fun downloadedSpawnServerUsesLinkerAndLauncherEnvironment() {
+        val env = TestEnv.env().copy(engineDir = File("/files/engines/sha256-example"))
+        val inv = ProotCommandBuilder(env, spec).spawnServer()
+        assertEquals(listOf("/system/bin/linker64", "/files/engines/sha256-example/libdroidc.so", "spawn-server"),
+            inv.argv.drop(4).take(3))
+        assertEquals("/files/engines/sha256-example/libdroidc.so", inv.env["DROIDC_SELF"])
+        assertEquals("/system/bin/linker64", inv.env["DROIDC_LAUNCHER"])
+    }
+
     @Test fun noShimsNoSpawner() {
         val b = ProotCommandBuilder(TestEnv.env(), spec)
         assertFalse(b.hasShims)
