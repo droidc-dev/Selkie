@@ -30,4 +30,15 @@ class AppsTabTest {
         rule.onNodeWithText("Hide apps that cannot start").performClick()
         rule.onNodeWithText("Missing").assertDoesNotExist()
     }
+
+    @Test fun televisionCanShowUnavailableReasons() {
+        rule.setContent {
+            TvUnavailableApps(listOf(AppEntry("missing.desktop", "Missing", available = false,
+                unavailableReason = "flatpak-not-installed")))
+        }
+        rule.onNodeWithText("Missing").assertDoesNotExist()
+        rule.onNodeWithText("Show apps that cannot start (1)").performClick()
+        rule.onNodeWithText("Missing").assertIsDisplayed()
+        rule.onNodeWithText("The Flatpak app is not installed.").assertIsDisplayed()
+    }
 }
