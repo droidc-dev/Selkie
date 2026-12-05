@@ -141,7 +141,18 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
     override fun surfaceCreated(h: SurfaceHolder) {}
     override fun surfaceChanged(h: SurfaceHolder, format: Int, width: Int, height: Int) {
         size = width to height
+        updatePanel()
         compositor()?.setSurface(h.surface, width, height)
+    }
+
+    private fun updatePanel() {
+        val metrics = resources.displayMetrics
+        compositor()?.setPanel(DisplayScale.forDensity(metrics.density), metrics.xdpi, metrics.ydpi)
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        updatePanel()
     }
 
     /** Hands the current surface to the compositor; for a compositor started after the surface existed. */
@@ -149,6 +160,7 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
         listenTextInput()
         if (hasWindowFocus()) offerClipboard()
         val (w, h) = size ?: return
+        updatePanel()
         if (holder.surface?.isValid == true) compositor()?.setSurface(holder.surface, w, h)
     }
     override fun surfaceDestroyed(h: SurfaceHolder) {
