@@ -105,7 +105,50 @@ pub fn start(
     height: u32,
     sink: Option<Box<dyn FrameSink>>,
 ) -> std::io::Result<Handle> {
-    start_with(socket, width, height, None, sink)
+    start_with(socket, width, height, None, None, sink)
+}
+
+/// A phone's output density and physical pixel density (dots per inch).
+#[derive(Clone, Copy)]
+pub struct Panel {
+    pub scale: f64,
+    pub xdpi: f64,
+    pub ydpi: f64,
+}
+
+impl Panel {
+    fn physical_size(self, width: u32, height: u32) -> (i32, i32) {
+        let mm = |pixels: u32, dpi: f64| {
+            if dpi.is_finite() && dpi > 0.0 {
+                (pixels as f64 * 25.4 / dpi)
+                    .round()
+                    .clamp(1.0, i32::MAX as f64) as i32
+            } else {
+                0
+            }
+        };
+        (mm(width, self.xdpi), mm(height, self.ydpi))
+    }
+}
+
+/// A nested phone shell, fullscreen at the panel's logical size.
+pub fn start_phone(
+    socket: &Path,
+    width: u32,
+    height: u32,
+    mut panel: Panel,
+    sink: Option<Box<dyn FrameSink>>,
+) -> std::io::Result<Handle> {
+    panel.scale = valid_scale(panel.scale);
+    start_with(socket, width, height, None, Some(panel), sink)
+}
+
+fn valid_scale(scale: f64) -> f64 {
+    if scale.is_finite() && scale > 0.0 {
+        scale.clamp(1.0, 8.0)
+    } else {
+        1.0
+    }
 }
 
 /// Like [`start`], in app mode: one app shown on its own at `scale` output pixels per logical pixel
@@ -117,12 +160,7 @@ pub fn start_app(
     scale: f64,
     sink: Option<Box<dyn FrameSink>>,
 ) -> std::io::Result<Handle> {
-    let scale = if scale.is_finite() && scale > 0.0 {
-        scale.clamp(1.0, 8.0)
-    } else {
-        1.0
-    };
-    start_with(socket, width, height, Some(scale), sink)
+    start_with(socket, width, height, Some(valid_scale(scale)), None, sink)
 }
 
 fn start_with(
@@ -130,6 +168,7 @@ fn start_with(
     width: u32,
     height: u32,
     app: Option<f64>,
+    phone: Option<Panel>,
     sink: Option<Box<dyn FrameSink>>,
 ) -> std::io::Result<Handle> {
     let listener = ListeningSocket::bind_absolute(socket.to_path_buf())
@@ -143,7 +182,11 @@ fn start_with(
     let st = stats.clone();
     let thread = std::thread::Builder::new()
         .name("selkie-compositor".into())
-        .spawn(move || run(display, listener, rx, wake_r, width, height, app, sink, st))?;
+        .spawn(move || {
+            run(
+                display, listener, rx, wake_r, width, height, app, phone, sink, st,
+            )
+        })?;
     Ok(Handle {
         tx,
         wake: wake_w,
@@ -167,13 +210,18 @@ fn run(
     width: u32,
     height: u32,
     app: Option<f64>,
+    phone: Option<Panel>,
     sink: Option<Box<dyn FrameSink>>,
     stats: Arc<Mutex<Stats>>,
 ) {
     let dh = display.handle();
-    // Version 6 adds wl_surface.preferred_buffer_scale, which only app mode sends.
+    // Version 6 adds wl_surface.preferred_buffer_scale for scaled outputs.
     dh.create_global::<State, wl_compositor::WlCompositor, ()>(
-        if app.is_some() { 6 } else { 5 },
+        if app.is_some() || phone.is_some() {
+            6
+        } else {
+            5
+        },
         (),
     );
     dh.create_global::<State, wl_subcompositor::WlSubcompositor, ()>(1, ());
@@ -183,7 +231,7 @@ fn run(
     dh.create_global::<State, xdg_wm_base::XdgWmBase, ()>(5, ());
     dh.create_global::<State, wl_data_device_manager::WlDataDeviceManager, ()>(3, ());
     dh.create_global::<State, zwp_text_input_manager_v3::ZwpTextInputManagerV3, ()>(1, ());
-    if app.is_some() {
+    if app.is_some() || phone.is_some() {
         dh.create_global::<State, wp_viewporter::WpViewporter, ()>(1, ());
         dh.create_global::<State, wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1, ()>(
             1,
@@ -192,6 +240,7 @@ fn run(
     }
     let mut state = State::new(width, height, sink, stats);
     state.app = app;
+    state.phone = phone;
     state.dh = Some(dh.clone());
     loop {
         let mut fds = [
@@ -390,6 +439,7 @@ pub struct State {
     inputs: u64,
     /// App mode: output pixels per logical pixel.
     app: Option<f64>,
+    phone: Option<Panel>,
     positioners: HashMap<ObjectId, Positioner>,
     /// Open popups, bottom to top.
     popups: Vec<Popup>,
@@ -444,6 +494,7 @@ impl State {
             presented: 0,
             inputs: 0,
             app: None,
+            phone: None,
             positioners: HashMap::new(),
             popups: Vec::new(),
             kb_focus: None,
@@ -457,9 +508,19 @@ impl State {
         }
     }
 
-    /// wl_output.scale: the app-mode scale rounded up (1 in session mode).
+    fn output_scale(&self) -> f64 {
+        self.app.or(self.phone.map(|p| p.scale)).unwrap_or(1.0)
+    }
+
+    fn physical_size(&self) -> (i32, i32) {
+        self.phone
+            .map(|p| p.physical_size(self.width, self.height))
+            .unwrap_or((0, 0))
+    }
+
+    /// wl_output.scale: the output scale rounded up.
     fn int_scale(&self) -> i32 {
-        self.app.map(|s| s.ceil() as i32).unwrap_or(1).max(1)
+        self.output_scale().ceil() as i32
     }
 
     fn next_serial(&mut self) -> u32 {
@@ -498,7 +559,7 @@ impl State {
         self.height = height;
         let scale = self.int_scale();
         for o in self.outputs.clone() {
-            send_output(&o, width, height, scale);
+            send_output(&o, width, height, scale, self.physical_size());
         }
         for i in 0..self.toplevels.len() {
             self.configure(i);
@@ -534,8 +595,8 @@ impl State {
         }
         // xdg_toplevel states: 2 = fullscreen, 4 = activated.
         let states: Vec<u8> = [2u32, 4].iter().flat_map(|s| s.to_ne_bytes()).collect();
-        t.toplevel
-            .configure(self.width as i32, self.height as i32, states);
+        let (w, h) = scene::logical_size(self.width, self.height, self.output_scale());
+        t.toplevel.configure(w, h, states);
         t.xdg_surface.configure(serial);
     }
 
@@ -561,6 +622,14 @@ impl State {
         let Some(surf) = self.surfaces.get_mut(id) else {
             return;
         };
+        if self.phone.is_some() {
+            if let Some(scale) = surf.pending_scale.take() {
+                surf.buffer_scale = scale.max(1);
+            }
+            if let Some(dst) = surf.pending_vp_dst.take() {
+                surf.vp_dst = dst;
+            }
+        }
         let callbacks = std::mem::take(&mut surf.pending_callbacks);
         let pending = surf.pending_buffer.take();
         let is_toplevel = surf.toplevel.is_some();
@@ -585,6 +654,17 @@ impl State {
             None => {}
         }
         if first_map {
+            if self.phone.is_some() {
+                if let Some(surface) = self.surfaces.get(id).and_then(|s| s.resource.as_ref()) {
+                    for output in self
+                        .outputs
+                        .iter()
+                        .filter(|o| Self::same_client(*o, surface))
+                    {
+                        surface.enter(output);
+                    }
+                }
+            }
             self.set_focus(Some(id.clone()));
         }
         if unmapped && self.focus.as_ref() == Some(id) {
@@ -668,6 +748,22 @@ impl State {
 
     /// Maps view coordinates to coordinates on the shown surface (the frame is stretched to the view).
     fn to_surface(&self, x: f64, y: f64) -> (f64, f64) {
+        if self.phone.is_some() {
+            if let Some(surf) = self.focus.as_ref().and_then(|id| self.surfaces.get(id)) {
+                let size = surf.vp_dst.or_else(|| {
+                    self.frame.as_ref().map(|f| {
+                        let scale = surf.buffer_scale.max(1);
+                        (f.width as i32 / scale, f.height as i32 / scale)
+                    })
+                });
+                if let Some((w, h)) = size {
+                    return (
+                        x * w as f64 / self.width as f64,
+                        y * h as f64 / self.height as f64,
+                    );
+                }
+            }
+        }
         match &self.frame {
             Some(f) if crate::unscaled((f.width, f.height), (self.width, self.height)) => (
                 x.min(f.width as f64 - 1.0).max(0.0),
@@ -1414,12 +1510,12 @@ fn read_frame(b: &BufferInfo) -> Option<Frame> {
     })
 }
 
-fn send_output(o: &wl_output::WlOutput, width: u32, height: u32, scale: i32) {
+fn send_output(o: &wl_output::WlOutput, width: u32, height: u32, scale: i32, physical: (i32, i32)) {
     o.geometry(
         0,
         0,
-        0,
-        0,
+        physical.0,
+        physical.1,
         wl_output::Subpixel::Unknown,
         "Selkie".into(),
         "Android".into(),
@@ -1483,7 +1579,7 @@ impl Dispatch<wl_compositor::WlCompositor, ()> for State {
         match req {
             wl_compositor::Request::CreateSurface { id } => {
                 let s = di.init(id, ());
-                if st.app.is_some() && s.version() >= 6 {
+                if (st.app.is_some() || st.phone.is_some()) && s.version() >= 6 {
                     s.preferred_buffer_scale(st.int_scale());
                 }
                 st.surfaces.insert(
@@ -1835,7 +1931,7 @@ impl GlobalDispatch<wl_output::WlOutput, ()> for State {
         di: &mut DataInit<'_, Self>,
     ) {
         let o = di.init(r, ());
-        send_output(&o, st.width, st.height, st.int_scale());
+        send_output(&o, st.width, st.height, st.int_scale(), st.physical_size());
         st.outputs.push(o);
     }
 }
@@ -2278,7 +2374,7 @@ impl Dispatch<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1, ()> fo
         if let wp_fractional_scale_manager_v1::Request::GetFractionalScale { id, .. } = req {
             let f = di.init(id, ());
             // In 120ths, as the protocol counts.
-            f.preferred_scale((st.app.unwrap_or(1.0) * 120.0).round() as u32);
+            f.preferred_scale((st.output_scale() * 120.0).round() as u32);
         }
     }
 }

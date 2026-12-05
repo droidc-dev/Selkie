@@ -132,7 +132,34 @@ pub extern "system" fn Java_io_github_keplersj_selkie_display_NativeCompositor_n
     width: jint,
     height: jint,
 ) -> jlong {
-    start(env, socket, width, height, None)
+    start(env, socket, width, height, None, None)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_keplersj_selkie_display_NativeCompositor_nativeStartPhone<
+    'l,
+>(
+    env: JNIEnv<'l>,
+    _: JClass<'l>,
+    socket: JString<'l>,
+    width: jint,
+    height: jint,
+    scale: jfloat,
+    xdpi: jfloat,
+    ydpi: jfloat,
+) -> jlong {
+    start(
+        env,
+        socket,
+        width,
+        height,
+        None,
+        Some(server::Panel {
+            scale: scale as f64,
+            xdpi: xdpi as f64,
+            ydpi: ydpi as f64,
+        }),
+    )
 }
 
 /// App mode: one app on its own at `scale` (Android's density).
@@ -147,7 +174,7 @@ pub extern "system" fn Java_io_github_keplersj_selkie_display_NativeCompositor_n
     height: jint,
     scale: jfloat,
 ) -> jlong {
-    start(env, socket, width, height, Some(scale as f64))
+    start(env, socket, width, height, Some(scale as f64), None)
 }
 
 fn start(
@@ -156,6 +183,7 @@ fn start(
     width: jint,
     height: jint,
     scale: Option<f64>,
+    phone: Option<server::Panel>,
 ) -> jlong {
     let path: String = match env.get_string(&socket) {
         Ok(s) => s.into(),
@@ -166,9 +194,10 @@ fn start(
         width.max(1) as u32,
         height.max(1) as u32,
     );
-    let started = match scale {
-        Some(s) => server::start_app(path, w, h, s, None),
-        None => server::start(path, w, h, None),
+    let started = match (scale, phone) {
+        (_, Some(p)) => server::start_phone(path, w, h, p, None),
+        (Some(s), None) => server::start_app(path, w, h, s, None),
+        (None, None) => server::start(path, w, h, None),
     };
     match started {
         Ok(h) => Box::into_raw(Box::new(h)) as jlong,

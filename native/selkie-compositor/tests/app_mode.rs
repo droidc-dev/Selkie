@@ -27,6 +27,8 @@ struct Client {
     viewporter: Option<wp_viewporter::WpViewporter>,
     fractional: Option<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1>,
     output_scale: i32,
+    output_mode: (i32, i32),
+    physical_size: (i32, i32),
     preferred_buffer_scale: i32,
     preferred_scale: u32,
     configures: Vec<(i32, i32, Vec<u32>)>,
@@ -35,6 +37,10 @@ struct Client {
     acked: u32,
     /// (surface, x, y) of each touch down.
     touches: Vec<(wl_surface::WlSurface, f64, f64)>,
+    touch_ids: Vec<i32>,
+    motions: Vec<(i32, f64, f64)>,
+    ups: Vec<i32>,
+    cancels: usize,
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for Client {
@@ -78,8 +84,15 @@ impl Dispatch<wl_output::WlOutput, ()> for Client {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_output::Event::Scale { factor } = e {
-            c.output_scale = factor;
+        match e {
+            wl_output::Event::Scale { factor } => c.output_scale = factor,
+            wl_output::Event::Mode { width, height, .. } => c.output_mode = (width, height),
+            wl_output::Event::Geometry {
+                physical_width,
+                physical_height,
+                ..
+            } => c.physical_size = (physical_width, physical_height),
+            _ => {}
         }
     }
 }
@@ -220,8 +233,17 @@ impl Dispatch<wl_touch::WlTouch, ()> for Client {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_touch::Event::Down { surface, x, y, .. } = e {
-            c.touches.push((surface, x, y));
+        match e {
+            wl_touch::Event::Down {
+                surface, id, x, y, ..
+            } => {
+                c.touches.push((surface, x, y));
+                c.touch_ids.push(id);
+            }
+            wl_touch::Event::Motion { id, x, y, .. } => c.motions.push((id, x, y)),
+            wl_touch::Event::Up { id, .. } => c.ups.push(id),
+            wl_touch::Event::Cancel => c.cancels += 1,
+            _ => {}
         }
     }
 }
@@ -285,6 +307,140 @@ fn solid(
 
 const RED: u32 = 0xffff_0000;
 const BLUE: u32 = 0xff00_00ff;
+
+#[test]
+fn phone_output_fullscreen_density_and_multitouch() {
+    for scale in [3.0, 2.625] {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("wayland-0");
+        let sink = MemorySink::default();
+        let h = server::start_phone(
+            &socket,
+            1080,
+            2340,
+            server::Panel {
+                scale,
+                xdpi: 450.0,
+                ydpi: 450.0,
+            },
+            Some(Box::new(sink.clone())),
+        )
+        .unwrap();
+        let conn = Connection::from_socket(UnixStream::connect(&socket).unwrap()).unwrap();
+        let mut q = conn.new_event_queue();
+        let qh = q.handle();
+        conn.display().get_registry(&qh, ());
+        let mut c = Client::default();
+        q.roundtrip(&mut c).unwrap();
+        q.roundtrip(&mut c).unwrap();
+        assert_eq!(c.output_mode, (1080, 2340));
+        assert_eq!(c.physical_size, (61, 132));
+        assert_eq!(c.output_scale, 3);
+
+        let surface = c.compositor.as_ref().unwrap().create_surface(&qh, ());
+        let _fs = c
+            .fractional
+            .as_ref()
+            .unwrap()
+            .get_fractional_scale(&surface, &qh, ());
+        let xs = c.wm.as_ref().unwrap().get_xdg_surface(&surface, &qh, ());
+        let _top = xs.get_toplevel(&qh, ());
+        surface.commit();
+        until(&mut q, &mut c, "phone configure", |c| c.acked > 0);
+        let (w, height, states) = c.configures.last().unwrap().clone();
+        assert_eq!(
+            (w, height),
+            if scale == 3.0 { (360, 780) } else { (411, 891) }
+        );
+        assert!(states.contains(&2), "phone shell is fullscreen");
+        assert!(!states.contains(&1), "not app mode");
+        assert_eq!(c.preferred_buffer_scale, 3);
+        assert_eq!(c.preferred_scale, (scale * 120.0).round() as u32);
+
+        let buffer = solid(&c, &qh, 1080, 2340, [0, 0, 255, 0]);
+        surface.set_buffer_scale(3);
+        let _vp = if scale != 3.0 {
+            let vp = c
+                .viewporter
+                .as_ref()
+                .unwrap()
+                .get_viewport(&surface, &qh, ());
+            vp.set_destination(w, height);
+            Some(vp)
+        } else {
+            None
+        };
+        surface.attach(Some(&buffer), 0, 0);
+        surface.commit();
+        q.roundtrip(&mut c).unwrap();
+        frame_until(&sink, "phone frame", |f| {
+            (f.width, f.height) == (1080, 2340)
+        });
+
+        for (id, x, y) in [(7, 540.0, 1170.0), (19, 270.0, 585.0)] {
+            h.send(server::Command::Input(Input::TouchDown { id, x, y }));
+            h.send(server::Command::Input(Input::TouchMotion { id, x, y }));
+        }
+        h.send(server::Command::Input(Input::TouchUp { id: 7 }));
+        h.send(server::Command::Input(Input::TouchCancel));
+        until(&mut q, &mut c, "multitouch", |c| c.cancels == 1);
+        assert_eq!(c.touch_ids, vec![7, 19]);
+        assert_eq!(
+            c.motions,
+            vec![
+                (7, w as f64 / 2.0, height as f64 / 2.0),
+                (19, w as f64 / 4.0, height as f64 / 4.0),
+            ]
+        );
+        assert_eq!(
+            c.touches[0],
+            (surface.clone(), w as f64 / 2.0, height as f64 / 2.0)
+        );
+        assert_eq!(c.ups, vec![7]);
+
+        h.send(server::Command::Output {
+            width: 2340,
+            height: 1080,
+        });
+        until(&mut q, &mut c, "rotated phone", |c| {
+            c.output_mode == (2340, 1080)
+        });
+        assert_eq!(c.physical_size, (132, 61));
+        assert_eq!(
+            c.configures.last().map(|(w, h, _)| (*w, *h)),
+            Some((height, w))
+        );
+        h.stop();
+    }
+}
+
+#[test]
+fn desktop_session_output_stays_unscaled() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("wayland-0");
+    let h = server::start(&socket, 2560, 1600, None).unwrap();
+    let conn = Connection::from_socket(UnixStream::connect(&socket).unwrap()).unwrap();
+    let mut q = conn.new_event_queue();
+    let qh = q.handle();
+    conn.display().get_registry(&qh, ());
+    let mut c = Client::default();
+    q.roundtrip(&mut c).unwrap();
+    q.roundtrip(&mut c).unwrap();
+    assert_eq!(c.output_scale, 1);
+    assert_eq!(c.output_mode, (2560, 1600));
+    assert_eq!(c.physical_size, (0, 0));
+    assert!(c.fractional.is_none());
+    let surface = c.compositor.as_ref().unwrap().create_surface(&qh, ());
+    let xs = c.wm.as_ref().unwrap().get_xdg_surface(&surface, &qh, ());
+    let _top = xs.get_toplevel(&qh, ());
+    surface.commit();
+    until(&mut q, &mut c, "desktop configure", |c| c.acked > 0);
+    assert_eq!(
+        c.configures.last().map(|(w, h, _)| (*w, *h)),
+        Some((2560, 1600))
+    );
+    h.stop();
+}
 
 #[test]
 fn app_at_scale_with_a_popup() {
