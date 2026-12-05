@@ -72,6 +72,7 @@ fun SettingsContent(
     onNotificationSettings: () -> Unit,
     onAbout: () -> Unit,
     onShape: () -> Unit = {},
+    onTerminal: () -> Unit = {},
     /** Whether Selkie has All files access, for containers' shared storage (#112). */
     filesAccess: Boolean = true,
     onFilesAccess: () -> Unit = {},
@@ -122,6 +123,14 @@ fun SettingsContent(
                     leading = { Icon(SelkieIcons.Root, contentDescription = null) })
             }
 
+            SectionTitle("Terminal", Modifier.padding(top = 8.dp))
+            Group {
+                GroupItem("Text size and extra keys", supporting = "Adjust text size and choose keys for the terminal",
+                    leading = { Icon(SelkieIcons.Keyboard, contentDescription = null) },
+                    trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
+                    onClick = onTerminal)
+            }
+
             SectionTitle("Desktop", Modifier.padding(top = 8.dp))
             Group {
                 GroupItem("When the device changes shape", supporting = "Resize, or offer the session made for it",
@@ -152,7 +161,8 @@ fun SettingsContent(
 /** [SettingsContent] for this device. */
 @Composable
 fun SettingsScreen(rail: Boolean, phantom: PhantomProcessCheck.State, suFound: Boolean,
-                   onPhantomHelp: () -> Unit, onAbout: () -> Unit, onShape: () -> Unit = {}) {
+                   onPhantomHelp: () -> Unit, onAbout: () -> Unit, onShape: () -> Unit = {},
+                   onTerminal: () -> Unit = {}) {
     val ctx = LocalContext.current
     var notificationsOn by remember { mutableStateOf(NotificationManagerCompat.from(ctx).areNotificationsEnabled()) }
     var liveUpdatesOff by remember {
@@ -182,7 +192,7 @@ fun SettingsScreen(rail: Boolean, phantom: PhantomProcessCheck.State, suFound: B
                     .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName))
             }
         },
-        onAbout = onAbout, onShape = onShape, filesAccess = filesAccess,
+        onAbout = onAbout, onShape = onShape, onTerminal = onTerminal, filesAccess = filesAccess,
         liveUpdatesOff = liveUpdatesOff,
         onLiveUpdatesSettings = {
             if (Build.VERSION.SDK_INT >= 36) runCatching {

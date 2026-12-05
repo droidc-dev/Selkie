@@ -329,6 +329,7 @@ class MainActivity : ComponentActivity() {
                 }
                 screen == "about" -> { BackHandler { screen = "auto" }; AboutScreen { screen = "auto" } }
                 screen == "shape" -> { BackHandler { screen = "auto" }; ShapeSettingsScreen(service) { screen = "auto" } }
+                screen == "terminal-settings" -> { BackHandler { screen = "auto" }; TerminalSettingsScreen { screen = "auto" } }
                 screen == "storage" -> { BackHandler { screen = "auto" }; StorageScreen(service, state.container) { screen = "auto" } }
                 screen == "phantom" -> {
                     BackHandler { screen = "auto" }
@@ -427,7 +428,8 @@ class MainActivity : ComponentActivity() {
                             Section.Settings -> SettingsScreen(rail, phantom, state.suFound,
                                 onPhantomHelp = { screen = "phantom" },
                                 onAbout = { screen = "about" },
-                                onShape = { screen = "shape" })
+                                onShape = { screen = "shape" },
+                                onTerminal = { screen = "terminal-settings" })
                         }
                     }
                     if (tv) {

@@ -287,6 +287,8 @@ while image-owned and works after `--undo`.
 ## Service lifecycle
 
 Operations (switch/upgrade/rollback) and terminal sessions live in `SessionService` so they outlive the activity.
+Terminal text size and the selected extra keys are device-wide preferences. Pinching in a terminal updates the
+same text size as Settings; on narrow screens additional selected keys are available through More keys.
 The service enters the foreground (type `specialUse`) while an operation runs or a session is open; the
 notification shows progress or "N sessions running" with a Stop action. On Android 16 and later, user-initiated
 install, switch, upgrade and rollback progress has a separate operation notification, with phase segments and
