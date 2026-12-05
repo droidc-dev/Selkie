@@ -187,6 +187,9 @@ if ((findProperty("selkie.pitest") as String?) == "true") {
         // Roborazzi's screenshot tests check pixels, not logic, and are slow under PIT.
         excludedTestClasses.set(setOf("*Roborazzi*", "*Screenshot*"))
         threads.set(4)
+        // PIT starts its own test JVMs, without what the Android plugin gives the unit test tasks:
+        // Robolectric needs java.io open to close a ParcelFileDescriptor.
+        jvmArgs.set(listOf("--add-opens=java.base/java.io=ALL-UNNAMED"))
         outputFormats.set(setOf("XML", "HTML"))
         timestampedReports.set(false)
         timeoutConstInMillis.set(10_000)
