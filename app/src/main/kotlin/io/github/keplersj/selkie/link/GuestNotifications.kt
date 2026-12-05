@@ -20,6 +20,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import io.github.keplersj.selkie.MainActivity
+import io.github.keplersj.selkie.engine.AppEntry
 import io.github.keplersj.selkie.service.SessionService
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -154,6 +155,7 @@ data class GuestNotification(
  */
 class GuestNotifier(private val context: Context, private val isVisible: (String) -> Boolean = { false }) {
     private var channelsMade = false
+    private val channels = GuestChannels(context.getSystemService(NotificationManager::class.java))
     private val handler = Handler(Looper.getMainLooper())
     private val drain: Runnable = Runnable { synchronized(this) { limiter.drain() } }
     private val limiter: GuestNotificationLimiter = GuestNotificationLimiter(
@@ -189,7 +191,8 @@ class GuestNotifier(private val context: Context, private val isVisible: (String
             Triple(GuestNotification.CHANNEL_URGENT, "Urgent desktop notifications", NotificationManager.IMPORTANCE_HIGH),
             Triple(GuestNotification.CHANNEL_LOW, "Quiet desktop notifications", NotificationManager.IMPORTANCE_LOW),
         ).forEach { (id, name, importance) ->
-            nm.createNotificationChannel(NotificationChannel(id, name, importance).apply { group = GROUP })
+            if (nm.getNotificationChannel(id) == null)
+                nm.createNotificationChannel(NotificationChannel(id, name, importance).apply { group = GROUP })
         }
         channelsMade = true
     }
@@ -214,7 +217,10 @@ class GuestNotifier(private val context: Context, private val isVisible: (String
         if (!allowed()) return false
         ensureChannels()
         if (item is GuestNotificationLimiter.Item.Summary) {
-            val b = NotificationCompat.Builder(context, GuestNotification.CHANNEL)
+            val identity = item.app.identity
+            val channel = channels.channel(item.app.container, identity.removePrefix("id:").takeIf { identity.startsWith("id:") },
+                identity.removePrefix("name:").takeIf { identity.startsWith("name:") }, "normal", item.app.job)
+            val b = NotificationCompat.Builder(context, channel)
                 .setSmallIcon(android.R.drawable.stat_notify_chat)
                 .setContentTitle("${item.count} more from ${item.app.name}")
                 .setSubText(item.app.container)
@@ -245,8 +251,8 @@ class GuestNotifier(private val context: Context, private val isVisible: (String
         val dismissed = PendingIntent.getService(context, requestCode("dismissed", n.key),
             serviceIntent(ACTION_DISMISSED, n.key),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val channel = GuestNotification.channelFor(n.priority)
         val container = GuestNotification.splitScopedKey(n.key)?.first.orEmpty()
+        val channel = channels.channel(container, n.appId, n.appName, n.priority, n.job)
         val public = NotificationCompat.Builder(context, channel)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
             .setContentTitle(n.source ?: "Desktop app")
@@ -264,7 +270,7 @@ class GuestNotifier(private val context: Context, private val isVisible: (String
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .extend(NotificationCompat.WearableExtender().setDismissalId(n.key))
-        if (GuestNotification.splitScopedKey(n.key)?.first?.let(isVisible) == true) b.setSilent(true)
+        if (n.priority == "low" || GuestNotification.splitScopedKey(n.key)?.first?.let(isVisible) == true) b.setSilent(true)
         if (n.body.isNotEmpty()) {
             val body = if (n.bodyMarkup) Html.fromHtml(n.body, Html.FROM_HTML_MODE_COMPACT).toString() else n.body
             b.setContentText(body).setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -314,6 +320,14 @@ class GuestNotifier(private val context: Context, private val isVisible: (String
     @Synchronized
     fun cancelContainer(container: String) {
         limiter.removeContainer(container)
+    }
+
+    fun setApps(container: String, apps: List<AppEntry>) = channels.setApps(container, apps)
+
+    @Synchronized
+    fun removeContainer(container: String) {
+        limiter.removeContainer(container)
+        channels.removeContainer(container)
     }
 
     @Synchronized

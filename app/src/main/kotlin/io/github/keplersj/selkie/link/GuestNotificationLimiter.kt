@@ -8,7 +8,7 @@ internal class GuestNotificationLimiter(
     private val cancel: (Id) -> Unit,
     private val isPromoted: (String) -> Boolean,
 ) {
-    internal data class App(val container: String, val identity: String, val name: String)
+    internal data class App(val container: String, val identity: String, val name: String, val job: Boolean = false)
     internal sealed interface Id {
         data class Guest(val key: String) : Id
         data class Summary(val container: String, val identity: String) : Id
@@ -44,7 +44,7 @@ internal class GuestNotificationLimiter(
             val container = GuestNotification.splitScopedKey(n.key)?.first.orEmpty()
             val identity = n.appId?.takeIf { it.isNotBlank() }?.let { "id:$it" }
                 ?: n.appName?.takeIf { it.isNotBlank() }?.let { "name:$it" } ?: ""
-            val app = App(container, identity, n.source?.takeIf { it.isNotBlank() } ?: "Desktop app")
+            val app = App(container, identity, n.source?.takeIf { it.isNotBlank() } ?: "Desktop app", n.job)
             val burst = bursts.getOrPut(container to identity) { Burst() }
             while (burst.arrivals.firstOrNull()?.let { it <= time - MINUTE } == true) burst.arrivals.removeFirst()
             val suppressed = burst.arrivals.size >= 10

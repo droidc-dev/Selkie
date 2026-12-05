@@ -92,7 +92,7 @@ class GuestNotifierVisibilityTest {
         assertEquals(NotificationCompat.GROUP_ALERT_SUMMARY, silent.groupAlertBehavior)
         assertEquals("Hello", silent.extras.getCharSequence(Notification.EXTRA_TITLE))
         assertEquals(n.key, NotificationCompat.WearableExtender(silent).dismissalId)
-        assertEquals(GuestNotification.CHANNEL_URGENT, silent.channelId)
+        assertEquals("guest/bluefin/~other/urgent", silent.channelId)
 
         screenOn = false
         notifier.cancel(n.key)
