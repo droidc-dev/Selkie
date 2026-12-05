@@ -219,7 +219,7 @@ private fun PreselectNote(preselected: ImageSelection, variants: List<TunedVaria
 /** A short name for an image address: the catalog's title, or the last part of the address. */
 fun imageTitle(ref: String?, variants: List<TunedVariant> = ImageCatalog.tuned): String = when {
     ref == null -> "No image"
-    else -> variants.firstOrNull { it.ref == ref }?.name
+    else -> ImageCatalog.tunedForRef(ref, variants)?.name
         ?: ImageCatalog.listed.firstOrNull { it.ref == ref }?.title
         ?: ref.substringAfterLast('/')
 }

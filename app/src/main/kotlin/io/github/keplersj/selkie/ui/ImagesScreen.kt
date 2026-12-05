@@ -43,7 +43,7 @@ data class ImageEntry(
 
 /** The title Selkie gives an image: its catalog name, else the last part of its address without the tag. */
 internal fun imageTitle(ref: String): String =
-    ImageCatalog.tuned.firstOrNull { it.ref == ref }?.name
+    ImageCatalog.tunedForRef(ref)?.name
         ?: ImageCatalog.listed.firstOrNull { it.ref == ref }?.title
         ?: ref.substringAfterLast('/').substringBefore('@').substringBefore(':').ifEmpty { ref }
 

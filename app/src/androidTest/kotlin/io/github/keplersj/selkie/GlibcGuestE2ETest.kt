@@ -25,7 +25,7 @@ class GlibcGuestE2ETest {
     private val ctx = InstrumentationRegistry.getInstrumentation().targetContext
     private val env = engineEnvFrom(ctx)
     private val client = DroidcClient(env)
-    private val ref = PinnipedOs.droidcRef("monk")
+    private val ref = "${PinnipedOs.REGISTRY}/monk:45-droidc"
 
     private fun log(s: String) { Log.i(tag, s); println(s) }
 
