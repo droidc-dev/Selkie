@@ -45,17 +45,15 @@ class SelkieTerminalClient(private val context: Context) : TerminalViewClient, T
     @Volatile var ctrl = false
     @Volatile var alt = false
     var onToggleChange: () -> Unit = {}
-    private var textSizePx = (14 * context.resources.displayMetrics.scaledDensity).toInt()
+    private val prefs = context.getSharedPreferences("selkie", Context.MODE_PRIVATE)
 
-    fun initialSize() = textSizePx
+    fun initialSize() = (TerminalSettings.size(prefs) * context.resources.displayMetrics.scaledDensity).toInt()
 
     // --- TerminalViewClient ---
     override fun onScale(scale: Float): Float {
         if (scale < 0.9f || scale > 1.1f) {
-            val d = context.resources.displayMetrics.scaledDensity
-            textSizePx = (textSizePx + if (scale > 1f) d else -d).toInt()
-                .coerceIn((8 * d).toInt(), (40 * d).toInt())
-            view?.setTextSize(textSizePx)
+            TerminalSettings.setSize(prefs, TerminalSettings.scaledSize(TerminalSettings.size(prefs), scale))
+            view?.setTextSize(initialSize())
             return 1.0f
         }
         return scale
@@ -118,6 +116,8 @@ fun TerminalScreen(service: SessionService, onBack: () -> Unit, initialSession: 
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val client = remember { SelkieTerminalClient(ctx) }
+    val prefs = remember { ctx.getSharedPreferences("selkie", Context.MODE_PRIVATE) }
+    val extraKeys = remember { TerminalSettings.selectedKeys(prefs) }
     var sessions by remember { mutableStateOf(service.terminalSessions()) }
     // Activity opens a terminal by its id; everywhere else starts on the first.
     var current by remember { mutableStateOf<TerminalSession?>(initialSession?.let { service.terminalSession(it) } ?: sessions.firstOrNull()) }
@@ -164,6 +164,7 @@ fun TerminalScreen(service: SessionService, onBack: () -> Unit, initialSession: 
         onAlt = { client.alt = !client.alt; altOn = client.alt },
         send = { seq -> current?.write(seq) },
         appCursor = { current?.emulator?.isCursorKeysApplicationMode == true },
+        extraKeys = extraKeys,
     ) { m ->
         AndroidView(
             modifier = m,
@@ -209,6 +210,7 @@ internal fun TerminalLayout(
     onAlt: () -> Unit,
     send: (String) -> Unit,
     appCursor: () -> Boolean,
+    extraKeys: Set<String> = TerminalSettings.defaultKeys,
     terminal: @Composable (Modifier) -> Unit,
 ) {
     val fold = LocalFold.current
@@ -220,7 +222,7 @@ internal fun TerminalLayout(
         TerminalBar(tabs, selected, onSelect, onBack, onNew, onPaste, onClose)
     }
     val keys: @Composable (Boolean) -> Unit = { full ->
-        TerminalKeys(full, ctrlOn, altOn, onCtrl, onAlt, send, appCursor)
+        TerminalKeys(full, ctrlOn, altOn, onCtrl, onAlt, send, appCursor, extraKeys)
     }
     val err: @Composable () -> Unit = {
         error?.let {
@@ -332,25 +334,32 @@ private fun key(id: String) = Key(id, ARROWS[id] ?: id, ARROWS[id]?.let { id })
 internal fun TerminalKeys(
     full: Boolean, ctrlOn: Boolean, altOn: Boolean, onCtrl: () -> Unit, onAlt: () -> Unit,
     send: (String) -> Unit, appCursor: () -> Boolean,
+    selected: Set<String> = TerminalSettings.defaultKeys,
 ) {
     var more by rememberSaveable { mutableStateOf(false) }
     val press: (String) -> Unit = { id -> keySequence(id, appCursor())?.let(send) }
+    val (primary, overflow) = TerminalSettings.rows(selected, full)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            KeyButton(key("Esc"), press)
-            KeyButton(key("Tab"), press)
-            ToggleKey("Ctrl", ctrlOn, onCtrl)
-            ToggleKey("Alt", altOn, onAlt)
-            if (full) {
-                for (k in listOf("Home", "End", "PgUp", "PgDn", "Left", "Up", "Down", "Right")) KeyButton(key(k), press)
-            } else {
-                KeyButton(key("Up"), press)
-                KeyButton(key("Down"), press)
+        if (primary.isNotEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (k in primary) {
+                when (k) {
+                    "Ctrl" -> ToggleKey(k, ctrlOn, onCtrl)
+                    "Alt" -> ToggleKey(k, altOn, onAlt)
+                    else -> KeyButton(key(k), press)
+                }
+            }
+            if (overflow.isNotEmpty()) {
                 ToggleKey("···", more, { more = !more }, description = "More keys")
             }
         }
-        if (!full && more) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (k in listOf("Left", "Right", "Home", "End", "PgUp", "PgDn")) KeyButton(key(k), press)
+        if (overflow.isNotEmpty() && more) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (k in overflow) {
+                when (k) {
+                    "Ctrl" -> ToggleKey(k, ctrlOn, onCtrl)
+                    "Alt" -> ToggleKey(k, altOn, onAlt)
+                    else -> KeyButton(key(k), press)
+                }
+            }
         }
     }
 }

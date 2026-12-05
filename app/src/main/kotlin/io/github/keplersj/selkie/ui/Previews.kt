@@ -564,6 +564,13 @@ fun ShapeSettingsPreview() = PreviewFrame {
 
 @PhonePreviews @TabletPreview
 @Composable
+fun TerminalSettingsPreview() = PreviewFrame {
+    TerminalSettingsContent(TerminalSettings.DEFAULT_SIZE, TerminalSettings.defaultKeys,
+        onSize = {}, onKeys = {}, onBack = noop)
+}
+
+@PhonePreviews @TabletPreview
+@Composable
 fun StoragePreview() = PreviewFrame {
     StorageContent(granted = false, settingsPage = true,
         settings = io.github.keplersj.selkie.storage.StorageSettings(extra = listOf(
