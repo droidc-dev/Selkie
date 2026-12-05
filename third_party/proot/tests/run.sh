@@ -25,7 +25,8 @@
 #     With Go and iproute2 on the machine, also Go's net.Interfaces() from a
 #     static binary and `ip addr`.
 #  6. link2symlink stat: compare link counts and device/inode identity across
-#     stat variants, including statx and file descriptors, and a tar roundtrip.
+#     stat variants, including statx, file descriptors and the ENOSYS fallback,
+#     and a tar roundtrip.
 set -euo pipefail
 OUT=$(cd "${1:?usage: $0 <outdir> [rootfs]}" && pwd)
 ROOTFS=${2:-}
@@ -61,6 +62,7 @@ echo "== proc-root (native)"
 
 echo "== link2symlink stat (native)"
 "$CC" -static -O2 -Wall -Wextra -Werror -o "$WORK/link2symlink-stat" "$HERE/link2symlink-stat.c"
+if "$WORK/link2symlink-stat" --null-probe; then export SELKIE_STATX_NULL_SUPPORTED=1; fi
 mkdir "$WORK/stat-native"
 "$WORK/link2symlink-stat" "$WORK/stat-native" || rc=1
 
@@ -111,6 +113,11 @@ echo "== link2symlink stat (proot -i 1000:1000)"
 mkdir "$R/tmp/stat-id"
 "$PROOT" -i 1000:1000 --link2symlink -w / -r "$R" -b /proc \
   /link2symlink-stat /tmp/stat-id || rc=1
+
+echo "== link2symlink stat (statx ENOSYS fallback)"
+mkdir "$R/tmp/stat-fallback"
+PROOT_NO_SECCOMP=1 "$WORK/android-seccomp" --statx-enosys "$PROOT" --link2symlink \
+  -w / -r "$R" -b /proc /link2symlink-stat /tmp/stat-fallback --fallback || rc=1
 
 echo "== link2symlink tar roundtrip"
 mkdir "$WORK/tar" "$WORK/tar-l2s"

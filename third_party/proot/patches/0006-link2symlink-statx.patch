@@ -17,3 +17,60 @@ diff --git a/src/extension/link2symlink/link2symlink.c b/src/extension/link2syml
  			{ PR_rename,		FILTER_SYSEXIT },
  			{ PR_renameat,		FILTER_SYSEXIT },
  			{ PR_renameat2,		FILTER_SYSEXIT },
+diff --git a/src/tracee/statx.c b/src/tracee/statx.c
+--- a/src/tracee/statx.c
++++ b/src/tracee/statx.c
+@@ -12,11 +12,19 @@ int handle_statx_syscall(Tracee *tracee, bool from_sigsys) {
+ 	struct stat stat_buf = {};
+ 	bool do_fstat = false;
+ 
++	if (!from_sigsys) {
++		int result = (int) peek_reg(tracee, CURRENT, SYSARG_RESULT);
++		if (result < 0 && result != -ENOSYS)
++			return result;
++	}
++
+ 	/* Read arguments and translate path */
+ 	word_t flags = peek_reg(tracee, regVersion, SYSARG_3);
+ 	bool do_lstat = ((flags & AT_SYMLINK_NOFOLLOW) != 0);
+ 	word_t mask = peek_reg(tracee, regVersion, SYSARG_4);
+-	int status = read_string(tracee, guest_path, peek_reg(tracee, regVersion, SYSARG_2), PATH_MAX);
++	word_t path_addr = peek_reg(tracee, regVersion, SYSARG_2);
++	int status = path_addr == 0 && (flags & AT_EMPTY_PATH)
++		? 1 : read_string(tracee, guest_path, path_addr, PATH_MAX);
+ 	if (status < 0) {
+ 		return status;
+ 	}
+@@ -29,7 +37,10 @@ int handle_statx_syscall(Tracee *tracee, bool from_sigsys) {
+ 		if ((flags & AT_EMPTY_PATH) == 0) {
+ 			return -ENOENT;
+ 		}
+-		status = readlink_proc_pid_fd(tracee->pid, dirfd, state.host_path);
++		if ((int) dirfd == AT_FDCWD)
++			status = translate_path(tracee, state.host_path, AT_FDCWD, ".", true);
++		else
++			status = readlink_proc_pid_fd(tracee->pid, dirfd, state.host_path);
+ 		do_fstat = true;
+ 	} else {
+ 		if (status >= PATH_MAX) {
+@@ -44,7 +55,10 @@ int handle_statx_syscall(Tracee *tracee, bool from_sigsys) {
+ 		/* Call [l]stat() on translated path */
+ 		if (do_fstat) {
+ 			char link[32] = {}; /* 32 > sizeof("/proc//cwd") + sizeof(#ULONG_MAX) */
+-			snprintf(link, sizeof(link), "/proc/%d/fd/%d", tracee->pid, (int) dirfd);
++			if ((int) dirfd == AT_FDCWD)
++				snprintf(link, sizeof(link), "/proc/%d/cwd", tracee->pid);
++			else
++				snprintf(link, sizeof(link), "/proc/%d/fd/%d", tracee->pid, (int) dirfd);
+ 			status = stat(link, &stat_buf);
+ 		} else if (do_lstat) {
+ 			status = lstat(state.host_path, &stat_buf);
+@@ -115,6 +129,8 @@ int handle_statx_syscall(Tracee *tracee, bool from_sigsys) {
+ 		}
+ 		state.statx_buf.stx_rdev_major = major(stat_buf.st_rdev);
+ 		state.statx_buf.stx_rdev_minor = minor(stat_buf.st_rdev);
++		state.statx_buf.stx_dev_major = major(stat_buf.st_dev);
++		state.statx_buf.stx_dev_minor = minor(stat_buf.st_dev);
+ 		state.updated_stats = true;
+ 	} else {
+ 		status = read_data(tracee, &state.statx_buf, peek_reg(tracee, ORIGINAL, SYSARG_5), sizeof(struct statx));

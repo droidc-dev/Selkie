@@ -3,12 +3,15 @@
  * filter that answers creat(2) and openat2(2) with SIGSYS, the way
  * Android's seccomp policy for apps does on x86_64 (seen on the API 34
  * emulator), so proot's SIGSYS handling of them is tested on a host.
+ * --statx-enosys also makes statx return ENOSYS to exercise its fallback.
  */
 #include <linux/audit.h>
 #include <linux/filter.h>
 #include <linux/seccomp.h>
+#include <errno.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/prctl.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -21,6 +24,8 @@ int main(int argc, char **argv)
 {
 	struct sock_filter filter[] = {
 		BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+		BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_statx, 0, 1),
+		BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | ENOSYS),
 		BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_creat, 1, 0),
 		BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_openat2, 0, 1),
 		BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP),
@@ -28,6 +33,14 @@ int main(int argc, char **argv)
 	};
 	struct sock_fprog prog = { sizeof(filter) / sizeof(filter[0]), filter };
 
+	if (argc > 1 && strcmp(argv[1], "--statx-enosys") == 0) {
+		argc--;
+		argv++;
+	} else {
+		/* Keep the original Android filter unless the fallback is being tested. */
+		filter[1].jt = 1;
+		filter[1].jf = 1;
+	}
 	if (argc < 2) {
 		fprintf(stderr, "usage: %s <program> [args...]\n", argv[0]);
 		return 2;

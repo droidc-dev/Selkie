@@ -5,6 +5,7 @@
 #include <linux/stat.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/sysmacros.h>
@@ -70,6 +71,8 @@ static void check_all(int dirfd, int fd, const char *path, unsigned int links)
 	check_statx("statx nofollow", dirfd, path, AT_SYMLINK_NOFOLLOW, STATX_BASIC_STATS, links);
 	check_statx("statx nlink only", dirfd, path, 0, STATX_NLINK, links);
 	check_statx("statx fd", fd, "", AT_EMPTY_PATH, STATX_BASIC_STATS, links);
+	if (getenv("SELKIE_STATX_NULL_SUPPORTED"))
+		check_statx("statx null fd path", fd, NULL, AT_EMPTY_PATH, STATX_BASIC_STATS, links);
 }
 
 int main(int argc, char **argv)
@@ -77,7 +80,10 @@ int main(int argc, char **argv)
 	struct stat st;
 	struct statx sx;
 	int dirfd, fd;
-	if (argc != 2 || chdir(argv[1]) || (dirfd = open(".", O_RDONLY | O_DIRECTORY)) < 0 ||
+	int fallback = argc == 3 && !strcmp(argv[2], "--fallback");
+	if (argc == 2 && !strcmp(argv[1], "--null-probe"))
+		return syscall(SYS_statx, AT_FDCWD, NULL, AT_EMPTY_PATH, STATX_BASIC_STATS, &sx) != 0;
+	if ((argc != 2 && !fallback) || chdir(argv[1]) || (dirfd = open(".", O_RDONLY | O_DIRECTORY)) < 0 ||
 	    (fd = open("a", O_CREAT | O_EXCL | O_RDWR, 0600)) < 0 || fstat(fd, &identity)) {
 		perror("setup");
 		return 1;
@@ -86,19 +92,36 @@ int main(int argc, char **argv)
 	if (link("a", "b")) { perror("link b"); return 1; }
 	check_all(dirfd, fd, "a", 2);
 	check_all(dirfd, fd, "b", 2);
-	if (link("b", "c")) { perror("link c"); return 1; }
-	check_all(dirfd, fd, "c", 3);
-	if (unlink("b")) { perror("unlink b"); return 1; }
-	check_all(dirfd, fd, "a", 2);
-	if (unlink("c")) { perror("unlink c"); return 1; }
-	check_all(dirfd, fd, "a", 1);
 	if (symlink("a", "sym") || lstat("sym", &st) || !S_ISLNK(st.st_mode) ||
 	    syscall(SYS_statx, dirfd, "sym", AT_SYMLINK_NOFOLLOW, STATX_BASIC_STATS, &sx) ||
 	    !S_ISLNK(sx.stx_mode)) {
 		fprintf(stderr, "ordinary symlink nofollow failed\n");
 		failures++;
 	}
-	check_statx("ordinary symlink followed", dirfd, "sym", 0, STATX_BASIC_STATS, 1);
+	check_statx("ordinary symlink followed", dirfd, "sym", 0, STATX_BASIC_STATS, 2);
+	if (link("b", "c")) { perror("link c"); return 1; }
+	check_all(dirfd, fd, "c", 3);
+	if (unlink("b")) { perror("unlink b"); return 1; }
+	check_all(dirfd, fd, "a", 2);
+	if (unlink("c")) { perror("unlink c"); return 1; }
+	check_all(dirfd, fd, "a", 1);
+	if (syscall(SYS_statx, AT_FDCWD, "", AT_EMPTY_PATH, STATX_BASIC_STATS, &sx) ||
+	    !S_ISDIR(sx.stx_mode)) {
+		fprintf(stderr, "statx empty cwd failed\n");
+		failures++;
+	}
+	if (!fallback) {
+		errno = 0;
+		if (syscall(SYS_statx, dirfd, "a", 0x80000000U, STATX_BASIC_STATS, &sx) != -1 || errno != EINVAL) {
+			fprintf(stderr, "statx invalid flags did not return EINVAL\n");
+			failures++;
+		}
+		errno = 0;
+		if (syscall(SYS_statx, dirfd, "a", 0, 0x80000000U, &sx) != -1 || errno != EINVAL) {
+			fprintf(stderr, "statx reserved mask did not return EINVAL\n");
+			failures++;
+		}
+	}
 	errno = 0;
 	if (syscall(SYS_statx, dirfd, "missing", 0, STATX_BASIC_STATS, &sx) != -1 || errno != ENOENT) {
 		fprintf(stderr, "missing statx did not return ENOENT\n");
