@@ -45,8 +45,8 @@ fallback. Without matching zoneinfo, the image's existing `/etc/localtime` is le
 CI verifies the keyless signature on the `ghcr.io/droidc-dev/droidc-engine` index pinned by
 `droidc.digest` against droidc's release workflow and GitHub's OIDC issuer, then pulls its Android
 arm64 and amd64 manifests with ORAS. The index supplies both droidc binaries and the three guest
-shims for each ABI. Renovate proposes updates to the `main` tag's index digest for review (a moved
-tag can also point backwards); CI always verifies and pulls by digest, never by tag. The source
+shims for each ABI. Renovate tracks the `main` tag's index digest and automerges updates once CI
+passes; CI always verifies and pulls by digest, never by tag. The source
 revision in `DROIDC_COMMIT` comes from the digest-checked index and is used in release assets and
 the About screen; local builds without it show `unknown`. Proot and
 the compositor are still built in Selkie CI. This changes packaging, not device execution.
