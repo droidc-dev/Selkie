@@ -23,13 +23,13 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "Track the droidc commit Selkie builds against (droidc.ref) on droidc's main branch",
-      "managerFilePatterns": ["/^droidc\\.ref$/"],
-      "matchStrings": ["(?<currentDigest>[0-9a-f]{40})"],
+      "description": "Track the signed droidc engine index on main",
+      "managerFilePatterns": ["/^droidc\\.digest$/"],
+      "matchStrings": ["(?<currentDigest>sha256:[0-9a-f]{64})"],
       "currentValueTemplate": "main",
       "depNameTemplate": "droidc",
-      "packageNameTemplate": "https://github.com/keplersj/droidc",
-      "datasourceTemplate": "git-refs"
+      "packageNameTemplate": "ghcr.io/droidc-dev/droidc-engine",
+      "datasourceTemplate": "docker"
     }
   ],
   "packageRules": [
@@ -47,9 +47,9 @@
       "groupName": "github actions"
     },
     {
-      "description": "droidc.ref: bump as soon as droidc's main moves and automerge once Selkie's CI (which builds droidc at that ref) passes",
+      "description": "Update the droidc engine digest when main moves, and automerge after Selkie's CI passes",
       "matchDepNames": ["droidc"],
-      "matchDatasources": ["git-refs"],
+      "matchDatasources": ["docker"],
       "minimumReleaseAge": null,
       "automerge": true,
       "commitMessageTopic": "droidc",

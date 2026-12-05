@@ -22,61 +22,64 @@ concurrency:
 
 jobs:
   droidc:
-    name: Build droidc (bionic + static musl) and the compositor
+    name: Fetch droidc and build the compositor
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Read droidc ref
-        id: ref
-        run: echo "ref=$(tr -d '[:space:]' < droidc.ref)" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          repository: keplersj/droidc
-          ref: ${{ steps.ref.outputs.ref }}
-          path: droidc-src
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          targets: aarch64-unknown-linux-musl,x86_64-unknown-linux-musl,aarch64-linux-android,x86_64-linux-android,aarch64-unknown-linux-gnu,x86_64-unknown-linux-gnu
+          targets: aarch64-linux-android,x86_64-linux-android
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         id: droidc-cache
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            droidc-src/target
             native/selkie-compositor/target
-          key: droidc-${{ runner.os }}-${{ hashFiles('droidc-src/Cargo.lock', 'native/selkie-compositor/Cargo.lock') }}-v3
-          restore-keys: droidc-${{ runner.os }}-
+          key: compositor-${{ runner.os }}-${{ hashFiles('native/selkie-compositor/Cargo.lock') }}-v1
+          restore-keys: compositor-${{ runner.os }}-
       - name: Install NDK r27c
         run: |
           curl -fsSL -o ndk.zip https://dl.google.com/android/repository/android-ndk-r27c-linux.zip
           unzip -q ndk.zip -d "$RUNNER_TEMP"
           echo "ANDROID_NDK_HOME=$RUNNER_TEMP/android-ndk-r27c" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_ROOT=$RUNNER_TEMP/android-ndk-r27c" >> "$GITHUB_ENV"
-      - name: Install zig, cargo-zigbuild, cargo-ndk
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+      - uses: oras-project/setup-oras@8d34698a59f5ffe24821f0b48ab62a3de8b64b20 # v1.2.3
+        with:
+          version: 1.2.3
+      - uses: sigstore/cosign-installer@d7543c93d881b35a8faa02e8e3605f69b7a1ce62 # v3.10.0
+        with:
+          cosign-release: v2.4.3
+      - name: Verify and pull the signed droidc engine
         run: |
-          pip install ziglang
-          cargo install cargo-zigbuild --locked
-          cargo install cargo-ndk --locked
-      - name: Build static musl (guest) binaries
-        working-directory: droidc-src
-        run: |
-          # If droidc's README documents different commands, prefer those.
-          cargo zigbuild --release --bin droidc --target aarch64-unknown-linux-musl
-          cargo zigbuild --release --bin droidc --target x86_64-unknown-linux-musl
-      - name: "Build the guest shims (Rust, glibc: cgroup shim for systemd --user, network-interface and USB shims)"
-        working-directory: droidc-src
-        run: |
-          # The guest is glibc, so this is not built against bionic or musl; glibc 2.28 is the floor.
-          for arch in aarch64 x86_64; do
+          set -euo pipefail
+          digest=$(tr -d '[:space:]' < droidc.digest)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          image="ghcr.io/droidc-dev/droidc-engine@$digest"
+          cosign verify --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity-regexp '^https://github\.com/droidc-dev/droidc/\.github/workflows/release\.yml@refs/(heads/main|tags/v[^/]+)$' \
+            "$image" > /dev/null
+          oras manifest fetch "$image" > "$RUNNER_TEMP/droidc-index.json"
+          echo "${digest#sha256:}  $RUNNER_TEMP/droidc-index.json" | sha256sum --check
+          mkdir -p out/arm64-v8a out/x86_64
+          jq -er '.annotations["org.opencontainers.image.revision"] | select(test("^[0-9a-f]{40}$"))' \
+            "$RUNNER_TEMP/droidc-index.json" > out/DROIDC_COMMIT
+          oras pull --platform android/arm64 --output out/arm64-v8a "$image"
+          oras pull --platform android/amd64 --output out/x86_64 "$image"
+          for abi in arm64-v8a x86_64; do
+            for lib in droidc droidc-guest cgshim ifshim usbshim; do
+              test -s "out/$abi/lib$lib.so"
+            done
             for shim in cgshim ifshim usbshim; do
-              cargo zigbuild --release --target $arch-unknown-linux-gnu.2.28 -p $shim
-              ! objdump -T target/$arch-unknown-linux-gnu/release/lib$shim.so | grep -E 'GLIBC_2\.(29|[3-9][0-9])'
+              "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objdump" -T \
+                "out/$abi/lib$shim.so" > "$RUNNER_TEMP/shim-symbols"
+              if grep -E 'GLIBC_2\.(29|[3-9][0-9])' "$RUNNER_TEMP/shim-symbols"; then
+                exit 1
+              fi
             done
           done
-      - name: Build Android (bionic) binaries
-        working-directory: droidc-src
-        run: cargo ndk --platform 29 -t arm64-v8a -t x86_64 build --release --bin droidc
       - name: Test the compositor (Linux, real Wayland client)
         working-directory: native/selkie-compositor
         run: cargo test --release
@@ -85,21 +88,9 @@ jobs:
         run: cargo ndk --platform 29 -t arm64-v8a -t x86_64 build --release --lib
       - name: Stage
         run: |
-          mkdir -p out/arm64-v8a out/x86_64
           cp native/selkie-compositor/target/aarch64-linux-android/release/libselkie_compositor.so out/arm64-v8a/
           cp native/selkie-compositor/target/x86_64-linux-android/release/libselkie_compositor.so out/x86_64/
-          cp droidc-src/target/aarch64-linux-android/release/droidc out/arm64-v8a/libdroidc.so
-          cp droidc-src/target/x86_64-linux-android/release/droidc out/x86_64/libdroidc.so
-          cp droidc-src/target/aarch64-unknown-linux-musl/release/droidc out/arm64-v8a/libdroidc-guest.so
-          cp droidc-src/target/x86_64-unknown-linux-musl/release/droidc out/x86_64/libdroidc-guest.so
           file out/*/*.so
-          cp droidc-src/target/aarch64-unknown-linux-gnu/release/libcgshim.so out/arm64-v8a/libcgshim.so
-          cp droidc-src/target/x86_64-unknown-linux-gnu/release/libcgshim.so out/x86_64/libcgshim.so
-          cp droidc-src/target/aarch64-unknown-linux-gnu/release/libifshim.so out/arm64-v8a/libifshim.so
-          cp droidc-src/target/x86_64-unknown-linux-gnu/release/libifshim.so out/x86_64/libifshim.so
-          cp droidc-src/target/aarch64-unknown-linux-gnu/release/libusbshim.so out/arm64-v8a/libusbshim.so
-          cp droidc-src/target/x86_64-unknown-linux-gnu/release/libusbshim.so out/x86_64/libusbshim.so
-          echo "$(git -C droidc-src rev-parse HEAD)" > out/DROIDC_COMMIT
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: droidc-android
@@ -110,7 +101,6 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            droidc-src/target
             native/selkie-compositor/target
           key: ${{ steps.droidc-cache.outputs.cache-primary-key }}
 
@@ -468,7 +458,7 @@ jobs:
             echo "Rolling build of \`main\`, replaced on every push that passes CI (unit tests and emulator E2E)."
             echo
             echo "- Commit: [\`${SHA::7}\`](https://github.com/${GITHUB_REPOSITORY}/commit/${SHA}): $(git log -1 --format=%s)"
-            echo "- droidc: \`$(tr -d '[:space:]' < droidc.ref | cut -c1-7)\` (see \`DROIDC_COMMIT.txt\`)"
+            echo "- droidc: \`$(cut -c1-7 droidc/DROIDC_COMMIT)\` (see \`DROIDC_COMMIT.txt\`); artifact \`$(cat droidc.digest)\`"
             echo
             echo "Not a versioned release. Install \`selkie-latest.apk\` (arm64-v8a + x86_64), signed with the public MVP test key (\`keystore/selkie-mvp.jks\`; for testing only)."
             echo "\`selkie-watch-latest.apk\` is the Wear OS remote, signed with the same key. Install it on a watch paired with the phone (it needs Google Play services on both)."
