@@ -23,7 +23,11 @@ class ProotCommandBuilderTest {
             "/system/bin/sh", "-c", "umask 022; exec \"\$@\"", "sh",
             "/lib/libproot.so", "--kill-on-exit", "--link2symlink", "-i", "10234:10234",
             "-r", "/files/droidc/current/rootfs", "-w", "/root",
-            "-b", "/dev:/dev", "-b", "/proc:/proc", "-b", "/sys:/sys",
+            "-b", "/files/guest/dev:/dev",
+            "-b", "/dev/null:/dev/null", "-b", "/dev/zero:/dev/zero",
+            "-b", "/dev/random:/dev/random", "-b", "/dev/urandom:/dev/urandom",
+            "-b", "/dev/tty:/dev/tty", "-b", "/dev/ptmx:/dev/ptmx", "-b", "/dev/pts:/dev/pts",
+            "-b", "/proc:/proc", "-b", "/sys:/sys",
             "-b", "/lib/libdroidc-guest.so:/usr/bin/droidc",
             "-b", "/lib/libcgshim.so:/usr/lib/droidc/cgshim.so",
             "-b", "/lib/libifshim.so:/usr/lib/droidc/ifshim.so",
@@ -75,9 +79,41 @@ class ProotCommandBuilderTest {
     }
 
     @Test fun rootModeOpensTheRealUsbNodes() {
-        val args = ProotCommandBuilder(TestEnv.env(), spec).prootArgs(rootMode = true)
-        assertFalse(args.any { it.endsWith(":/dev/bus/usb") || it.endsWith(":/sys/bus/usb/devices") })
-        assertTrue("/lib/libusbshim.so:/usr/lib/droidc/usbshim.so" in args)
+        val usb = Files.createTempDirectory("selkie-host-usb").toFile()
+        try {
+            val args = ProotCommandBuilder(TestEnv.env(), spec, hostUsbDir = usb).prootArgs(rootMode = true)
+            assertTrue("${usb.path}:/dev/bus/usb" in args)
+            assertFalse(args.any { it.startsWith("/files/usb/") })
+            assertTrue("/files/guest/dev:/dev" in args)
+            assertFalse("/dev:/dev" in args)
+            assertTrue("/lib/libusbshim.so:/usr/lib/droidc/usbshim.so" in args)
+            val withoutUsb = ProotCommandBuilder(TestEnv.env(), spec, hostUsbDir = File(usb, "absent"))
+            assertFalse(withoutUsb.prootArgs(rootMode = true).any { it.endsWith(":/dev/bus/usb") })
+        } finally { usb.deleteRecursively() }
+    }
+
+    @Test fun guestDeviceTreeContainsOnlyBindTargetsAndStandardFdLinks() {
+        val dir = Files.createTempDirectory("selkie-dev").toFile()
+        try {
+            val env = TestEnv.env().copy(filesDir = File(dir, "files"), cacheDir = File(dir, "cache"))
+                .forContainer("work")
+            val dev = File(env.filesDir, "c/work/dev")
+            repeat(2) {
+                GuestFiles.prepare(env, spec, readable = { true }, uptimeSeconds = 1.0, cpus = 1, chmod = { _, _ -> })
+            }
+            val nodes = setOf("null", "zero", "random", "urandom", "tty", "ptmx")
+            val dirs = setOf("pts", "shm", "bus")
+            val links = mapOf("fd" to "/proc/self/fd", "stdin" to "/proc/self/fd/0",
+                "stdout" to "/proc/self/fd/1", "stderr" to "/proc/self/fd/2")
+            assertEquals(nodes + dirs + links.keys, dev.list()!!.toSet())
+            assertTrue(nodes.all { File(dev, it).isFile })
+            assertTrue(dirs.all { File(dev, it).isDirectory })
+            assertTrue(File(dev, "bus/usb").isDirectory)
+            for ((name, target) in links) {
+                assertEquals(target, Files.readSymbolicLink(File(dev, name).toPath()).toString())
+            }
+            assertTrue("${dev.path}:/dev" in ProotCommandBuilder(env, spec).prootArgs())
+        } finally { dir.deleteRecursively() }
     }
 
     @Test fun anAppRunsOnItsOwnInTheCompositor() {
@@ -123,6 +159,15 @@ class ProotCommandBuilderTest {
         // Selkie asks the person before each root command; only tests run it without asking.
         assertEquals("1", server.env["DROIDC_SPAWNER_ASK"])
         assertNull(b.spawnServer(ask = false).env["DROIDC_SPAWNER_ASK"])
+    }
+
+    @Test fun downloadedSpawnServerUsesLinkerAndLauncherEnvironment() {
+        val env = TestEnv.env().copy(engineDir = File("/files/engines/sha256-example"))
+        val inv = ProotCommandBuilder(env, spec).spawnServer()
+        assertEquals(listOf("/system/bin/linker64", "/files/engines/sha256-example/libdroidc.so", "spawn-server"),
+            inv.argv.drop(4).take(3))
+        assertEquals("/files/engines/sha256-example/libdroidc.so", inv.env["DROIDC_SELF"])
+        assertEquals("/system/bin/linker64", inv.env["DROIDC_LAUNCHER"])
     }
 
     @Test fun noShimsNoSpawner() {

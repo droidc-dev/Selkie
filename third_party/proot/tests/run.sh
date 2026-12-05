@@ -24,7 +24,10 @@
 #     allows netlink, so proot passes it through); the outputs must match.
 #     With Go and iproute2 on the machine, also Go's net.Interfaces() from a
 #     static binary and `ip addr`.
-#  6. Hostname from raw uname and libc gethostname, with and without a
+#  6. link2symlink stat: compare link counts and device/inode identity across
+#     stat variants, including statx, file descriptors and the ENOSYS fallback,
+#     and a tar roundtrip.
+#  7. Hostname from raw uname and libc gethostname, with and without a
 #     configured name. Other uname fields must match the host.
 set -euo pipefail
 OUT=$(cd "${1:?usage: $0 <outdir> [rootfs]}" && pwd)
@@ -64,6 +67,12 @@ echo "== hostname (native)"
 host_name=$(uname -n)
 "$WORK/hostname" "$host_name" > "$WORK/uts.native" || rc=1
 
+echo "== link2symlink stat (native)"
+"$CC" -static -O2 -Wall -Wextra -Werror -o "$WORK/link2symlink-stat" "$HERE/link2symlink-stat.c"
+if "$WORK/link2symlink-stat" --null-probe; then export SELKIE_STATX_NULL_SUPPORTED=1; fi
+mkdir "$WORK/stat-native"
+"$WORK/link2symlink-stat" "$WORK/stat-native" || rc=1
+
 # Interface order within a dump, and IPv6 addresses within a link, may differ: compare sorted.
 echo "== netlink (native)"
 "$CC" -static -O2 -Wall -Wextra -Werror -o "$WORK/netlink" "$HERE/netlink.c"
@@ -83,6 +92,8 @@ for mode in plain l2s l2s-dir android; do
   mkdir -p "$R/proc" "$R/tmp/s"
   cp "$WORK/openat2-resolve" "$R/"
   cp "$WORK/proc-root" "$R/"
+  cp "$WORK/link2symlink-stat" "$R/"
+  mkdir "$R/tmp/stat"
   args=(-w / -r "$R" -b /proc)
   run=("$PROOT")
   case $mode in
@@ -95,6 +106,9 @@ for mode in plain l2s l2s-dir android; do
   echo "== proc-root (proot, $mode)"
   PROOT_L2S_DIR=$([[ $mode == l2s-dir ]] && echo "$WORK/l2s") \
     "${run[@]}" "${args[@]}" /proc-root || rc=1
+  echo "== link2symlink stat (proot, $mode)"
+  PROOT_L2S_DIR=$([[ $mode == l2s-dir ]] && echo "$WORK/l2s") \
+    "${run[@]}" "${args[@]}" /link2symlink-stat /tmp/stat || rc=1
   cp "$WORK/netlink" "$R/"
   echo "== netlink (proot, $mode, PROOT_NETLINK=emulate)"
   PROOT_NETLINK=emulate PROOT_L2S_DIR=$([[ $mode == l2s-dir ]] && echo "$WORK/l2s") \
@@ -110,6 +124,28 @@ PROOT_HOSTNAME=selkie "$PROOT" -i 1000:1000 -w / -r "$R" /hostname selkie \
   | diff -u "$WORK/uts.native" - || rc=1
 PROOT_NO_SECCOMP=1 PROOT_HOSTNAME=work "$PROOT" -0 -w / -r "$R" /hostname work \
   | diff -u "$WORK/uts.native" - || rc=1
+
+echo "== link2symlink stat (proot -i 1000:1000)"
+mkdir "$R/tmp/stat-id"
+"$PROOT" -i 1000:1000 --link2symlink -w / -r "$R" -b /proc \
+  /link2symlink-stat /tmp/stat-id || rc=1
+
+echo "== link2symlink stat (statx ENOSYS fallback)"
+mkdir "$R/tmp/stat-fallback"
+PROOT_NO_SECCOMP=1 "$WORK/android-seccomp" --statx-enosys "$PROOT" --link2symlink \
+  -w / -r "$R" -b /proc /link2symlink-stat /tmp/stat-fallback || rc=1
+
+echo "== link2symlink tar roundtrip"
+mkdir "$WORK/tar" "$WORK/tar-l2s"
+PROOT_L2S_DIR="$WORK/tar-l2s" "$PROOT" --link2symlink -r / -w "$WORK/tar" /bin/sh -ec '
+  mkdir source extracted
+  printf "hard link\n" > source/a
+  ln source/a source/b
+  tar -cf links.tar -C source .
+  tar -xf links.tar -C extracted
+  test "$(stat -c %h extracted/a)" = 2
+  test "$(stat -c %d:%i extracted/a)" = "$(stat -c %d:%i extracted/b)"
+' || rc=1
 
 echo "== netlink (proot -i 1000:1000 --link2symlink, PROOT_NETLINK=emulate)"
 PROOT_NETLINK=emulate "$PROOT" -i 1000:1000 --link2symlink -w / -r "$R" -b /proc /netlink \

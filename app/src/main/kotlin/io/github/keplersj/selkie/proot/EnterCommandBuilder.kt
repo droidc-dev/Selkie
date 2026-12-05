@@ -38,6 +38,7 @@ class EnterCommandBuilder(
     fun command(guestCmd: List<String>, pidFile: File): Invocation {
         val su = env.su ?: error("root mode needs su")
         val droidcEnv = linkedMapOf("HOME" to env.filesDir.path, "TMPDIR" to env.cacheDir.path, "PATH" to "/system/bin")
+            .apply { putAll(env.droidcLaunchEnv) }
         return Invocation(
             RootShell.su(su, enterArgs(guestCmd), droidcEnv, RootShell.pidToFile(pidFile) + "; umask 022"),
             RootShell.suEnv(env.filesDir) + mapOf("TERM" to (spec.env["TERM"] ?: "xterm-256color")),

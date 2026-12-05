@@ -50,6 +50,14 @@ DNS servers come from `ConnectivityManager` link properties because Android has 
 `DroidcClient` can also launch a downloaded engine when `EngineEnv.engineDir` is set. It prefixes
 the command with `/system/bin/linker64` and supplies `DROIDC_SELF` and `DROIDC_LAUNCHER` so droidc
 can re-exec itself. The app does not set this directory yet, and proot remains bundled.
+The artifact staging helper accepts only digest-pinned references, invokes the bundled engine's
+`artifact pull` with a previously nonexistent destination, checks the verified manifest's
+host-link protocol annotation and required files, makes the guest engine executable, and seals the
+staging directory before atomically publishing it under the digest. It does not activate the result.
+The returned annotations do not include a resolved digest, so a mutable tag cannot safely
+name an engine directory. The bundled droidc's default trust policy does not yet include a droidc
+engine publisher; without an applicable explicit policy, a pull fails closed. Production update
+discovery and activation remain dependent on the upstream publishing and trust-policy work.
 
 ## Containers
 
@@ -83,9 +91,18 @@ host paths that must resolve the same way for both.
 ## proot session
 
 `libproot.so --kill-on-exit --link2symlink -i <uid>:<gid> -r <rootfs> -w <cwd>` + binds
-(`/dev /proc /sys`, `libdroidc-guest.so:/usr/bin/droidc`, `libcgshim.so:/usr/lib/droidc/cgshim.so`, `libifshim.so:/usr/lib/droidc/ifshim.so`, `libusbshim.so:/usr/lib/droidc/usbshim.so`, writable tmp/run/shm, resolv.conf, the USB device trees, fake proc files, then the
+(`private /dev`, `/proc`, `/sys`, `libdroidc-guest.so:/usr/bin/droidc`, `libcgshim.so:/usr/lib/droidc/cgshim.so`, `libifshim.so:/usr/lib/droidc/ifshim.so`, `libusbshim.so:/usr/lib/droidc/usbshim.so`, writable tmp/run/shm, resolv.conf, the USB device trees, fake proc files, then the
 binds from `droidc shell-spec`). Environment is built from scratch (shell-spec env plus `PROOT_LOADER`,
 `PROOT_TMP_DIR`), so Android's own variables never leak into the guest. Root-only commands use `-0`.
+
+PRoot's `/dev` is backed by `filesDir/guest/dev` (or `filesDir/c/<name>/dev`). Selkie binds only
+`null`, `zero`, `random`, `urandom`, `tty`, `ptmx`, and `pts` from Android for core device access.
+`fd`, `stdin`, `stdout`, and `stderr` link into `/proc/self/fd`, and `/dev/shm` keeps its separate
+writable backing directory. `/dev/bus/usb` still uses the Android permission bridge in normal
+sessions; fake-root commands retain the direct USB bind, subject to Android's permissions.
+Other nodes, including `/dev/full` (denied to the Android app), `/dev/fuse`, and Android vendor
+devices, are not exposed in `/dev`. Native root mode (`droidc enter`) mounts its own `/dev`.
+
 `PROOT_L2S_DIR=filesDir/proot-l2s` keeps link2symlink's backing files outside guest directories.
 It is bound into every proot (including the fake-root spawner) at the same absolute path, so new
 and previously recorded hard-link targets remain readable without exposing the rest of `filesDir`.
@@ -116,8 +133,8 @@ proot of its own (`ProotCommandBuilder.userServices`: `droidc user-services --sy
 `DROIDC_USER_SERVICES_WAIT=10`. The first keeper's `--systemd` decides for the container, so terminals get the
 user manager too where the image has one.
 
-Before creating a container's first keeper, Selkie empties its disk-backed `/run`, `/tmp` and
-`/dev/shm`, then recreates the bind mount points (`/run/droidc`, private 0700
+Before creating a container's first keeper, Selkie empties its disk-backed `/run`, `/tmp`, `/dev`
+and `/dev/shm`, then recreates the device tree and bind mount points (`/run/droidc`, private 0700
 `/run/user/<uid>`, and 1777 `/tmp` and `/dev/shm`). Each cold container start is a new boot;
 this also clears leftovers after an app force-stop or device reboot, without relying on wall-clock
 timestamps or PID-based socket checks. Additional sessions and keeper restarts preserve runtime
@@ -173,7 +190,10 @@ Wear; notifications from other containers alert normally.
 Guest notifications use a channel group per container and default and urgent channels per app,
 named from its desktop entry where available. Unknown apps share an "Other Linux apps" pair;
 low-priority posts are silent on the default channel. Jobs use a low-importance "Running tasks"
-channel per container. Channel settings survive link restarts and are removed with the container.
+channel per container. The per-container "Terminal" channel is available for terminal notifications
+once they are implemented. Channel settings survive link restarts; app channels are removed when a
+successful app-list refresh no longer contains their desktop entry, and all channels are removed with
+the container. Hidden desktop entries still count as installed.
 Across containers, guest posts share a four-per-second token bucket; queued updates coalesce by key.
 After ten new notifications from one app in a rolling minute, further ones are represented by a
 per-app summary until they age out. At most 40 guest notifications (including summaries) are shown

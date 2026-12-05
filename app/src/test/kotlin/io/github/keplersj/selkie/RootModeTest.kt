@@ -104,6 +104,14 @@ class RootModeTest {
         assertEquals("/system/bin:/system/xbin", inv.env["PATH"])
     }
 
+    @Test fun downloadedEnterPassesLauncherEnvironment() {
+        val env = rootEnv.copy(engineDir = File("/files/engines/sha256-example"))
+        val script = EnterCommandBuilder(env, spec).interactiveShell(File("/cache/session.pid")).argv[2]
+        assertTrue(script, script.contains("DROIDC_SELF=/files/engines/sha256-example/libdroidc.so"))
+        assertTrue(script, script.contains("DROIDC_LAUNCHER=/system/bin/linker64"))
+        assertTrue(script, script.contains("/system/bin/linker64 /files/engines/sha256-example/libdroidc.so"))
+    }
+
     @Test fun killFromFileQuotesThePath() {
         val argv = RootShell.killFromFile("su", File("/cache/root sessions/a'b.pid"))
         assertEquals("[ -s '/cache/root sessions/a'\\''b.pid' ] && kill -TERM \"\$(cat '/cache/root sessions/a'\\''b.pid')\"; " +

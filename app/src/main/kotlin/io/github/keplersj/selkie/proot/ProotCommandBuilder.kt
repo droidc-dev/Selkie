@@ -19,7 +19,7 @@ internal fun guestCommand(argv: List<String>): List<String> =
  * Builds the proot command line for entering the current deployment. Pure: no I/O, so the exact
  * argv is unit-tested. [GuestFiles] creates the host files/dirs that the binds refer to.
  *
- * Android binds: /dev, /proc, /sys, libdroidc-guest.so -> /usr/bin/droidc, writable /tmp, /run, /dev/shm,
+ * A private /dev with selected host nodes, /proc, /sys, libdroidc-guest.so -> /usr/bin/droidc, writable /tmp, /run, /dev/shm,
  * generated resolv.conf, and fake /proc files for entries Android hides. Binds from
  * `droidc shell-spec` come after, so guest paths under /run (e.g. /run/droidc/root) land inside
  * the writable /run dir.
@@ -36,6 +36,7 @@ class ProotCommandBuilder(
     private val guestEnv: Map<String, String> = emptyMap(),
     /** Android's shared storage, where the container's settings put it ([io.github.keplersj.selkie.storage.SharedStorage]). */
     private val storage: List<Bind> = emptyList(),
+    private val hostUsbDir: File = File("/dev/bus/usb"),
 ) {
     fun prootArgs(rootMode: Boolean = false): List<String> = buildList {
         add(env.prootBin.path)
@@ -45,7 +46,8 @@ class ProotCommandBuilder(
         add("-r"); add(spec.rootfs)
         add("-w"); add(spec.cwd)
         fun bind(host: String, guest: String) { add("-b"); add("$host:$guest") }
-        bind("/dev", "/dev")
+        bind(env.guestDev.path, "/dev")
+        for (node in GuestFiles.deviceNodes + "pts") bind("/dev/$node", "/dev/$node")
         bind("/proc", "/proc")
         bind("/sys", "/sys")
         bind(env.droidcGuestBin.path, "/usr/bin/droidc")
@@ -59,8 +61,11 @@ class ProotCommandBuilder(
         // link2symlink records absolute targets here; they must also resolve through the guest root.
         bind(env.prootL2s.path, env.prootL2s.path)
         bind(resolvConf.path, "/etc/resolv.conf")
-        // The USB devices Android granted (UsbBridge). A root-mode guest opens the real nodes instead.
-        if (!rootMode) {
+        // The USB devices Android granted (UsbBridge). Preserve direct USB for fake-root commands.
+        if (rootMode) {
+            // Some Android devices have no usbfs tree; don't pass PRoot a missing bind source.
+            if (hostUsbDir.isDirectory) bind(hostUsbDir.path, "/dev/bus/usb")
+        } else {
             bind(env.usbDevDir.path, "/dev/bus/usb")
             bind(env.usbSysDir.path, "/sys/bus/usb/devices")
         }
@@ -177,14 +182,17 @@ class ProotCommandBuilder(
      * stdin, a channel the guest can't reach (see [io.github.keplersj.selkie.service.RootAskHost]).
      */
     fun spawnServer(ask: Boolean = true): Invocation = Invocation(
-        guestCommand(listOf(env.droidcBin.path, "spawn-server", "--socket", env.spawnerSocket, "--uid", env.uid.toString(),
+        guestCommand(env.droidcCommand + listOf("spawn-server", "--socket", env.spawnerSocket, "--uid", env.uid.toString(),
             "--") + prootArgs(rootMode = true)),
         linkedMapOf(
             "HOME" to env.filesDir.path, "TMPDIR" to env.cacheDir.path, "PATH" to "/system/bin",
             // The launcher it starts is proot, which needs these as every other proot does.
             "PROOT_LOADER" to env.prootLoader.path, "PROOT_TMP_DIR" to env.prootTmp.path,
             "PROOT_L2S_DIR" to env.prootL2s.path, "PROOT_HOSTNAME" to env.hostname,
-        ).apply { if (ask) put(SPAWNER_ASK_ENV, "1") },
+        ).apply {
+            putAll(env.droidcLaunchEnv)
+            if (ask) put(SPAWNER_ASK_ENV, "1")
+        },
     )
 
     /** The guest root the spawner's commands run in, for showing which program a root request names. */

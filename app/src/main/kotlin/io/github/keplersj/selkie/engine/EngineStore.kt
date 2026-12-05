@@ -18,8 +18,9 @@ class EngineStore(private val root: File) {
         return File(root, digest.replace(':', '-'))
     }
 
-    fun seal(digest: String) {
-        val dir = dirFor(digest).toPath()
+    fun seal(digest: String) = sealDirectory(dirFor(digest).toPath())
+
+    internal fun sealDirectory(dir: Path) {
         if (!Files.isDirectory(dir, NOFOLLOW_LINKS)) throw IOException("Not an engine directory: $dir")
         Files.walkFileTree(dir, object : SimpleFileVisitor<Path>() {
             override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {

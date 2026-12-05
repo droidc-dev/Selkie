@@ -50,23 +50,36 @@ class ImageCatalogTest {
     @Test fun pinnipedOsDroidcImagesArePublished() {
         val refs = ImageCatalog.tuned.filter { it.ready }.associate { it.name to it.ref }
         assertEquals(mapOf(
-            "Harbor" to "ghcr.io/pinniped-os/harbor:45-droidc",
-            "Monk" to "ghcr.io/pinniped-os/monk:45-droidc",
-            "Hooded" to "ghcr.io/pinniped-os/hooded:45-droidc",
+            "Harbor" to "ghcr.io/pinniped-os/harbor:fedora-droidc",
+            "Monk" to "ghcr.io/pinniped-os/monk:fedora-droidc",
+            "Hooded" to "ghcr.io/pinniped-os/hooded:fedora-droidc",
         ), refs)
     }
 
     @Test fun anUnpublishedVariantResolvesToNothing() {
         assertNull(ImageCatalog.resolve(ImageSelection.Tuned("Ringed"), ""))
-        assertEquals("ghcr.io/pinniped-os/hooded:45-droidc",
+        assertEquals("ghcr.io/pinniped-os/hooded:fedora-droidc",
             ImageCatalog.resolve(ImageSelection.Tuned("Hooded"), "")?.ref)
     }
 
     @Test fun selectionForCurrentImage() {
         assertEquals(ImageSelection.Known("centos"), ImageCatalog.selectionFor(Images.CENTOS, DeviceClass.Phone))
         assertEquals(ImageSelection.Custom, ImageCatalog.selectionFor("ghcr.io/example/x:1", DeviceClass.Phone))
-        assertEquals(ImageSelection.Tuned("Harbor"),
-            ImageCatalog.selectionFor("ghcr.io/pinniped-os/harbor:45-droidc", DeviceClass.Phone))
+        for (name in listOf("Harbor", "Monk", "Hooded")) {
+            val image = name.lowercase()
+            for (tag in listOf("fedora-droidc", "45-droidc")) {
+                val ref = "ghcr.io/pinniped-os/$image:$tag"
+                assertEquals(ImageSelection.Tuned(name), ImageCatalog.selectionFor(ref, DeviceClass.Phone))
+                assertEquals(name, imageTitle(ref))
+                assertEquals(name, imageTitle(ref, ImageCatalog.tuned))
+            }
+        }
+        for (ref in listOf("ghcr.io/pinniped-os/ringed:45-droidc", "ghcr.io/pinniped-os/monk:46-droidc",
+            "ghcr.io/example/monk:45-droidc", "ghcr.io/pinniped-os/monk:45")) {
+            assertEquals(ImageSelection.Custom, ImageCatalog.selectionFor(ref, DeviceClass.Phone))
+        }
+        assertEquals(ImageSelection.Custom, ImageCatalog.selectionFor(
+            "ghcr.io/pinniped-os/monk:45-droidc", DeviceClass.Phone, emptyList()))
     }
 
     @Test fun centosIsMarkedUnsigned() {
@@ -97,9 +110,9 @@ class ImageCatalogTest {
     }
 
     @Test fun pinnipedDroidcRefsFollowTheFactoryTagScheme() {
-        assertEquals("ghcr.io/pinniped-os/monk:45-droidc", PinnipedOs.droidcRef("monk"))
-        assertEquals("ghcr.io/pinniped-os/harbor:45-droidc", PinnipedOs.droidcRef("harbor"))
-        assertEquals("ghcr.io/pinniped-os/hooded:45-droidc", PinnipedOs.droidcRef("hooded"))
+        assertEquals("ghcr.io/pinniped-os/monk:fedora-droidc", PinnipedOs.droidcRef("monk"))
+        assertEquals("ghcr.io/pinniped-os/harbor:fedora-droidc", PinnipedOs.droidcRef("harbor"))
+        assertEquals("ghcr.io/pinniped-os/hooded:fedora-droidc", PinnipedOs.droidcRef("hooded"))
     }
 
     @Test fun publishedPinnipedOsImagesAreSigned() {

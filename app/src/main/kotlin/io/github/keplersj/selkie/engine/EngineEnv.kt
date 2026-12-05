@@ -114,6 +114,7 @@ data class EngineEnv(
     val guestTmp: File get() = File(guestBase, "tmp")
     val guestRun: File get() = File(guestBase, "run")
     val guestShm: File get() = File(guestBase, "shm")
+    val guestDev: File get() = File(guestBase, "dev")
     /**
      * Bound over the guest's /sys/fs/cgroup. Android's own cgroup2 mount there is read-only to an app,
      * so `systemd --user` fails with "Failed to create /init.scope control group"; a plain directory

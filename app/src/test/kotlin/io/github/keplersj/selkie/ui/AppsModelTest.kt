@@ -8,6 +8,7 @@ import io.github.keplersj.selkie.engine.SelkieJson
 import io.github.keplersj.selkie.engine.apps
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class AppsModelTest {
@@ -31,6 +32,15 @@ class AppsModelTest {
         assertEquals(listOf("text/plain"), a.mimeTypes)
         assertEquals("New Window", a.actions.single().name)
         assertEquals("no-display", l.hidden.single().reason)
+    }
+
+    @Test fun appListRequiresAnExplicitArray() {
+        assertEquals(emptyList<AppEntry>(), DroidcOutcome.Success(SelkieJson.parseToJsonElement("""{"apps":[]}""")).apps().apps)
+        listOf("{}", """{"apps":null}""", """{"apps":{}}""").forEach { json ->
+            assertThrows(IllegalArgumentException::class.java) {
+                DroidcOutcome.Success(SelkieJson.parseToJsonElement(json)).apps()
+            }
+        }
     }
 
     @Test fun filtersAreTheMainCategoriesMostUsedFirst() {
