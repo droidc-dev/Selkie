@@ -11,10 +11,12 @@ import io.github.keplersj.selkie.engine.AppEntry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import kotlin.math.hypot
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -53,6 +55,18 @@ class AppShortcutsTest {
         assertEquals("fedora · bluefin", info.shortLabel.toString())
         assertEquals("fedora · bluefin", info.longLabel.toString())
         assertEquals("fedora · bluefin", AppActivity.taskDescription(AppShortcuts.Target("fedora", editor.id, "bluefin")).label)
+    }
+
+    @Test fun shortcutBadgeAndItsRingFitInsideCircularAdaptiveIconSafeZone() {
+        for (size in listOf(108, 162, 216, 324, 432)) {
+            val bounds = AppShortcuts.badgeBounds(size)
+            val offsetX = bounds.centerX() - size / 2f
+            val offsetY = bounds.centerY() - size / 2f
+            val outerEdge = hypot(offsetX.toDouble(), offsetY.toDouble()) + bounds.width() / 2
+            val safeRadius = size * 33.0 / 108.0
+            assertTrue("badge extends outside safe zone at $size px: $outerEdge > $safeRadius",
+                outerEdge <= safeRadius)
+        }
     }
 
     @Test fun upgradeRefreshesExistingShortcutsWithoutChangingTheirTargets() {

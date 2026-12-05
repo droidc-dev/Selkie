@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
 import androidx.core.content.pm.ShortcutInfoCompat
@@ -99,6 +100,12 @@ object AppShortcuts {
             .build()
     }
 
+    internal fun badgeBounds(size: Int): RectF {
+        val center = size * 0.62f
+        val radius = size * 0.12f
+        return RectF(center - radius, center - radius, center + radius, center + radius)
+    }
+
     /**
      * An adaptive icon: the app's icon from the container's theme in the middle of a light square
      * (the launcher masks it to its own shape), or the app's initial when the theme has none.
@@ -125,7 +132,8 @@ object AppShortcuts {
             val y = size / 2f - (paint.descent() + paint.ascent()) / 2
             canvas.drawText(app.name.take(1).uppercase(), size / 2f, y, paint)
         }
-        branding.badge(context, canvas, size * 0.65f, size * 0.65f, size * 0.12f)
+        val badge = badgeBounds(size)
+        branding.badge(context, canvas, badge.centerX(), badge.centerY(), badge.width() / 2)
         return IconCompat.createWithAdaptiveBitmap(bmp)
     }
 }
