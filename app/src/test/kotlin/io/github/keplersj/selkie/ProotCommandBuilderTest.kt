@@ -30,6 +30,7 @@ class ProotCommandBuilderTest {
             "-b", "/lib/libusbshim.so:/usr/lib/droidc/usbshim.so",
             "-b", "/files/guest/cgroup:/sys/fs/cgroup",
             "-b", "/files/guest/tmp:/tmp", "-b", "/files/guest/run:/run", "-b", "/files/guest/shm:/dev/shm",
+            "-b", "/files/proot-l2s:/files/proot-l2s",
             "-b", "/files/guest/generated/resolv.conf:/etc/resolv.conf",
             "-b", "/files/usb/dev:/dev/bus/usb", "-b", "/files/usb/sys:/sys/bus/usb/devices",
             "-b", "/files/guest/generated/proc_stat:/proc/stat",
@@ -40,6 +41,19 @@ class ProotCommandBuilderTest {
         assertEquals("/files/proot-l2s", inv.env["PROOT_L2S_DIR"])
         assertEquals("/run/droidc/root", inv.env["DROIDC_ROOT"])
         assertEquals("selkie-10234-usb", inv.env["DROIDC_USB_SOCKET"])
+    }
+
+    @Test fun hardLinkStoreIsReachableAtItsRecordedPathInEveryLauncher() {
+        val env = TestEnv.env().copy(filesDir = File("/data/user/0/io.github.keplersj.selkie/files"))
+        for (container in listOf(env, env.forContainer("work"))) {
+            val b = ProotCommandBuilder(container, spec)
+            for (inv in listOf(b.command(listOf("/bin/true")), b.command(listOf("/bin/true"), rootMode = true), b.spawnServer())) {
+                val path = inv.env.getValue("PROOT_L2S_DIR")
+                assertEquals(env.prootL2s.path, path)
+                assertTrue("hard-link targets must resolve inside the guest",
+                    inv.argv.windowed(2).contains(listOf("-b", "$path:$path")))
+            }
+        }
     }
 
     @Test fun sharedStorageIsBoundAfterTheImagesBinds() {

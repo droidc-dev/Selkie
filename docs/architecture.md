@@ -86,6 +86,9 @@ host paths that must resolve the same way for both.
 (`/dev /proc /sys`, `libdroidc-guest.so:/usr/bin/droidc`, `libcgshim.so:/usr/lib/droidc/cgshim.so`, `libifshim.so:/usr/lib/droidc/ifshim.so`, `libusbshim.so:/usr/lib/droidc/usbshim.so`, writable tmp/run/shm, resolv.conf, the USB device trees, fake proc files, then the
 binds from `droidc shell-spec`). Environment is built from scratch (shell-spec env plus `PROOT_LOADER`,
 `PROOT_TMP_DIR`), so Android's own variables never leak into the guest. Root-only commands use `-0`.
+`PROOT_L2S_DIR=filesDir/proot-l2s` keeps link2symlink's backing files outside guest directories.
+It is bound into every proot (including the fake-root spawner) at the same absolute path, so new
+and previously recorded hard-link targets remain readable without exposing the rest of `filesDir`.
 `DROIDC_ROOT=/run/droidc/root` is bound inside the guest so `droidc status` works from the terminal.
 The shim is bound in so `droidc supervise --systemd auto|on` can run the image's real `systemd --user` on a fake
 cgroup tree.

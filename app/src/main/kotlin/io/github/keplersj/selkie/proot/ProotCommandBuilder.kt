@@ -56,6 +56,8 @@ class ProotCommandBuilder(
         bind(env.guestTmp.path, "/tmp")
         bind(env.guestRun.path, "/run")
         bind(env.guestShm.path, "/dev/shm")
+        // link2symlink records absolute targets here; they must also resolve through the guest root.
+        bind(env.prootL2s.path, env.prootL2s.path)
         bind(resolvConf.path, "/etc/resolv.conf")
         // The USB devices Android granted (UsbBridge). A root-mode guest opens the real nodes instead.
         if (!rootMode) {
