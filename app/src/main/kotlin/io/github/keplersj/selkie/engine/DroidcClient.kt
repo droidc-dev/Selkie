@@ -6,7 +6,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.concurrent.atomic.AtomicReference
+
+private val SHELL_SPEC = listOf("shell-spec")
 
 /** Keeps the last [capacity] lines for error display. */
 class RingBuffer(private val capacity: Int = 60) {
@@ -61,7 +64,12 @@ object DroidcArgs {
  * Runs droidc as a subprocess. stdout is NDJSON (parsed into [DroidcEvent]); stderr goes to
  * [EngineEnv.droidcLog] and its tail is exposed via [stderrTail] for error cards.
  */
-class DroidcClient(private val env: EngineEnv) {
+class DroidcClient internal constructor(
+    private val env: EngineEnv,
+    private val findUpdatedEmojiFont: () -> File?,
+) {
+    constructor(env: EngineEnv) : this(env, ::updatedAndroidEmojiFont)
+
     /** Whether mutating commands run as root (root mode with an su binary). */
     val useRoot: Boolean get() = env.useRoot
 
@@ -71,9 +79,14 @@ class DroidcClient(private val env: EngineEnv) {
     fun stderrTail(): String = tail.text()
 
     /** droidc's own environment (also what root mode passes through `env -i`). */
-    private fun droidcEnv(): Map<String, String> = linkedMapOf(
+    private fun droidcEnv(args: List<String>, asRoot: Boolean): Map<String, String> = linkedMapOf(
         "HOME" to env.filesDir.path, "TMPDIR" to env.cacheDir.path, "PATH" to "/system/bin",
-    ).apply { putAll(env.droidcLaunchEnv) }
+    ).apply {
+        putAll(env.droidcLaunchEnv)
+        if (!asRoot && !env.useRoot && args == SHELL_SPEC) {
+            findUpdatedEmojiFont()?.let { put("DROIDC_ANDROID_FONT", it.path) }
+        }
+    }
 
     /**
      * Streams events for `droidc --json <args>`; [asRoot] runs it through `su` (root mode).
@@ -91,9 +104,10 @@ class DroidcClient(private val env: EngineEnv) {
             close(); return@callbackFlow
         }
         val argv = DroidcArgs.global(env, json = true) + args
-        val pb = if (asRoot && su != null) ProcessBuilder(RootShell.su(su, argv, droidcEnv(), RootShell.PID_ON_STDOUT))
+        val commandEnv = droidcEnv(args, asRoot)
+        val pb = if (asRoot && su != null) ProcessBuilder(RootShell.su(su, argv, commandEnv, RootShell.PID_ON_STDOUT))
             .also { it.environment().apply { clear(); putAll(RootShell.suEnv(env.filesDir)) } }
-        else ProcessBuilder(argv).also { it.environment().apply { clear(); putAll(droidcEnv()) } }
+        else ProcessBuilder(argv).also { it.environment().apply { clear(); putAll(commandEnv) } }
         pb.redirectError(ProcessBuilder.Redirect.appendTo(env.droidcLog))
         val proc = try { pb.start() } catch (e: Exception) {
             trySend(DroidcEvent.Result(false, null, DroidcError(ErrorKind.INTERNAL,
@@ -158,7 +172,7 @@ class DroidcClient(private val env: EngineEnv) {
     private fun readLogTailSafe(): String = tail.text().ifBlank { readLogTail() }
 
     suspend fun status(): DroidcOutcome = run(listOf("status"))
-    suspend fun shellSpec(): DroidcOutcome = run(listOf("shell-spec"))
+    suspend fun shellSpec(): DroidcOutcome = run(SHELL_SPEC)
     suspend fun platform(): DroidcOutcome = run(listOf("platform"))
     /** The current deployment's applications, from its desktop entries (`droidc apps`). */
     suspend fun apps(): DroidcOutcome = run(listOf("apps"))

@@ -47,6 +47,12 @@ Command line: `libdroidc.so --root <filesDir>/droidc [--container <name>] --json
 (its tail is shown on error cards). Cancelling kills the process; droidc is crash-safe and recovers on its next run.
 DNS servers come from `ConnectivityManager` link properties because Android has no `/etc/resolv.conf` for a static binary.
 
+Before each proot session, Selkie requests a fresh `shell-spec`. It uses `SystemFonts.getAvailableFonts()`
+to find Android's updated `NotoColorEmoji.ttf` without listing `/data/fonts/files`, and passes a protected
+update to the host engine as `DROIDC_ANDROID_FONT`. With no eligible update, droidc uses `/system/fonts`
+alone. The engine only binds Android fonts for verified, non-insecure proot guests. Android may cache
+its font list for the lifetime of the app process, so an OS font update may require restarting Selkie.
+
 `DroidcClient` can also launch a downloaded engine when `EngineEnv.engineDir` is set. It prefixes
 the command with `/system/bin/linker64` and supplies `DROIDC_SELF` and `DROIDC_LAUNCHER` so droidc
 can re-exec itself. The app does not set this directory yet, and proot remains bundled.
