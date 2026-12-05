@@ -164,6 +164,7 @@ class SessionService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        io.github.keplersj.selkie.platform.AppShortcuts.migrateBranding(this)
         ensureChannel()
         operationNotifications?.clearInterrupted()
         val saved = prefs.getString(KEY_CONTAINER, null)?.takeIf { EngineEnv.isValidContainerName(it) }
@@ -1056,7 +1057,7 @@ class SessionService : Service() {
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         lateinit var m: GuestMedia
-        val bridge = MediaBridge(this, hostPath = { b.hostPath(it) }, send = { m.send(it) }, contentIntent = open,
+        val bridge = MediaBridge(this, env.container, hostPath = { b.hostPath(it) }, send = { m.send(it) }, contentIntent = open,
             actionIntent = { verb ->
                 PendingIntent.getService(this, 10 + io.github.keplersj.selkie.media.MediaMapping.VERBS.indexOf(verb),
                     Intent(this, SessionService::class.java).setAction(ACTION_MEDIA).putExtra(EXTRA_VERB, verb),

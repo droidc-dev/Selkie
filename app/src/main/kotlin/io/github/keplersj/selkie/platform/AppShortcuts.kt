@@ -63,6 +63,23 @@ object AppShortcuts {
         runCatching { ShortcutManagerCompat.pushDynamicShortcut(context, info(context, container, app)) }
     }
 
+    /** Replaces shortcuts published by older versions, including pinned shortcuts of other containers. */
+    @Synchronized
+    fun migrateBranding(context: Context) {
+        val prefs = context.getSharedPreferences("shortcut_branding", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("migrated", false)) return
+        runCatching {
+            val flags = ShortcutManagerCompat.FLAG_MATCH_DYNAMIC or ShortcutManagerCompat.FLAG_MATCH_PINNED
+            val shortcuts = ShortcutManagerCompat.getShortcuts(context, flags).mapNotNull { old ->
+                val target = target(old.intent) ?: return@mapNotNull null
+                if (old.id != id(target.container, target.app)) return@mapNotNull null
+                info(context, target.container, AppEntry(id = target.app, name = target.name))
+            }
+            if (shortcuts.isEmpty() || ShortcutManagerCompat.updateShortcuts(context, shortcuts))
+                prefs.edit().putBoolean("migrated", true).apply()
+        }
+    }
+
     /** Greys out a pinned shortcut whose app or container is gone (launchers can't remove pins). */
     fun disable(context: Context, target: Target, reason: String) {
         val id = id(target.container, target.app)
@@ -72,19 +89,21 @@ object AppShortcuts {
         }
     }
 
-    private fun info(context: Context, container: String, app: AppEntry): ShortcutInfoCompat =
-        ShortcutInfoCompat.Builder(context, id(container, app.id))
-            .setShortLabel(app.name)
-            .setLongLabel("${app.name} ($container)")
-            .setIcon(icon(context, app))
+    internal fun info(context: Context, container: String, app: AppEntry): ShortcutInfoCompat {
+        val branding = GuestBranding(container)
+        return ShortcutInfoCompat.Builder(context, id(container, app.id))
+            .setShortLabel(branding.label(app.name))
+            .setLongLabel(branding.label(app.name))
+            .setIcon(icon(context, app, branding))
             .setIntent(intent(context, container, app))
             .build()
+    }
 
     /**
      * An adaptive icon: the app's icon from the container's theme in the middle of a light square
      * (the launcher masks it to its own shape), or the app's initial when the theme has none.
      */
-    private fun icon(context: Context, app: AppEntry): IconCompat {
+    private fun icon(context: Context, app: AppEntry, branding: GuestBranding): IconCompat {
         val density = context.resources.displayMetrics.density
         val size = (108 * density).toInt()
         val inner = (56 * density).toInt()
@@ -106,6 +125,7 @@ object AppShortcuts {
             val y = size / 2f - (paint.descent() + paint.ascent()) / 2
             canvas.drawText(app.name.take(1).uppercase(), size / 2f, y, paint)
         }
+        branding.badge(context, canvas, size * 0.68f, size * 0.68f, size * 0.12f)
         return IconCompat.createWithAdaptiveBitmap(bmp)
     }
 }

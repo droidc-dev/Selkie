@@ -182,6 +182,11 @@ when the screen is left; Stop ends it.
 Guest notifications for a container are posted silently while its running desktop surface or selected terminal
 tab is on a resumed screen and the device is interactive. They remain in the notification shade and bridge to
 Wear; notifications from other containers alert normally.
+Guest shortcuts, app tasks in Recents, notifications (including redacted and burst summaries), and media
+controls use host-owned Selkie branding and a container-first label. Shortcut and media artwork is badged
+after drawing guest-provided images; media session display metadata also carries the container name. The
+full-screen guest surface itself is not overlaid. On upgrade, existing dynamic and pinned shortcuts are
+updated with a badged fallback icon; opening an app refreshes its shortcut with the guest's current icon.
 Guest notifications use a channel group per container and default and urgent channels per app,
 named from its desktop entry where available. Unknown apps share an "Other Linux apps" pair;
 low-priority posts are silent on the default channel. Jobs use a low-importance "Running tasks"

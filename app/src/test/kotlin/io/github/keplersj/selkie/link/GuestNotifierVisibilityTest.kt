@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.os.Looper
 import androidx.core.app.NotificationCompat
+import io.github.keplersj.selkie.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
@@ -17,6 +18,13 @@ import java.util.concurrent.TimeUnit
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [32])
 class GuestNotifierVisibilityTest {
+    @Test fun unscopedNotificationsAreNotPosted() {
+        val context = RuntimeEnvironment.getApplication()
+        val notifier = GuestNotifier(context)
+        notifier.show(GuestNotification("guest-controlled-key", "private"))
+        assertEquals(0, context.getSystemService(NotificationManager::class.java).activeNotifications.size)
+    }
+
     @Test fun summaryDismissalIntentsDoNotCollideOnHash() {
         val context = RuntimeEnvironment.getApplication()
         val manager = context.getSystemService(NotificationManager::class.java)
@@ -55,6 +63,9 @@ class GuestNotifierVisibilityTest {
             it.notification.extras.getCharSequence(Notification.EXTRA_TITLE) == "2 more from Mail"
         }.notification
         assertEquals(NotificationCompat.VISIBILITY_PRIVATE, summary.visibility)
+        assertEquals(R.drawable.ic_guest_notification, summary.smallIcon.resId)
+        assertEquals("bluefin", summary.extras.getCharSequence(Notification.EXTRA_SUB_TEXT))
+        assertEquals("bluefin", summary.publicVersion.extras.getCharSequence(Notification.EXTRA_SUB_TEXT))
         notifier.cancelContainer("bluefin")
         assertEquals(0, manager.activeNotifications.size)
     }
@@ -93,6 +104,10 @@ class GuestNotifierVisibilityTest {
         assertEquals("Hello", silent.extras.getCharSequence(Notification.EXTRA_TITLE))
         assertEquals(n.key, NotificationCompat.WearableExtender(silent).dismissalId)
         assertEquals("guest/bluefin/~other/urgent", silent.channelId)
+        assertEquals(R.drawable.ic_guest_notification, silent.smallIcon.resId)
+        assertEquals("bluefin", silent.extras.getCharSequence(Notification.EXTRA_SUB_TEXT))
+        assertEquals(R.drawable.ic_guest_notification, silent.publicVersion.smallIcon.resId)
+        assertEquals("bluefin", silent.publicVersion.extras.getCharSequence(Notification.EXTRA_SUB_TEXT))
 
         screenOn = false
         notifier.cancel(n.key)

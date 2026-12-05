@@ -21,6 +21,7 @@ import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import io.github.keplersj.selkie.MainActivity
 import io.github.keplersj.selkie.engine.AppEntry
+import io.github.keplersj.selkie.platform.GuestBranding
 import io.github.keplersj.selkie.service.SessionService
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -210,6 +211,7 @@ class GuestNotifier(private val context: Context, private val isVisible: (String
     @Synchronized
     fun show(n: GuestNotification) {
         if (!allowed()) return
+        if (GuestNotification.splitScopedKey(n.key)?.first.isNullOrBlank()) return
         limiter.show(n)
     }
 
@@ -220,11 +222,14 @@ class GuestNotifier(private val context: Context, private val isVisible: (String
             val identity = item.app.identity
             val channel = channels.channel(item.app.container, identity.removePrefix("id:").takeIf { identity.startsWith("id:") },
                 identity.removePrefix("name:").takeIf { identity.startsWith("name:") }, "normal", item.app.job)
-            val b = NotificationCompat.Builder(context, channel)
-                .setSmallIcon(android.R.drawable.stat_notify_chat)
+            val branding = GuestBranding(item.app.container)
+            val public = branding.notification(NotificationCompat.Builder(context, channel))
+                .setContentTitle("Desktop app")
+                .setContentText("New notifications")
+            val b = branding.notification(NotificationCompat.Builder(context, channel))
                 .setContentTitle("${item.count} more from ${item.app.name}")
-                .setSubText(item.app.container)
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(public.build())
                 .setOnlyAlertOnce(true)
                 .setSilent(true)
                 .setDeleteIntent(PendingIntent.getService(
@@ -251,17 +256,15 @@ class GuestNotifier(private val context: Context, private val isVisible: (String
         val dismissed = PendingIntent.getService(context, requestCode("dismissed", n.key),
             serviceIntent(ACTION_DISMISSED, n.key),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val container = GuestNotification.splitScopedKey(n.key)?.first.orEmpty()
+        val container = GuestNotification.splitScopedKey(n.key)?.first ?: return false
+        val branding = GuestBranding(container)
         val channel = channels.channel(container, n.appId, n.appName, n.priority, n.job)
-        val public = NotificationCompat.Builder(context, channel)
-            .setSmallIcon(android.R.drawable.stat_notify_chat)
+        val public = branding.notification(NotificationCompat.Builder(context, channel))
             .setContentTitle(n.source ?: "Desktop app")
-            .setSubText(container)
             .setContentText(if (n.job) "Running" else "New notification")
             .setContentIntent(tap)
         if (n.job) public.setProgress(100, n.progress ?: 0, n.progress == null)
-        val b = NotificationCompat.Builder(context, channel)
-            .setSmallIcon(android.R.drawable.stat_notify_chat)
+        val b = branding.notification(NotificationCompat.Builder(context, channel), n.source)
             .setContentTitle(n.title)
             .setContentIntent(tap)
             .setDeleteIntent(dismissed)
@@ -275,7 +278,6 @@ class GuestNotifier(private val context: Context, private val isVisible: (String
             val body = if (n.bodyMarkup) Html.fromHtml(n.body, Html.FROM_HTML_MODE_COMPACT).toString() else n.body
             b.setContentText(body).setStyle(NotificationCompat.BigTextStyle().bigText(body))
         }
-        b.setSubText(listOfNotNull(n.source, container.takeIf { it.isNotEmpty() }).joinToString(" · "))
         GuestNotification.androidCategory(n.category)?.let { b.setCategory(it) }
         b.setPriority(when (n.priority) {
             "low" -> NotificationCompat.PRIORITY_LOW
