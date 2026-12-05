@@ -520,13 +520,12 @@ class SessionService : Service() {
         val updater = engineUpdater ?: return
         if (engineUpdateJob?.isActive == true) return
         engineUpdateJob = scope.launch(Dispatchers.IO) {
-            android.util.Log.i(ENGINE_TAG, "activate: ${updater.activate { engineIdleOnMain() }}")
+            engineStep("activate") { updater.activate { engineIdleOnMain() } }
             val last = prefs.getLong(KEY_ENGINE_CHECK, 0L)
             if (System.currentTimeMillis() - last !in 0 until ENGINE_CHECK_INTERVAL_MS) {
-                val result = updater.check()
+                engineStep("check") { updater.check() }
                 prefs.edit().putLong(KEY_ENGINE_CHECK, System.currentTimeMillis()).apply()
-                android.util.Log.i(ENGINE_TAG, "check: $result")
-                android.util.Log.i(ENGINE_TAG, "activate: ${updater.activate { engineIdleOnMain() }}")
+                engineStep("activate") { updater.activate { engineIdleOnMain() } }
             }
         }
     }
@@ -535,11 +534,20 @@ class SessionService : Service() {
     private fun activateEngineIfIdle() {
         val updater = engineUpdater ?: return
         if (engineUpdateJob?.isActive == true) return
-        scope.launch(Dispatchers.IO) {
-            val r = updater.activate { engineIdleOnMain() }
+        scope.launch(Dispatchers.IO) { engineStep("activate") { updater.activate { engineIdleOnMain() } } }
+    }
+
+    /** Logs an update step's outcome; an unexpected error is logged too, never thrown into the service's scope. */
+    private suspend fun engineStep(name: String, step: suspend () -> Any) {
+        try {
+            val r = step()
             if (r !is io.github.keplersj.selkie.engine.EngineUpdater.Activation.NothingPending) {
-                android.util.Log.i(ENGINE_TAG, "activate: $r")
+                android.util.Log.i(ENGINE_TAG, "$name: $r")
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.w(ENGINE_TAG, "$name failed", e)
         }
     }
 
@@ -988,7 +996,13 @@ class SessionService : Service() {
         val container = env.container
         // A downloaded engine whose link never comes up, or speaks an unsupported protocol, is marked bad
         // by the digest it was started from; the bundled engine runs from the next start.
-        val onEngineFailure = env.engineDir?.let { dir -> { engineUpdater?.engineFailed(dir); Unit } }
+        val onEngineFailure = env.engineDir?.let { dir ->
+            {
+                android.util.Log.w(ENGINE_TAG, "downloaded engine ${dir.name} failed; the bundled engine runs from the next start")
+                runCatching { engineUpdater?.engineFailed(dir) }.onFailure { android.util.Log.w(ENGINE_TAG, "cannot mark engine bad", it) }
+                Unit
+            }
+        }
         val link = GuestLink(b.hostLink(), env.hostLinkLog, onEngineFailure) { m -> onLinkMessage(container, env.guestRun, m) }
             .apply { start() }
         scope.launch(Dispatchers.Main) {
