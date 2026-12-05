@@ -65,6 +65,8 @@ authentication, or manifest validation fails. It accepts stable `X.Y.Z` and `vX.
 not prereleases, build metadata, or the rolling `main` tag. Activation remains dependent on the
 upstream publishing and trust-policy work.
 About shows the version and source of the engine it queries; currently that is always the bundled copy.
+Builds expose `BuildConfig.ENGINE_UPDATES`, enabled by default and disabled with
+`-Pselkie.playBuild=true`. The update path is not yet wired to this flag.
 
 ## Containers
 
