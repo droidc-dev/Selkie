@@ -8,7 +8,9 @@ object GuestRepros {
         "d=\$(mktemp -d \"\$base/selkie-hardlinks.XXXXXX\"); trap 'rm -rf \"\$d\"' EXIT; " +
         "mkdir \"\$d/sub\"; printf 'hard-link-ok\\n' >\"\$d/a\"; ln \"\$d/a\" \"\$d/sub/b\"; " +
         "for f in \"\$d/a\" \"\$d/sub/b\"; do " +
+        "test \"\$(stat -c %h \"\$f\")\" = 2; " +
         "test \"\$(stat -L -c %s \"\$f\")\" = 13; test \"\$(cat \"\$f\")\" = hard-link-ok; done; " +
+        "test \"\$(stat -c %d:%i \"\$d/a\")\" = \"\$(stat -c %d:%i \"\$d/sub/b\")\"; " +
         "rm \"\$d/a\"; test \"\$(cat \"\$d/sub/b\")\" = hard-link-ok; rm -rf \"\$d\"; done; " +
         "echo HARD-LINKS-OK; " +
         "if command -v git >/dev/null; then " +
