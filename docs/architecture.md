@@ -42,6 +42,18 @@ fallback. Without matching zoneinfo, the image's existing `/etc/localtime` is le
 
 ## droidc contract
 
+CI verifies the keyless signature on the `ghcr.io/droidc-dev/droidc-engine` index pinned by
+`droidc.digest` against droidc's release workflow and GitHub's OIDC issuer, then pulls its Android
+arm64 and amd64 manifests with ORAS. The index supplies both droidc binaries and the three guest
+shims for each ABI. Renovate tracks the `main` tag's index digest and automerges updates once CI
+passes; CI always verifies and pulls by digest, never by tag. The source
+revision in `DROIDC_COMMIT` comes from the digest-checked index and is used in release assets and
+the About screen; local builds without it show `unknown`. Proot and
+the compositor are still built in Selkie CI. This changes packaging, not device execution.
+`droidc.digest` names the current pin. The first one is droidc's `sha-31821a3` index,
+`sha256:e5db456cfa02b86cd5e98f2a08cf96fe1c0dcd662de66f8aabb96d5e3fbb1613` (revision
+`31821a323b81ffa6eb859798b921022acd150bb4`).
+
 Command line: `libdroidc.so --root <filesDir>/droidc [--container <name>] --json [--dns a,b] <cmd>`. stdout lines are JSON with an
 `event` of `progress`, `log` or `result`; the last is always `result`. stderr goes to `cacheDir/droidc.log`
 (its tail is shown on error cards). Cancelling kills the process; droidc is crash-safe and recovers on its next run.
@@ -61,15 +73,17 @@ The artifact staging helper accepts only digest-pinned references, invokes the b
 host-link protocol annotation and required files, makes the guest engine executable, and seals the
 staging directory before atomically publishing it under the digest. It does not activate the result.
 The returned annotations do not include a resolved digest, so a mutable tag cannot safely
-name an engine directory. The bundled droidc's default trust policy does not yet include a droidc
-engine publisher; without an applicable explicit policy, a pull fails closed. `EngineRegistry`
+name an engine directory. The bundled droidc's built-in default trust policy accepts
+`ghcr.io/droidc-dev/droidc-engine` only when signed keylessly by droidc's `release.yml` on `main`
+(GitHub OIDC issuer); an edited `policy.json` is kept as is, and without an applicable policy a pull
+fails closed. `EngineRegistry`
 can independently discover the newest stable SemVer-tagged GHCR engine release and return its
 digest-pinned reference. It is not wired into the app. Registry metadata and digests are untrusted:
 callers must use signature verification and a publisher trust policy before using the artifact.
 Discovery is synchronous (call off the main thread), bounded, and fails closed if pagination,
 authentication, or manifest validation fails. It accepts stable `X.Y.Z` and `vX.Y.Z` tags only,
-not prereleases, build metadata, or the rolling `main` tag. Activation remains dependent on the
-upstream publishing and trust-policy work.
+not prereleases, build metadata, or the rolling `main` tag. Production update discovery and
+activation remain future work.
 About shows the version and source of the engine it queries; currently that is always the bundled copy.
 
 ## Containers

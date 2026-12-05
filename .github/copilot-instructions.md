@@ -3,7 +3,7 @@
 Selkie is the Android app (Kotlin, Jetpack Compose) that runs unmodified bootc container images
 under proot, without root. The engine is droidc (droidc-dev/droidc, Rust), which Selkie launches as
 a subprocess and talks to with newline-delimited JSON on stdout. droidc's `docs/design-mvp.md` is
-the contract for that CLI and its events; `droidc.ref` pins the droidc revision Selkie bundles.
+the contract for that CLI and its events; `droidc.digest` pins the signed OCI index Selkie bundles.
 
 Before you start, read `README.md` and the parts of `docs/` that cover the code you're changing
 (`docs/architecture.md` for the overall shape, `docs/ui-previews.md` for previews and screenshots,
@@ -17,8 +17,8 @@ Before you start, read `README.md` and the parts of `docs/` that cover the code 
 - `wear/` and `shared/watch/`: the Wear OS companion and the code it shares with the phone app.
 - `native/selkie-compositor/`: the Rust Wayland compositor that draws the guest desktop into a
   `SurfaceView`.
-- `third_party/bin/<abi>/`: native binaries Gradle copies into `jniLibs`. They are built in CI and
-  never committed.
+- `third_party/bin/<abi>/`: native binaries Gradle copies into `jniLibs`. CI pulls the signed droidc
+  engine and builds the other binaries; none are committed.
 
 ## Before you push
 
@@ -39,7 +39,7 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test
 ```
 
-CI (`.github/workflows/android.yml`) builds droidc at `droidc.ref`, builds the APKs, runs the unit
+CI (`.github/workflows/android.yml`) verifies and pulls droidc at `droidc.digest`, builds the APKs, runs the unit
 tests, Roborazzi, Kover coverage and the emulator E2E. `qa.yml` runs Android lint, the compositor's
 Rust checks, cargo-deny, actionlint and zizmor, and checks the PR title.
 
@@ -63,7 +63,7 @@ Rust checks, cargo-deny, actionlint and zizmor, and checks the PR title.
 - Before you start, check the open PRs for one that already fixes the same root cause or touches the
   same files, and say so in the PR if you overlap.
 - For a tracking issue (one that lists several pieces of work), write `Part of #N`, not `Fixes #N`.
-- Don't change `droidc.ref` unless the issue is about bumping droidc; pin PRs conflict with each
+- Don't change `droidc.digest` unless the issue is about bumping droidc; pin PRs conflict with each
   other and the newest one wins.
 - Keep the PR a draft until CI passes.
 - Main only changes through the merge queue, so leave merging to the maintainers.
