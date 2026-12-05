@@ -47,11 +47,11 @@
       "groupName": "github actions"
     },
     {
-      "description": "Update the droidc engine digest when main moves, and automerge after Selkie's CI passes",
+      "description": "Propose droidc engine digest updates for review, including possible main tag rollbacks",
       "matchDepNames": ["droidc"],
       "matchDatasources": ["docker"],
       "minimumReleaseAge": null,
-      "automerge": true,
+      "automerge": false,
       "commitMessageTopic": "droidc",
       "labels": ["droidc"]
     }

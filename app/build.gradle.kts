@@ -54,6 +54,7 @@ val stageNativeLibs by tasks.registering {
     group = "selkie"
     description = "Copies libdroidc.so/libproot.so/libproot-loader.so into jniLibs (fails if missing)."
     inputs.property("dir", nativeBinDir.path)
+    inputs.files(abis.flatMap { abi -> nativeLibs.map { lib -> File(nativeBinDir, "$abi/$lib") } })
     inputs.property("allowMissing", allowMissingNative)
     outputs.dir(jniLibsOut)
     doLast {
