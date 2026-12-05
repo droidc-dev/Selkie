@@ -179,6 +179,22 @@ session pauses while no Surface exists (activity in the background). Input arriv
 scaled onto the client. The session belongs to the foreground service, like terminals, and keeps running
 when the screen is left; Stop ends it.
 
+On phones, whole sessions fill the panel, including the cutout area; Android's system bars are
+transient and Selkie's controls remain overlaid. Nested `wayland` sessions use the exact surface
+pixel size rather than rounding it for Mutter. The host output reports Android's density as
+integer and fractional Wayland scales and its physical size from the display's x/y DPI. The
+output's density is refreshed from the view on surface and configuration changes. A nested
+shell gets a fullscreen configure in logical pixels (1080×2340 at 3× is 360×780), and all touch
+pointer IDs and coordinates reach it in surface-local logical pixels, honoring buffer scale or
+viewport destination. Tablets, desktops and GNOME's `screencast` scaling keep their existing behavior.
+
+Phosh still requires image/engine integration: phoc 0.57's nested Wayland backend does not adopt the
+host's advertised scale automatically. Its preferred `/etc/phosh/phoc.ini` needs an
+`[output:WL-1]` section with `scale = N` matching the session's `{scale}`, and must not pin a
+360×720 mode. Generating that configuration belongs to droidc/the image, not Selkie. Until then,
+host density reporting alone does not guarantee correct Phosh scaling; real-device keyboard and
+gesture QA remains necessary.
+
 Guest notifications for a container are posted silently while its running desktop surface or selected terminal
 tab is on a resumed screen and the device is interactive. They remain in the notification shade and bridge to
 Wear; notifications from other containers alert normally.

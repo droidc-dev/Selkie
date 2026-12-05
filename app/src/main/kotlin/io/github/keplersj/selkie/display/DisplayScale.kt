@@ -34,5 +34,9 @@ object DisplayScale {
     /** The Linux session size for a [width]x[height] view: each side rounded down to [SIZE_STEP]. */
     fun sessionSize(width: Int, height: Int): Pair<Int, Int> = step(width) to step(height)
 
+    /** Nested phone shells use the exact surface size; screencast sessions keep Mutter's rounding. */
+    fun phoneSession(formFactor: String, renderer: String?): Boolean =
+        formFactor == "phone" && renderer == "wayland"
+
     private fun step(v: Int) = if (v >= SIZE_STEP) v - v % SIZE_STEP else v
 }
