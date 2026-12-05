@@ -32,6 +32,7 @@ internal fun TerminalSettingsContent(
             SectionTitle("Text size", Modifier.padding(top = 8.dp))
             Text("$size sp")
             Slider(value = size.toFloat(), onValueChange = { onSize(it.roundToInt()) },
+                modifier = Modifier.semantics { contentDescription = "Terminal text size" },
                 valueRange = TerminalSettings.MIN_SIZE.toFloat()..TerminalSettings.MAX_SIZE.toFloat(),
                 steps = TerminalSettings.MAX_SIZE - TerminalSettings.MIN_SIZE - 1)
             MutedText("Pinch in the terminal to change the text size too.")
