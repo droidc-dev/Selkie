@@ -64,7 +64,9 @@ class ProotCommandBuilder(
             bind(env.usbDevDir.path, "/dev/bus/usb")
             bind(env.usbSysDir.path, "/sys/bus/usb/devices")
         }
-        for ((guest, host) in (fakeProc + overlays).toSortedMap()) bind(host.path, guest)
+        for ((guest, host) in (fakeProc + overlays).toSortedMap()) {
+            bind(host.path, if (guest == "/etc/ld.so.preload") "$guest!" else guest)
+        }
         for (b in spec.binds) bind(b.host, b.guest)
         for (b in storage) bind(b.host, b.guest)
         // sudo/su/pkexec: the guest droidc again, which asks the container's spawn-server for root.

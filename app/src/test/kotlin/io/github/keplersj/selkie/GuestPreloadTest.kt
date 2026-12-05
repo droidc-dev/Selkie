@@ -49,10 +49,18 @@ class GuestPreloadTest {
             assertEquals(content, GuestPreload.prepare(env, spec).getValue("/etc/ld.so.preload").readText())
             val b = ProotCommandBuilder(env, spec, overlay)
             for (inv in listOf(b.interactiveShell(), b.userServices(), b.command(listOf("/bin/true"), true), b.spawnServer())) {
-                assertTrue(inv.argv.windowed(2).contains(listOf("-b", "${file.path}:/etc/ld.so.preload")))
+                assertTrue(inv.argv.windowed(2).contains(listOf("-b", "${file.path}:/etc/ld.so.preload!")))
                 assertFalse(inv.env.keys.any { it.startsWith("LD_") })
             }
             assertFalse(file.readText().contains("cgshim"))
+            file.appendText("/guest-change.so\n")
+            assertEquals(file, GuestPreload.prepare(env, spec).getValue("/etc/ld.so.preload"))
+            assertTrue(file.readText().endsWith("/guest-change.so\n"))
+            image.writeText("/new-image.so\n")
+            val updated = GuestPreload.prepare(env, spec).getValue("/etc/ld.so.preload")
+            assertNotEquals(file, updated)
+            assertTrue(file.readText().endsWith("/guest-change.so\n"))
+            assertTrue(updated.readText().startsWith("/new-image.so\n"))
         } finally { dir.deleteRecursively() }
     }
 
@@ -78,6 +86,30 @@ class GuestPreloadTest {
             val output = GuestPreload.prepare(env, spec).getValue("/etc/ld.so.preload").readText()
             assertEquals(File(root, "etc/ld.so.preload").readText(), output)
             assertTrue(GuestPreload.prepare(env, spec.copy(env = mapOf("DROIDC_IFSHIM" to ""))).isEmpty())
+            Files.createSymbolicLink(File(root, "lib/ld-linux-x86-64.so.2").toPath(),
+                java.nio.file.Paths.get("ld-2.31.so"))
+            assertTrue(GuestPreload.prepare(env, spec).isNotEmpty())
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun imagePreloadSymlinkIsResolvedInsideGuest() {
+        val dir = Files.createTempDirectory("selkie-preload").toFile()
+        try {
+            val root = File(dir, "root").apply { mkdirs() }
+            shell(root, "/lib64/ld-linux-x86-64.so.2")
+            File(root, "etc").mkdirs()
+            File(root, "usr/lib").mkdirs()
+            File(root, "usr/lib/image-preload").writeText("/image.so\n")
+            Files.createSymbolicLink(File(root, "etc/ld.so.preload").toPath(),
+                java.nio.file.Paths.get("/usr/lib/image-preload"))
+            val libs = File(dir, "lib").apply { mkdirs() }
+            File(libs, "libifshim.so").writeText("")
+            val env = TestEnv.env().copy(nativeLibDir = libs, filesDir = File(dir, "files"))
+            val spec = ShellSpec(root.path, emptyList(), emptyMap(), "/")
+            val file = GuestPreload.prepare(env, spec).getValue("/etc/ld.so.preload")
+            assertTrue(file.readText().startsWith("/image.so\n"))
+            assertTrue(ProotCommandBuilder(env, spec, mapOf("/etc/ld.so.preload" to file))
+                .prootArgs().contains("${file.path}:/etc/ld.so.preload!"))
         } finally { dir.deleteRecursively() }
     }
 
