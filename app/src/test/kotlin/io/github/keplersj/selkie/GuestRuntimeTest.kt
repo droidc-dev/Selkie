@@ -62,6 +62,16 @@ class GuestRuntimeTest {
         assertTrue(files.all { it.readText() == "stale" })
     }
 
+    @Test fun cleanupRepairsReadOnlyAndUnreadableStaleDirectories() {
+        val env = env()
+        val files = stale(env)
+        for ((index, file) in files.withIndex()) {
+            Files.setAttribute(file.parentFile.toPath(), "unix:mode", if (index % 2 == 0) "500".toInt(8) else 0)
+        }
+        assertTrue(GuestRuntime.clearForBoot(env, servicesRunning = false, proc = temporary.newFolder("proc")))
+        assertTrue(files.none { it.exists() })
+    }
+
     @Test fun survivingOrExitingProotPreventsCleanupWithoutTrackedServices() {
         val env = env()
         val files = stale(env)

@@ -9,6 +9,7 @@ import java.nio.file.SimpleFileVisitor
 import java.nio.file.FileVisitResult
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.PosixFilePermissions
 
 /** Disk-backed equivalents of tmpfs, emptied only before a container's first process. */
 object GuestRuntime {
@@ -23,6 +24,19 @@ object GuestRuntime {
             if (!Files.exists(path, NOFOLLOW_LINKS)) continue
             // walkFileTree does not follow symlinks, including a replaced top-level mount point.
             Files.walkFileTree(path, object : SimpleFileVisitor<Path>() {
+                override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
+                    Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwx------"))
+                    return FileVisitResult.CONTINUE
+                }
+
+                override fun visitFileFailed(file: Path, exc: java.io.IOException): FileVisitResult {
+                    if (!Files.isDirectory(file, NOFOLLOW_LINKS)) throw exc
+                    // An unreadable directory fails before preVisitDirectory can repair it.
+                    Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rwx------"))
+                    Files.walkFileTree(file, this)
+                    return FileVisitResult.CONTINUE
+                }
+
                 override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
                     Files.delete(file)
                     return FileVisitResult.CONTINUE
