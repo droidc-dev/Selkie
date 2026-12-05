@@ -168,7 +168,10 @@ Wear; notifications from other containers alert normally.
 Guest notifications use a channel group per container and default and urgent channels per app,
 named from its desktop entry where available. Unknown apps share an "Other Linux apps" pair;
 low-priority posts are silent on the default channel. Jobs use a low-importance "Running tasks"
-channel per container. Channel settings survive link restarts and are removed with the container.
+channel per container. The per-container "Terminal" channel is available for terminal notifications
+once they are implemented. Channel settings survive link restarts; app channels are removed when a
+successful app-list refresh no longer contains their desktop entry, and all channels are removed with
+the container. Hidden desktop entries still count as installed.
 Across containers, guest posts share a four-per-second token bucket; queued updates coalesce by key.
 After ten new notifications from one app in a rolling minute, further ones are represented by a
 per-app summary until they age out. At most 40 guest notifications (including summaries) are shown

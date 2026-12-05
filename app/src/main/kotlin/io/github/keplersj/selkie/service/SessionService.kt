@@ -269,7 +269,7 @@ class SessionService : Service() {
                 val apps = withContext(Dispatchers.IO) { c.apps() }
                 if (_state.value.container != container) return@launch
                 val parsedApps = (apps as? DroidcOutcome.Success)?.let { runCatching { it.apps() } }
-                parsedApps?.getOrNull()?.let { guestNotifier.setApps(container, it.apps) }
+                parsedApps?.getOrNull()?.let { guestNotifier.setApps(container, it.apps, it.hidden.map { app -> app.id }) }
                 _state.update {
                     when (apps) {
                         is DroidcOutcome.Success -> parsedApps!!.fold(
@@ -1124,7 +1124,9 @@ class SessionService : Service() {
         }
         val apps = kotlinx.coroutines.runBlocking { client(env.container).apps() }
         (apps as? DroidcOutcome.Success)?.let { result ->
-            runCatching { result.apps() }.getOrNull()?.let { guestNotifier.setApps(env.container, it.apps) }
+            runCatching { result.apps() }.getOrNull()?.let {
+                guestNotifier.setApps(env.container, it.apps, it.hidden.map { app -> app.id })
+            }
         }
         synchronized(services) {
             val cur = services[env.container]

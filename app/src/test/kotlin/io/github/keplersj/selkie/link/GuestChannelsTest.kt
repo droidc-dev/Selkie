@@ -56,6 +56,54 @@ class GuestChannelsTest {
         assertEquals(Uri.parse("content://example/sound"), manager.getNotificationChannel(id).sound)
     }
 
+    @Test fun refreshRemovesOnlyUninstalledAppChannelsEvenAfterRestart() {
+        val removed = channels.channel("bluefin", "removed", null, "normal")
+        val kept = channels.channel("bluefin", "kept", null, "normal")
+        val hidden = channels.channel("bluefin", "hidden", null, "normal")
+        val other = channels.channel("bluefin", null, null, "normal")
+        val job = channels.channel("bluefin", null, null, "normal", job = true)
+        val terminal = channels.terminalChannel("bluefin")
+        val differentContainer = channels.channel("aurora", "removed", null, "normal")
+        manager.getNotificationChannel(kept).importance = NotificationManager.IMPORTANCE_LOW
+
+        GuestChannels(manager).setApps("bluefin", listOf(AppEntry("kept.desktop", "Kept")), listOf("hidden.desktop"))
+
+        assertNull(manager.getNotificationChannel(removed))
+        assertNull(manager.getNotificationChannel("$removed/urgent"))
+        assertEquals(NotificationManager.IMPORTANCE_LOW, manager.getNotificationChannel(kept).importance)
+        assertEquals("$kept/urgent", manager.getNotificationChannel("$kept/urgent").id)
+        assertEquals(hidden, manager.getNotificationChannel(hidden).id)
+        assertEquals("$hidden/urgent", manager.getNotificationChannel("$hidden/urgent").id)
+        assertEquals(other, manager.getNotificationChannel(other).id)
+        assertEquals(job, manager.getNotificationChannel(job).id)
+        assertEquals(terminal, manager.getNotificationChannel(terminal).id)
+        assertEquals(differentContainer, manager.getNotificationChannel(differentContainer).id)
+
+        channels.setApps("bluefin", emptyList())
+        assertNull(manager.getNotificationChannel(kept))
+        assertNull(manager.getNotificationChannel("$kept/urgent"))
+        assertEquals(other, manager.getNotificationChannel(other).id)
+        assertEquals(terminal, manager.getNotificationChannel(terminal).id)
+    }
+
+    @Test fun terminalChannelIsSeparateAndPreservesSettings() {
+        val id = channels.terminalChannel("bluefin")
+        val channel = manager.getNotificationChannel(id)
+        assertEquals("guest/bluefin/~terminal", id)
+        assertEquals("Terminal", channel.name.toString())
+        assertEquals("guest/bluefin", channel.group)
+        assertEquals(NotificationManager.IMPORTANCE_DEFAULT, channel.importance)
+        channel.importance = NotificationManager.IMPORTANCE_LOW
+        channel.setSound(Uri.parse("content://example/sound"), null)
+        assertEquals(id, channels.terminalChannel("bluefin"))
+        assertEquals(NotificationManager.IMPORTANCE_LOW, manager.getNotificationChannel(id).importance)
+        assertEquals(Uri.parse("content://example/sound"), manager.getNotificationChannel(id).sound)
+        assertNotEquals(id, channels.terminalChannel("aurora"))
+        assertEquals(GuestNotification.CHANNEL, channels.terminalChannel(""))
+        channels.removeContainer("bluefin")
+        assertNull(manager.getNotificationChannel(id))
+    }
+
     @Test fun lowPostsSilentlyAndJobsHaveTheirOwnChannel() {
         val notifier = GuestNotifier(context)
         notifier.show(GuestNotification(GuestNotification.scopedKey("bluefin", "1"), "Low", priority = "low"))
