@@ -1,0 +1,1860 @@
+Subject: [PATCH] netlink: answer NETLINK_ROUTE interface dumps where netlink is denied
+
+Android denies netlink to apps that target API 30 or later: binding a
+NETLINK_ROUTE socket and sending RTM_GETLINK fail with EACCES. glibc's
+getifaddrs(), if_nameindex(), Go's net.Interfaces() and iproute2 all
+read the interface list that way, so they fail inside the guest even
+though the SIOCGIFCONF and SIOCGIF* ioctls still work.
+
+Create NETLINK_ROUTE sockets as AF_UNIX datagram sockets, answer
+bind(), connect() and getsockname() on them as the kernel would, and
+answer RTM_GETLINK and RTM_GETADDR requests sent with sendto() or
+sendmsg() from the ioctls, /proc/net/dev and /proc/net/if_inet6. The
+answers are queued on the socket before the syscall returns, from a
+12-byte abstract address whose port ID bytes are zero, so callers that
+check the sender is the kernel accept them. Other requests get the
+kernel's errors. Notifications, other netlink families (sock_diag for
+ss), write() requests and 32-bit tracees are not covered.
+
+PROOT_NETLINK=emulate forces the emulation and PROOT_NETLINK=off turns
+it off; by default it is on only when the host denies netlink to PRoot.
+
+License: GPL-2.0-or-later
+---
+diff --git a/src/GNUmakefile b/src/GNUmakefile
+index 9603557..3f83ed6 100644
+--- a/src/GNUmakefile
++++ b/src/GNUmakefile
+@@ -77,6 +77,8 @@ OBJECTS += \
+ 	extension/fake_id0/fake_id0.o \
+ 	extension/hidden_files/hidden_files.o \
+ 	extension/mountinfo/mountinfo.o \
++	extension/netlink/netlink.o \
++	extension/netlink/rtnl.o \
+ 	extension/port_switch/port_switch.o \
+ 	extension/sysvipc/sysvipc.o \
+ 	extension/sysvipc/sysvipc_msg.o \
+diff --git a/src/cli/cli.c b/src/cli/cli.c
+index ec50712..5f814be 100644
+--- a/src/cli/cli.c
++++ b/src/cli/cli.c
+@@ -484,6 +484,9 @@ int main(int argc, char *const argv[])
+ 	if (NULL == getenv("PROOT_NO_MOUNTINFO"))
+ 		initialize_extension(tracee, mountinfo_callback, NULL);
+ 
++	/* Answer interface dumps where the host denies netlink.  */
++	initialize_extension(tracee, netlink_callback, getenv("PROOT_NETLINK"));
++
+ 	/* Start the first tracee.  */
+ 	status = launch_process(tracee, &argv[status]);
+ 	if (status < 0) {
+diff --git a/src/extension/extension.h b/src/extension/extension.h
+index 24409b9..fbe228f 100644
+--- a/src/extension/extension.h
++++ b/src/extension/extension.h
+@@ -207,5 +207,6 @@ extern int link2symlink_callback(Extension *extension, ExtensionEvent event, int
+ extern int fix_symlink_size_callback(Extension *extension, ExtensionEvent event, intptr_t d1, intptr_t d2);
+ extern int ashmem_memfd_callback(Extension *extension, ExtensionEvent event, intptr_t d1, intptr_t d2);
+ extern int mountinfo_callback(Extension *extension, ExtensionEvent event, intptr_t d1, intptr_t d2);
++extern int netlink_callback(Extension *extension, ExtensionEvent event, intptr_t d1, intptr_t d2);
+ 
+ #endif /* EXTENSION_H */
+diff --git a/src/extension/netlink/netlink.c b/src/extension/netlink/netlink.c
+new file mode 100644
+index 0000000..d68d579
+--- /dev/null
++++ b/src/extension/netlink/netlink.c
+@@ -0,0 +1,717 @@
++/* -*- c-set-style: "K&R"; c-basic-offset: 8 -*-
++ *
++ * This file is part of PRoot.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License as
++ * published by the Free Software Foundation; either version 2 of the
++ * License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA
++ * 02110-1301 USA.
++ */
++
++/* Emulation of NETLINK_ROUTE interface dumps for hosts that deny
++ * netlink to the tracees, like Android does to apps targeting API 30
++ * or later: bind(2) and RTM_GETLINK fail with EACCES, so glibc's
++ * getifaddrs(3), Go's net.Interfaces() and iproute2 can't list the
++ * interfaces.
++ *
++ * A NETLINK_ROUTE socket is created as an AF_UNIX datagram socket
++ * instead.  bind(2), connect(2) and getsockname(2) on it are answered
++ * here as the kernel would.  A request sent with sendto(2) or
++ * sendmsg(2) is answered from the SIOCGIFCONF and SIOCGIF* ioctls
++ * (see rtnl.c), and the answers are queued on the socket before the
++ * tracee returns from the syscall, so recv(2), recvmsg(2), read(2)
++ * and poll(2) work unchanged.  The answers come from a 12-byte
++ * abstract address whose port ID bytes are zero, so callers that
++ * check the sender is the kernel (glibc, iproute2) accept them.
++ *
++ * Not emulated: notifications (multicast groups), other netlink
++ * families such as NETLINK_SOCK_DIAG (ss(8)), requests written with
++ * write(2), and 32-bit tracees.
++ *
++ * PROOT_NETLINK=emulate turns this on, PROOT_NETLINK=off turns it
++ * off; by default it is on when the host denies netlink to PRoot
++ * itself.  */
++
++#include <errno.h>
++#include <stdio.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++#include <sys/socket.h>
++#include <sys/un.h>
++#include <linux/netlink.h>
++#include <linux/rtnetlink.h>
++#include <talloc.h>
++
++#include "extension/extension.h"
++#include "extension/netlink/rtnl.h"
++#include "path/path.h"
++#include "syscall/syscall.h"
++#include "syscall/sysnum.h"
++#include "tracee/tracee.h"
++#include "tracee/reg.h"
++#include "tracee/mem.h"
++#include "tracee/abi.h"
++#include "cli/note.h"
++
++#define MAX_SOCKETS 1024
++#define MAX_REQUEST (256 * 1024)
++#define MAX_IOVECS 1024
++
++/* At most this many datagrams per answer: an unconnected AF_UNIX
++ * datagram socket queues net.unix.max_dgram_qlen + 1 of them (11 by
++ * default) and the answers are sent without blocking.  */
++#define MAX_DATAGRAMS 8
++
++/* A NETLINK_ROUTE socket emulated by an AF_UNIX one, known by its
++ * inode so it survives dup(2), fork(2) and execve(2).  */
++typedef struct {
++	uint64_t inode;
++	uint64_t used;
++	uint32_t portid;
++	uint32_t groups;
++	bool unix_bound;
++} Socket;
++
++static Socket *sockets = NULL;
++static size_t nb_sockets = 0;
++static uint64_t clock_ = 0;
++static uint32_t next_portid = (uint32_t) -4096;
++
++typedef enum {
++	NONE = 0,
++	CREATE,		/* socket(2) rewritten: register the result.  */
++	RESULT,		/* Syscall avoided: set the result.  */
++	ANSWER,		/* Request read: send the answer.  */
++	BIND_ANSWER,	/* Same, once the tracee socket is bound.  */
++} Action;
++
++typedef struct {
++	Action action;
++	word_t result;
++	uint64_t inode;
++	struct rtnl_buf answer;
++} Config;
++
++static int config_destructor(Config *config)
++{
++	free(config->answer.data);
++	return 0;
++}
++
++static Config *new_config(Extension *extension)
++{
++	Config *config = talloc_zero(extension, Config);
++	if (config != NULL)
++		talloc_set_destructor(config, config_destructor);
++	return config;
++}
++
++static void reset(Config *config)
++{
++	free(config->answer.data);
++	memset(config, 0, sizeof(*config));
++}
++
++static Socket *find_socket(uint64_t inode)
++{
++	size_t i;
++
++	for (i = 0; i < nb_sockets; i++) {
++		if (sockets[i].inode == inode) {
++			sockets[i].used = ++clock_;
++			return &sockets[i];
++		}
++	}
++	return NULL;
++}
++
++static void add_socket(uint64_t inode)
++{
++	Socket *socket = NULL;
++	size_t i;
++
++	if (find_socket(inode) != NULL)
++		return;
++
++	if (nb_sockets < MAX_SOCKETS) {
++		Socket *new = realloc(sockets, (nb_sockets + 1) * sizeof(Socket));
++		if (new == NULL)
++			return;
++		sockets = new;
++		socket = &sockets[nb_sockets++];
++	}
++	else {
++		/* Forget the least recently used one; it was likely
++		 * closed long ago.  */
++		socket = &sockets[0];
++		for (i = 1; i < nb_sockets; i++) {
++			if (sockets[i].used < socket->used)
++				socket = &sockets[i];
++		}
++	}
++
++	memset(socket, 0, sizeof(*socket));
++	socket->inode = inode;
++	socket->used = ++clock_;
++}
++
++static uint64_t fd_inode(const Tracee *tracee, int fd)
++{
++	char path[PATH_MAX];
++	unsigned long long inode;
++	char end;
++
++	if (fd < 0 || readlink_proc_pid_fd(tracee->pid, fd, path) < 0)
++		return 0;
++	if (sscanf(path, "socket:[%llu%c", &inode, &end) != 2 || end != ']')
++		return 0;
++	return inode;
++}
++
++static Socket *fd_socket(const Tracee *tracee, Reg reg)
++{
++	if (nb_sockets == 0)
++		return NULL;
++	return find_socket(fd_inode(tracee, (int) peek_reg(tracee, CURRENT, reg)));
++}
++
++static uint32_t tgid(const Tracee *tracee)
++{
++	char path[32], line[64];
++	uint32_t result = (uint32_t) tracee->pid;
++	FILE *file;
++
++	snprintf(path, sizeof(path), "/proc/%d/status", tracee->pid);
++	file = fopen(path, "re");
++	if (file == NULL)
++		return result;
++
++	while (fgets(line, sizeof(line), file) != NULL) {
++		unsigned int value;
++		if (sscanf(line, "Tgid: %u", &value) == 1) {
++			result = value;
++			break;
++		}
++	}
++
++	fclose(file);
++	return result;
++}
++
++/* Give @socket a port ID the way netlink_autobind() does: the
++ * thread group ID first, then negative numbers.  */
++static void autobind(const Tracee *tracee, Socket *socket)
++{
++	uint32_t candidate;
++	size_t i;
++
++	if (socket->portid != 0)
++		return;
++
++	candidate = tgid(tracee);
++	for (i = 0; i < nb_sockets; i++) {
++		if (&sockets[i] != socket && sockets[i].portid == candidate) {
++			candidate = next_portid--;
++			i = (size_t) -1;
++		}
++	}
++	socket->portid = candidate;
++}
++
++/* The abstract address the tracee socket of @inode is bound to.  */
++static socklen_t hidden_address(struct sockaddr_un *address, uint64_t inode)
++{
++	int length;
++
++	memset(address, 0, sizeof(*address));
++	address->sun_family = AF_UNIX;
++	length = snprintf(address->sun_path + 1, sizeof(address->sun_path) - 1,
++			"proot-netlink-%d-%llu", getpid(), (unsigned long long) inode);
++	return (socklen_t) (offsetof(struct sockaddr_un, sun_path) + 1 + length);
++}
++
++/* Read a sockaddr_nl at @address (@length bytes) from the tracee.  */
++static int read_nladdr(const Tracee *tracee, struct sockaddr_nl *nladdr, word_t address, word_t length)
++{
++	if (length < sizeof(*nladdr))
++		return -EINVAL;
++	if (read_data(tracee, nladdr, address, sizeof(*nladdr)) < 0)
++		return -EFAULT;
++	return 0;
++}
++
++static int handle_socket(Tracee *tracee, Config *config)
++{
++	word_t domain = peek_reg(tracee, CURRENT, SYSARG_1);
++	word_t type = peek_reg(tracee, CURRENT, SYSARG_2);
++	word_t protocol = peek_reg(tracee, CURRENT, SYSARG_3);
++
++	if ((int) domain != AF_NETLINK || (int) protocol != NETLINK_ROUTE)
++		return 0;
++	if ((type & 0xf) != SOCK_RAW && (type & 0xf) != SOCK_DGRAM)
++		return 0;
++
++	poke_reg(tracee, SYSARG_1, AF_UNIX);
++	poke_reg(tracee, SYSARG_2, (type & ~(word_t) 0xf) | SOCK_DGRAM);
++	poke_reg(tracee, SYSARG_3, 0);
++
++	config->action = CREATE;
++	tracee->restart_how = PTRACE_SYSCALL;
++	return 0;
++}
++
++static int handle_bind(Tracee *tracee, Socket *socket)
++{
++	struct sockaddr_nl nladdr;
++	int status;
++
++	status = read_nladdr(tracee, &nladdr, peek_reg(tracee, CURRENT, SYSARG_2),
++			peek_reg(tracee, CURRENT, SYSARG_3));
++	if (status < 0)
++		return status;
++	if (nladdr.nl_family != AF_NETLINK)
++		return -EINVAL;
++
++	if (socket->portid != 0) {
++		if (nladdr.nl_pid != 0 && nladdr.nl_pid != socket->portid)
++			return -EINVAL;
++	}
++	else if (nladdr.nl_pid != 0)
++		socket->portid = nladdr.nl_pid;
++	else
++		autobind(tracee, socket);
++
++	socket->groups = nladdr.nl_groups;
++	return 0;
++}
++
++static int handle_connect(Tracee *tracee, Socket *socket)
++{
++	struct sockaddr_nl nladdr;
++	int status;
++
++	status = read_nladdr(tracee, &nladdr, peek_reg(tracee, CURRENT, SYSARG_2),
++			peek_reg(tracee, CURRENT, SYSARG_3));
++	if (status < 0)
++		return status;
++	if (nladdr.nl_family == AF_UNSPEC)
++		return 0;
++	if (nladdr.nl_family != AF_NETLINK)
++		return -EINVAL;
++	if (nladdr.nl_pid != 0 || nladdr.nl_groups != 0)
++		return -EPERM;
++
++	autobind(tracee, socket);
++	return 0;
++}
++
++static int handle_getsockname(Tracee *tracee, Socket *socket)
++{
++	word_t address = peek_reg(tracee, CURRENT, SYSARG_2);
++	word_t length_address = peek_reg(tracee, CURRENT, SYSARG_3);
++	struct sockaddr_nl nladdr;
++	uint32_t length;
++	int status;
++
++	status = read_data(tracee, &length, length_address, sizeof(length));
++	if (status < 0)
++		return -EFAULT;
++	if ((int32_t) length < 0)
++		return -EINVAL;
++
++	memset(&nladdr, 0, sizeof(nladdr));
++	nladdr.nl_family = AF_NETLINK;
++	nladdr.nl_pid = socket->portid;
++	nladdr.nl_groups = socket->groups;
++
++	if (length > sizeof(nladdr))
++		length = sizeof(nladdr);
++	if (length > 0 && write_data(tracee, address, &nladdr, length) < 0)
++		return -EFAULT;
++
++	length = sizeof(nladdr);
++	if (write_data(tracee, length_address, &length, sizeof(length)) < 0)
++		return -EFAULT;
++
++	return 0;
++}
++
++/* Copy the request of sendto(2) or sendmsg(2) into @request.  Returns
++ * its length or -errno.  */
++static ssize_t read_request(const Tracee *tracee, Sysnum sysnum, uint8_t **request)
++{
++	struct sockaddr_nl nladdr;
++	word_t name = 0, name_length = 0;
++	struct iovec *iovecs = NULL;
++	struct iovec single;
++	size_t nb_iovecs, total = 0, i;
++	int status;
++
++	if (sysnum == PR_sendto) {
++		single.iov_base = (void *) peek_reg(tracee, CURRENT, SYSARG_2);
++		single.iov_len = peek_reg(tracee, CURRENT, SYSARG_3);
++		iovecs = &single;
++		nb_iovecs = 1;
++		name = peek_reg(tracee, CURRENT, SYSARG_5);
++		name_length = peek_reg(tracee, CURRENT, SYSARG_6);
++	}
++	else {
++		struct msghdr message;
++
++		if (read_data(tracee, &message, peek_reg(tracee, CURRENT, SYSARG_2), sizeof(message)) < 0)
++			return -EFAULT;
++		if (message.msg_iovlen > MAX_IOVECS)
++			return -EMSGSIZE;
++
++		nb_iovecs = message.msg_iovlen;
++		name = (word_t) message.msg_name;
++		name_length = message.msg_namelen;
++		if (nb_iovecs > 0) {
++			iovecs = talloc_array(tracee->ctx, struct iovec, nb_iovecs);
++			if (iovecs == NULL)
++				return -ENOMEM;
++			if (read_data(tracee, iovecs, (word_t) message.msg_iov,
++					nb_iovecs * sizeof(struct iovec)) < 0)
++				return -EFAULT;
++		}
++	}
++
++	if (name != 0) {
++		status = read_nladdr(tracee, &nladdr, name, name_length);
++		if (status < 0)
++			return status;
++		if (nladdr.nl_family != AF_NETLINK)
++			return -EINVAL;
++		if (nladdr.nl_pid != 0 || nladdr.nl_groups != 0)
++			return -EPERM;
++	}
++
++	for (i = 0; i < nb_iovecs; i++) {
++		if (iovecs[i].iov_len > MAX_REQUEST || total + iovecs[i].iov_len > MAX_REQUEST)
++			return -EMSGSIZE;
++		total += iovecs[i].iov_len;
++	}
++
++	*request = talloc_size(tracee->ctx, total > 0 ? total : 1);
++	if (*request == NULL)
++		return -ENOMEM;
++
++	for (i = 0, total = 0; i < nb_iovecs; i++) {
++		if (iovecs[i].iov_len == 0)
++			continue;
++		if (read_data(tracee, *request + total, (word_t) iovecs[i].iov_base, iovecs[i].iov_len) < 0)
++			return -EFAULT;
++		total += iovecs[i].iov_len;
++	}
++
++	return (ssize_t) total;
++}
++
++static int handle_send(Tracee *tracee, Config *config, Socket *socket, Sysnum sysnum)
++{
++	struct rtnl_ifs ifs;
++	struct rtnl_ifs *ifs_pointer = NULL;
++	uint8_t *request = NULL;
++	ssize_t length;
++	int status;
++
++	length = read_request(tracee, sysnum, &request);
++	if (length < 0)
++		return (int) length;
++
++	autobind(tracee, socket);
++
++	if (rtnl_needs_ifs(request, (size_t) length)) {
++		status = rtnl_gather(&ifs);
++		if (status < 0)
++			return status;
++		ifs_pointer = &ifs;
++	}
++
++	memset(&config->answer, 0, sizeof(config->answer));
++	status = rtnl_answer(ifs_pointer, request, (size_t) length, socket->portid, &config->answer);
++	if (ifs_pointer != NULL)
++		rtnl_free(ifs_pointer);
++	if (status < 0) {
++		reset(config);
++		return status;
++	}
++
++	config->inode = socket->inode;
++	config->result = (word_t) length;
++	tracee->restart_how = PTRACE_SYSCALL;
++
++	/* Bind the tracee socket to a hidden address first, so the
++	 * answers have somewhere to go.  */
++	if (!socket->unix_bound) {
++		struct sockaddr_un address;
++		socklen_t address_length = hidden_address(&address, socket->inode);
++
++		status = set_sysarg_data(tracee, &address, address_length, SYSARG_2);
++		if (status < 0) {
++			reset(config);
++			return status;
++		}
++		poke_reg(tracee, SYSARG_3, address_length);
++		set_sysnum(tracee, PR_bind);
++		config->action = BIND_ANSWER;
++		return 1;
++	}
++
++	set_sysnum(tracee, PR_void);
++	config->action = ANSWER;
++	return 1;
++}
++
++/* Send @config->answer to the tracee socket.  Returns -errno or 0.  */
++static int send_answer(Config *config)
++{
++	struct sockaddr_un destination, source;
++	socklen_t destination_length = hidden_address(&destination, config->inode);
++	size_t offset, size, max = 4096, count;
++	unsigned int i, first;
++	int status = 0;
++	int fd;
++
++	/* Pack whole messages into few enough datagrams.  */
++	while (1) {
++		for (offset = 0, count = 0; offset < config->answer.len; offset += size, count++) {
++			size = rtnl_next_datagram(&config->answer, offset, max);
++			if (size == 0)
++				break;
++		}
++		if (count <= MAX_DATAGRAMS || max >= 128 * 1024)
++			break;
++		max *= 2;
++	}
++
++	fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
++	if (fd < 0)
++		return -ENOBUFS;
++
++	/* The source address is 12 bytes long, the size of a
++	 * sockaddr_nl, with zeroes where the port ID and the groups
++	 * are: it reads as the kernel's.  Only sun_path[1] is free.  */
++	memset(&source, 0, sizeof(source));
++	source.sun_family = AF_UNIX;
++	first = (unsigned int) getpid();
++	for (i = 0; i < 256; i++) {
++		source.sun_path[1] = (char) ((first + i) & 0xff);
++		status = bind(fd, (struct sockaddr *) &source, sizeof(struct sockaddr_nl));
++		if (status == 0 || errno != EADDRINUSE)
++			break;
++	}
++	if (status < 0) {
++		close(fd);
++		return -ENOBUFS;
++	}
++
++	for (offset = 0; offset < config->answer.len; offset += size) {
++		size = rtnl_next_datagram(&config->answer, offset, max);
++		if (size == 0)
++			break;
++
++		if (sendto(fd, config->answer.data + offset, size, MSG_DONTWAIT,
++				(struct sockaddr *) &destination, destination_length) < 0) {
++			status = -ENOBUFS;
++			break;
++		}
++	}
++
++	close(fd);
++	return status;
++}
++
++static int enter(Extension *extension, Tracee *tracee)
++{
++	Config *config = talloc_get_type_abort(extension->config, Config);
++	Sysnum sysnum = get_sysnum(tracee, ORIGINAL);
++	Socket *socket;
++	int status;
++
++	reset(config);
++
++	if (is_32on64_mode(tracee))
++		return 0;
++
++	if (sysnum == PR_socket)
++		return handle_socket(tracee, config);
++
++	socket = fd_socket(tracee, SYSARG_1);
++	if (socket == NULL)
++		return 0;
++
++	switch (sysnum) {
++	case PR_bind:
++		status = handle_bind(tracee, socket);
++		break;
++
++	case PR_connect:
++		status = handle_connect(tracee, socket);
++		break;
++
++	case PR_getsockname:
++		status = handle_getsockname(tracee, socket);
++		break;
++
++	case PR_sendto:
++	case PR_sendmsg:
++		status = handle_send(tracee, config, socket, sysnum);
++		if (status != 0 && status != -EFAULT && status != -EINVAL
++		    && status != -EPERM && status != -EMSGSIZE)
++			VERBOSE(tracee, 1, "netlink: can't answer a request: %s", strerror(-status));
++		if (status > 0)
++			return 1;
++		break;
++
++	default:
++		return 0;
++	}
++
++	set_sysnum(tracee, PR_void);
++	config->action = RESULT;
++	config->result = (word_t) status;
++	tracee->restart_how = PTRACE_SYSCALL;
++	return 1;
++}
++
++static int exit_(Extension *extension, Tracee *tracee)
++{
++	Config *config = talloc_get_type_abort(extension->config, Config);
++	word_t result = peek_reg(tracee, CURRENT, SYSARG_RESULT);
++	Socket *socket;
++	int status;
++
++	switch (config->action) {
++	case NONE:
++		return 0;
++
++	case CREATE:
++		if ((int) result >= 0) {
++			uint64_t inode = fd_inode(tracee, (int) result);
++			if (inode != 0)
++				add_socket(inode);
++		}
++		reset(config);
++		return 0;
++
++	case RESULT:
++		result = config->result;
++		break;
++
++	case BIND_ANSWER:
++		if ((int) result < 0) {
++			VERBOSE(tracee, 1, "netlink: can't bind a socket: %s", strerror(-(int) result));
++			result = (word_t) -ENOBUFS;
++			break;
++		}
++		socket = find_socket(config->inode);
++		if (socket != NULL)
++			socket->unix_bound = true;
++		/* Fall through.  */
++	case ANSWER:
++		status = send_answer(config);
++		if (status < 0)
++			VERBOSE(tracee, 1, "netlink: can't send an answer: %s", strerror(-status));
++		result = status < 0 ? (word_t) status : config->result;
++		break;
++	}
++
++	poke_reg(tracee, SYSARG_RESULT, result);
++	reset(config);
++	return 1;
++}
++
++/* Whether the host denies NETLINK_ROUTE dumps to PRoot itself.  */
++static bool netlink_denied(void)
++{
++	struct {
++		struct nlmsghdr header;
++		struct rtgenmsg message;
++	} request;
++	struct sockaddr_nl nladdr;
++	bool denied = true;
++	int fd;
++
++	fd = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_ROUTE);
++	if (fd < 0)
++		return true;
++
++	memset(&nladdr, 0, sizeof(nladdr));
++	nladdr.nl_family = AF_NETLINK;
++
++	memset(&request, 0, sizeof(request));
++	request.header.nlmsg_len = sizeof(request);
++	request.header.nlmsg_type = RTM_GETLINK;
++	request.header.nlmsg_flags = NLM_F_REQUEST | NLM_F_DUMP;
++	request.message.rtgen_family = AF_UNSPEC;
++
++	if (bind(fd, (struct sockaddr *) &nladdr, sizeof(nladdr)) == 0
++	    && sendto(fd, &request, sizeof(request), 0, (struct sockaddr *) &nladdr, sizeof(nladdr)) >= 0)
++		denied = false;
++
++	close(fd);
++	return denied;
++}
++
++static FilteredSysnum filtered_sysnums[] = {
++	{ PR_bind,		0 },
++	{ PR_connect,		0 },
++	{ PR_getsockname,	0 },
++	{ PR_sendmsg,		0 },
++	{ PR_sendto,		0 },
++	{ PR_socket,		0 },
++	FILTERED_SYSNUM_END,
++};
++
++int netlink_callback(Extension *extension, ExtensionEvent event, intptr_t data1, intptr_t data2 UNUSED)
++{
++	switch (event) {
++	case INITIALIZATION: {
++		const char *mode = (const char *) data1;
++
++		if (mode != NULL && strcmp(mode, "off") == 0)
++			return -1;
++		if ((mode == NULL || strcmp(mode, "emulate") != 0) && !netlink_denied())
++			return -1;
++
++		extension->config = new_config(extension);
++		if (extension->config == NULL)
++			return -1;
++
++		extension->filtered_sysnums = filtered_sysnums;
++		return 0;
++	}
++
++	case INHERIT_PARENT:
++		return 1;
++
++	case INHERIT_CHILD:
++		extension->config = new_config(extension);
++		if (extension->config == NULL)
++			return -1;
++		extension->filtered_sysnums = filtered_sysnums;
++		return 0;
++
++	case SYSCALL_ENTER_START:
++		return enter(extension, TRACEE(extension));
++
++	case SYSCALL_EXIT_START:
++		return exit_(extension, TRACEE(extension));
++
++	default:
++		return 0;
++	}
++}
+diff --git a/src/extension/netlink/rtnl.c b/src/extension/netlink/rtnl.c
+new file mode 100644
+index 0000000..0a5aeba
+--- /dev/null
++++ b/src/extension/netlink/rtnl.c
+@@ -0,0 +1,954 @@
++/* -*- c-set-style: "K&R"; c-basic-offset: 8 -*-
++ *
++ * This file is part of PRoot.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License as
++ * published by the Free Software Foundation; either version 2 of the
++ * License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA
++ * 02110-1301 USA.
++ */
++
++#include <errno.h>
++#include <fcntl.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++#include <sys/ioctl.h>
++#include <sys/socket.h>
++#include <net/if.h>
++#include <net/if_arp.h>
++#include <netinet/in.h>
++#include <linux/netlink.h>
++#include <linux/rtnetlink.h>
++#include <linux/if_addr.h>
++#include <linux/if_link.h>
++#include <linux/sockios.h>
++
++#include "extension/netlink/rtnl.h"
++
++#define RTNL_IFF_LOWER_UP 0x10000
++#define RTNL_OPER_UNKNOWN 0
++#define RTNL_OPER_DOWN 2
++#define RTNL_OPER_UP 6
++
++/* Scope bits of /proc/net/if_inet6 (IPV6_ADDR_* in the kernel).  */
++#define IPV6_SCOPE_LOOPBACK 0x10
++#define IPV6_SCOPE_LINKLOCAL 0x20
++#define IPV6_SCOPE_SITELOCAL 0x40
++
++/**********************************************************************
++ * Gathering.
++ **********************************************************************/
++
++static int grow(void **array, size_t count, size_t size)
++{
++	void *new;
++
++	/* Grow on powers of two.  */
++	if (count != 0 && (count & (count - 1)) != 0)
++		return 0;
++
++	new = realloc(*array, (count == 0 ? 4 : count * 2) * size);
++	if (new == NULL)
++		return -ENOMEM;
++	*array = new;
++	return 0;
++}
++
++static int hex_nibble(char c)
++{
++	if (c >= '0' && c <= '9')
++		return c - '0';
++	if (c >= 'a' && c <= 'f')
++		return c - 'a' + 10;
++	if (c >= 'A' && c <= 'F')
++		return c - 'A' + 10;
++	return -1;
++}
++
++int rtnl_parse_if_inet6(struct rtnl_ifs *ifs, const char *text)
++{
++	const char *line = text;
++
++	while (line != NULL && *line != '\0') {
++		const char *end = strchr(line, '\n');
++		size_t length = end != NULL ? (size_t) (end - line) : strlen(line);
++		char copy[256];
++		char hex[33], name[IFNAMSIZ + 1];
++		unsigned int index, prefix, scope, flags;
++		struct rtnl_v6 v6;
++		int i;
++
++		if (length < sizeof(copy)) {
++			memcpy(copy, line, length);
++			copy[length] = '\0';
++		}
++		else
++			copy[0] = '\0';
++		line = end != NULL ? end + 1 : NULL;
++
++		if (sscanf(copy, "%32s %x %x %x %x %16s", hex, &index, &prefix, &scope, &flags, name) != 6)
++			continue;
++		if (strlen(hex) != 32 || strlen(name) >= IFNAMSIZ || prefix > 128)
++			continue;
++
++		memset(&v6, 0, sizeof(v6));
++		for (i = 0; i < 16; i++) {
++			int high = hex_nibble(hex[2 * i]);
++			int low = hex_nibble(hex[2 * i + 1]);
++			if (high < 0 || low < 0)
++				break;
++			v6.addr[i] = (uint8_t) (high << 4 | low);
++		}
++		if (i != 16)
++			continue;
++
++		strcpy(v6.name, name);
++		v6.index = index;
++		v6.prefix = (uint8_t) prefix;
++		v6.scope = (uint8_t) scope;
++		v6.flags = (uint8_t) flags;
++
++		if (grow((void **) &ifs->v6, ifs->nv6, sizeof(*ifs->v6)) < 0)
++			return -ENOMEM;
++		ifs->v6[ifs->nv6++] = v6;
++	}
++
++	return 0;
++}
++
++static int add_name(char (**names)[IFNAMSIZ], size_t *count, const char *name, size_t length)
++{
++	size_t i;
++
++	if (length == 0 || length >= IFNAMSIZ)
++		return 0;
++
++	for (i = 0; i < *count; i++) {
++		if (strlen((*names)[i]) == length && memcmp((*names)[i], name, length) == 0)
++			return 0;
++	}
++
++	if (grow((void **) names, *count, IFNAMSIZ) < 0)
++		return -ENOMEM;
++
++	memcpy((*names)[*count], name, length);
++	(*names)[*count][length] = '\0';
++	(*count)++;
++	return 0;
++}
++
++int rtnl_parse_proc_net_dev(char (**names)[IFNAMSIZ], size_t count, const char *text)
++{
++	const char *line = text;
++
++	while (line != NULL && *line != '\0') {
++		const char *end = strchr(line, '\n');
++		const char *colon = strchr(line, ':');
++		const char *start = line;
++
++		line = end != NULL ? end + 1 : NULL;
++
++		/* Header lines have no colon.  */
++		if (colon == NULL || (end != NULL && colon > end))
++			continue;
++
++		while (start < colon && (*start == ' ' || *start == '\t'))
++			start++;
++
++		if (add_name(names, &count, start, (size_t) (colon - start)) < 0)
++			return -ENOMEM;
++	}
++
++	return (int) count;
++}
++
++static char *read_text(const char *path)
++{
++	char *text = NULL;
++	size_t length = 0;
++	int fd;
++
++	fd = open(path, O_RDONLY | O_CLOEXEC);
++	if (fd < 0)
++		return NULL;
++
++	while (1) {
++		ssize_t status;
++		char *new = realloc(text, length + 4097);
++		if (new == NULL)
++			break;
++		text = new;
++
++		status = read(fd, text + length, 4096);
++		if (status < 0) {
++			if (errno == EINTR)
++				continue;
++			break;
++		}
++		if (status == 0) {
++			text[length] = '\0';
++			close(fd);
++			return text;
++		}
++		length += (size_t) status;
++	}
++
++	free(text);
++	close(fd);
++	return NULL;
++}
++
++static int ifreq_ioctl(int fd, unsigned long request, const char *name, struct ifreq *ifr)
++{
++	memset(ifr, 0, sizeof(*ifr));
++	strncpy(ifr->ifr_name, name, IFNAMSIZ - 1);
++	return ioctl(fd, request, ifr);
++}
++
++static void copy_in4(uint8_t dest[4], const struct sockaddr *address)
++{
++	const struct sockaddr_in *in = (const struct sockaddr_in *) address;
++	memcpy(dest, &in->sin_addr, 4);
++}
++
++static struct rtnl_link *find_link(const struct rtnl_ifs *ifs, const char *name)
++{
++	size_t i;
++
++	for (i = 0; i < ifs->nlinks; i++) {
++		if (strcmp(ifs->links[i].name, name) == 0)
++			return &ifs->links[i];
++	}
++	return NULL;
++}
++
++static int compare_links(const void *a, const void *b)
++{
++	const struct rtnl_link *link_a = a;
++	const struct rtnl_link *link_b = b;
++
++	return (link_a->index > link_b->index) - (link_a->index < link_b->index);
++}
++
++/* Length of the link part of the label @name ("eth0" for "eth0:1").  */
++static size_t link_length(const char *name)
++{
++	const char *colon = strchr(name, ':');
++	return colon != NULL ? (size_t) (colon - name) : strlen(name);
++}
++
++/* IPv4 addresses from SIOCGIFCONF, appended to @ifs->v4 with their
++ * label; the index, mask and broadcast/peer are filled later.  */
++static int gather_ifconf(struct rtnl_ifs *ifs, int fd)
++{
++	struct ifconf ifc;
++	char *buffer = NULL;
++	size_t size = 16 * sizeof(struct ifreq);
++	size_t i, count;
++
++	while (1) {
++		char *new = realloc(buffer, size);
++		if (new == NULL) {
++			free(buffer);
++			return -ENOMEM;
++		}
++		buffer = new;
++
++		memset(&ifc, 0, sizeof(ifc));
++		ifc.ifc_len = (int) size;
++		ifc.ifc_buf = buffer;
++		if (ioctl(fd, SIOCGIFCONF, &ifc) < 0) {
++			free(buffer);
++			return 0;
++		}
++
++		if ((size_t) ifc.ifc_len + sizeof(struct ifreq) <= size)
++			break;
++		if (size >= 1024 * sizeof(struct ifreq))
++			break;
++		size *= 2;
++	}
++
++	count = (size_t) ifc.ifc_len / sizeof(struct ifreq);
++	for (i = 0; i < count; i++) {
++		const struct ifreq *ifr = &ifc.ifc_req[i];
++		struct rtnl_v4 v4;
++
++		if (ifr->ifr_addr.sa_family != AF_INET)
++			continue;
++
++		memset(&v4, 0, sizeof(v4));
++		memcpy(v4.name, ifr->ifr_name, IFNAMSIZ - 1);
++		copy_in4(v4.addr, &ifr->ifr_addr);
++
++		if (grow((void **) &ifs->v4, ifs->nv4, sizeof(*ifs->v4)) < 0) {
++			free(buffer);
++			return -ENOMEM;
++		}
++		ifs->v4[ifs->nv4++] = v4;
++	}
++
++	free(buffer);
++	return 0;
++}
++
++int rtnl_gather(struct rtnl_ifs *ifs)
++{
++	char (*names)[IFNAMSIZ] = NULL;
++	size_t nnames = 0;
++	char *text;
++	size_t i, j;
++	int status;
++	int fd;
++
++	memset(ifs, 0, sizeof(*ifs));
++
++	fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
++	if (fd < 0)
++		fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
++	if (fd < 0)
++		return -errno;
++
++	/* Interface names: /proc/net/dev, then SIOCGIFCONF, then
++	 * /proc/net/if_inet6, in the order they are seen.  */
++	text = read_text("/proc/net/dev");
++	if (text != NULL) {
++		status = rtnl_parse_proc_net_dev(&names, nnames, text);
++		free(text);
++		if (status < 0)
++			goto error;
++		nnames = (size_t) status;
++	}
++
++	status = gather_ifconf(ifs, fd);
++	if (status < 0)
++		goto error;
++	for (i = 0; i < ifs->nv4; i++) {
++		status = add_name(&names, &nnames, ifs->v4[i].name, link_length(ifs->v4[i].name));
++		if (status < 0)
++			goto error;
++	}
++
++	text = read_text("/proc/net/if_inet6");
++	if (text != NULL) {
++		status = rtnl_parse_if_inet6(ifs, text);
++		free(text);
++		if (status < 0)
++			goto error;
++	}
++	for (i = 0; i < ifs->nv6; i++) {
++		status = add_name(&names, &nnames, ifs->v6[i].name, strlen(ifs->v6[i].name));
++		if (status < 0)
++			goto error;
++	}
++
++	/* Links.  */
++	for (i = 0; i < nnames; i++) {
++		struct rtnl_link link;
++		struct ifreq ifr;
++
++		memset(&link, 0, sizeof(link));
++		strcpy(link.name, names[i]);
++
++		if (ifreq_ioctl(fd, SIOCGIFFLAGS, link.name, &ifr) < 0)
++			continue;
++		link.flags = (uint16_t) ifr.ifr_flags;
++
++		if (ifreq_ioctl(fd, SIOCGIFINDEX, link.name, &ifr) == 0 && ifr.ifr_ifindex > 0)
++			link.index = (uint32_t) ifr.ifr_ifindex;
++		else {
++			for (j = 0; j < ifs->nv6; j++) {
++				if (strcmp(ifs->v6[j].name, link.name) == 0) {
++					link.index = ifs->v6[j].index;
++					break;
++				}
++			}
++		}
++		if (link.index == 0)
++			continue;
++
++		if (ifreq_ioctl(fd, SIOCGIFMTU, link.name, &ifr) == 0 && ifr.ifr_mtu > 0)
++			link.mtu = (uint32_t) ifr.ifr_mtu;
++
++		link.txqlen = 1000;
++		if (ifreq_ioctl(fd, SIOCGIFTXQLEN, link.name, &ifr) == 0 && ifr.ifr_qlen >= 0)
++			link.txqlen = (uint32_t) ifr.ifr_qlen;
++
++		if (ifreq_ioctl(fd, SIOCGIFHWADDR, link.name, &ifr) == 0) {
++			link.has_hw = 1;
++			link.hwtype = ifr.ifr_hwaddr.sa_family;
++			memcpy(link.hw, ifr.ifr_hwaddr.sa_data, 6);
++		}
++
++		if (grow((void **) &ifs->links, ifs->nlinks, sizeof(*ifs->links)) < 0) {
++			status = -ENOMEM;
++			goto error;
++		}
++		ifs->links[ifs->nlinks++] = link;
++	}
++
++	/* IPv4 details; drop addresses of unknown links.  */
++	for (i = 0, j = 0; i < ifs->nv4; i++) {
++		struct rtnl_v4 v4 = ifs->v4[i];
++		char base[IFNAMSIZ];
++		struct rtnl_link *link;
++		struct ifreq ifr;
++		uint32_t flags = 0;
++
++		memcpy(base, v4.name, link_length(v4.name));
++		base[link_length(v4.name)] = '\0';
++		link = find_link(ifs, base);
++		if (link == NULL)
++			continue;
++		v4.index = link->index;
++
++		if (ifreq_ioctl(fd, SIOCGIFNETMASK, v4.name, &ifr) == 0)
++			copy_in4(v4.mask, &ifr.ifr_netmask);
++
++		if (ifreq_ioctl(fd, SIOCGIFFLAGS, v4.name, &ifr) == 0)
++			flags = (uint16_t) ifr.ifr_flags;
++
++		if ((flags & IFF_POINTOPOINT) != 0
++		    && ifreq_ioctl(fd, SIOCGIFDSTADDR, v4.name, &ifr) == 0) {
++			v4.has_other = 1;
++			copy_in4(v4.other, &ifr.ifr_dstaddr);
++		}
++		else if ((flags & IFF_BROADCAST) != 0
++			 && ifreq_ioctl(fd, SIOCGIFBRDADDR, v4.name, &ifr) == 0) {
++			v4.has_other = 1;
++			copy_in4(v4.other, &ifr.ifr_broadaddr);
++		}
++
++		ifs->v4[j++] = v4;
++	}
++	ifs->nv4 = j;
++
++	for (i = 0, j = 0; i < ifs->nv6; i++) {
++		struct rtnl_link *link = find_link(ifs, ifs->v6[i].name);
++		if (link == NULL)
++			continue;
++		ifs->v6[i].index = link->index;
++		ifs->v6[j++] = ifs->v6[i];
++	}
++	ifs->nv6 = j;
++
++	if (ifs->nlinks > 1)
++		qsort(ifs->links, ifs->nlinks, sizeof(*ifs->links), compare_links);
++
++	/* The kernel dumps addresses link by link.  */
++	for (i = 1; i < ifs->nv4; i++) {
++		struct rtnl_v4 v4 = ifs->v4[i];
++		for (j = i; j > 0 && ifs->v4[j - 1].index > v4.index; j--)
++			ifs->v4[j] = ifs->v4[j - 1];
++		ifs->v4[j] = v4;
++	}
++	for (i = 1; i < ifs->nv6; i++) {
++		struct rtnl_v6 v6 = ifs->v6[i];
++		for (j = i; j > 0 && ifs->v6[j - 1].index > v6.index; j--)
++			ifs->v6[j] = ifs->v6[j - 1];
++		ifs->v6[j] = v6;
++	}
++
++	free(names);
++	close(fd);
++	return 0;
++
++error:
++	free(names);
++	close(fd);
++	rtnl_free(ifs);
++	return status;
++}
++
++void rtnl_free(struct rtnl_ifs *ifs)
++{
++	free(ifs->links);
++	free(ifs->v4);
++	free(ifs->v6);
++	memset(ifs, 0, sizeof(*ifs));
++}
++
++/**********************************************************************
++ * Messages.
++ **********************************************************************/
++
++static int reserve(struct rtnl_buf *out, size_t size)
++{
++	uint8_t *new;
++	size_t cap;
++
++	if (out->len + size <= out->cap)
++		return 0;
++
++	cap = out->cap != 0 ? out->cap : 4096;
++	while (cap < out->len + size)
++		cap *= 2;
++
++	new = realloc(out->data, cap);
++	if (new == NULL)
++		return -ENOMEM;
++
++	out->data = new;
++	out->cap = cap;
++	return 0;
++}
++
++/* Append @size zeroed bytes, padded to 4 bytes, and return the
++ * offset of the first one, or -ENOMEM.  */
++static long append(struct rtnl_buf *out, const void *data, size_t size)
++{
++	size_t aligned = NLMSG_ALIGN(size);
++	size_t offset = out->len;
++
++	if (reserve(out, aligned) < 0)
++		return -ENOMEM;
++
++	memset(out->data + offset, 0, aligned);
++	if (data != NULL)
++		memcpy(out->data + offset, data, size);
++	out->len += aligned;
++	return (long) offset;
++}
++
++static long begin_message(struct rtnl_buf *out, uint16_t type, uint16_t flags,
++			const struct nlmsghdr *request, uint32_t portid)
++{
++	struct nlmsghdr header;
++
++	memset(&header, 0, sizeof(header));
++	header.nlmsg_type = type;
++	header.nlmsg_flags = flags;
++	header.nlmsg_seq = request->nlmsg_seq;
++	header.nlmsg_pid = portid;
++	return append(out, &header, sizeof(header));
++}
++
++static void end_message(struct rtnl_buf *out, long offset)
++{
++	struct nlmsghdr header;
++
++	memcpy(&header, out->data + offset, sizeof(header));
++	header.nlmsg_len = (uint32_t) (out->len - (size_t) offset);
++	memcpy(out->data + offset, &header, sizeof(header));
++}
++
++static int put_attr(struct rtnl_buf *out, uint16_t type, const void *data, size_t size)
++{
++	struct rtattr attr;
++	long offset;
++
++	attr.rta_len = (unsigned short) RTA_LENGTH(size);
++	attr.rta_type = type;
++	if (append(out, &attr, sizeof(attr)) < 0)
++		return -ENOMEM;
++
++	offset = append(out, data, size);
++	return offset < 0 ? -ENOMEM : 0;
++}
++
++static int put_u32(struct rtnl_buf *out, uint16_t type, uint32_t value)
++{
++	return put_attr(out, type, &value, sizeof(value));
++}
++
++static int put_u8(struct rtnl_buf *out, uint16_t type, uint8_t value)
++{
++	return put_attr(out, type, &value, sizeof(value));
++}
++
++static int put_link(struct rtnl_buf *out, const struct rtnl_link *link, uint16_t flags,
++		const struct nlmsghdr *request, uint32_t portid)
++{
++	static const uint8_t ether_broadcast[6] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
++	static const uint8_t zeros[6] = { 0 };
++	struct ifinfomsg info;
++	uint8_t operstate;
++	uint16_t type;
++	long offset;
++	int status = 0;
++
++	if (link->has_hw)
++		type = link->hwtype;
++	else if ((link->flags & IFF_LOOPBACK) != 0)
++		type = ARPHRD_LOOPBACK;
++	else
++		type = ARPHRD_NONE;
++
++	if ((link->flags & IFF_UP) == 0)
++		operstate = RTNL_OPER_DOWN;
++	else if ((link->flags & IFF_LOOPBACK) != 0)
++		operstate = RTNL_OPER_UNKNOWN;
++	else if ((link->flags & IFF_RUNNING) != 0)
++		operstate = RTNL_OPER_UP;
++	else
++		operstate = RTNL_OPER_DOWN;
++
++	memset(&info, 0, sizeof(info));
++	info.ifi_family = AF_UNSPEC;
++	info.ifi_type = type;
++	info.ifi_index = (int) link->index;
++	info.ifi_flags = link->flags | ((link->flags & IFF_RUNNING) != 0 ? RTNL_IFF_LOWER_UP : 0);
++
++	offset = begin_message(out, RTM_NEWLINK, flags, request, portid);
++	if (offset < 0 || append(out, &info, sizeof(info)) < 0)
++		return -ENOMEM;
++
++	status |= put_attr(out, IFLA_IFNAME, link->name, strlen(link->name) + 1);
++	status |= put_u32(out, IFLA_TXQLEN, link->txqlen);
++	status |= put_u8(out, IFLA_OPERSTATE, operstate);
++	status |= put_u8(out, IFLA_LINKMODE, 0);
++	status |= put_u32(out, IFLA_GROUP, 0);
++	if (link->mtu != 0)
++		status |= put_u32(out, IFLA_MTU, link->mtu);
++
++	switch (type) {
++	case ARPHRD_ETHER:
++	case ARPHRD_IEEE802:
++	case ARPHRD_IEEE80211:
++		status |= put_attr(out, IFLA_ADDRESS, link->hw, 6);
++		status |= put_attr(out, IFLA_BROADCAST, ether_broadcast, 6);
++		break;
++	case ARPHRD_LOOPBACK:
++		status |= put_attr(out, IFLA_ADDRESS, link->has_hw ? link->hw : zeros, 6);
++		status |= put_attr(out, IFLA_BROADCAST, zeros, 6);
++		break;
++	default:
++		break;
++	}
++
++	if (status != 0)
++		return -ENOMEM;
++
++	end_message(out, offset);
++	return 0;
++}
++
++static int popcount32(const uint8_t mask[4])
++{
++	int count = 0, i, bit;
++
++	for (i = 0; i < 4; i++) {
++		for (bit = 0; bit < 8; bit++)
++			count += (mask[i] >> bit) & 1;
++	}
++	return count;
++}
++
++static int put_cacheinfo(struct rtnl_buf *out)
++{
++	struct ifa_cacheinfo cache;
++
++	memset(&cache, 0, sizeof(cache));
++	cache.ifa_prefered = 0xFFFFFFFF;
++	cache.ifa_valid = 0xFFFFFFFF;
++	return put_attr(out, IFA_CACHEINFO, &cache, sizeof(cache));
++}
++
++static int put_v4(struct rtnl_buf *out, const struct rtnl_ifs *ifs, const struct rtnl_v4 *v4,
++		const struct nlmsghdr *request, uint32_t portid)
++{
++	const struct rtnl_link *link = NULL;
++	struct ifaddrmsg message;
++	long offset;
++	int status = 0;
++	size_t i;
++
++	for (i = 0; i < ifs->nlinks; i++) {
++		if (ifs->links[i].index == v4->index)
++			link = &ifs->links[i];
++	}
++
++	memset(&message, 0, sizeof(message));
++	message.ifa_family = AF_INET;
++	message.ifa_prefixlen = (unsigned char) popcount32(v4->mask);
++	message.ifa_flags = IFA_F_PERMANENT;
++	message.ifa_scope = v4->addr[0] == 127 ? RT_SCOPE_HOST : RT_SCOPE_UNIVERSE;
++	message.ifa_index = v4->index;
++
++	offset = begin_message(out, RTM_NEWADDR, NLM_F_MULTI, request, portid);
++	if (offset < 0 || append(out, &message, sizeof(message)) < 0)
++		return -ENOMEM;
++
++	if (v4->has_other && link != NULL && (link->flags & IFF_POINTOPOINT) != 0)
++		status |= put_attr(out, IFA_ADDRESS, v4->other, 4);
++	else
++		status |= put_attr(out, IFA_ADDRESS, v4->addr, 4);
++	status |= put_attr(out, IFA_LOCAL, v4->addr, 4);
++	if (v4->has_other && (link == NULL || (link->flags & IFF_POINTOPOINT) == 0))
++		status |= put_attr(out, IFA_BROADCAST, v4->other, 4);
++	status |= put_attr(out, IFA_LABEL, v4->name, strlen(v4->name) + 1);
++	status |= put_u32(out, IFA_FLAGS, IFA_F_PERMANENT);
++	status |= put_cacheinfo(out);
++
++	if (status != 0)
++		return -ENOMEM;
++
++	end_message(out, offset);
++	return 0;
++}
++
++static int put_v6(struct rtnl_buf *out, const struct rtnl_v6 *v6,
++		const struct nlmsghdr *request, uint32_t portid)
++{
++	struct ifaddrmsg message;
++	long offset;
++	int status = 0;
++
++	memset(&message, 0, sizeof(message));
++	message.ifa_family = AF_INET6;
++	message.ifa_prefixlen = v6->prefix;
++	message.ifa_flags = v6->flags;
++	message.ifa_index = v6->index;
++	switch (v6->scope & 0xf0) {
++	case IPV6_SCOPE_LOOPBACK:
++		message.ifa_scope = RT_SCOPE_HOST;
++		break;
++	case IPV6_SCOPE_LINKLOCAL:
++		message.ifa_scope = RT_SCOPE_LINK;
++		break;
++	case IPV6_SCOPE_SITELOCAL:
++		message.ifa_scope = RT_SCOPE_SITE;
++		break;
++	default:
++		message.ifa_scope = RT_SCOPE_UNIVERSE;
++		break;
++	}
++
++	offset = begin_message(out, RTM_NEWADDR, NLM_F_MULTI, request, portid);
++	if (offset < 0 || append(out, &message, sizeof(message)) < 0)
++		return -ENOMEM;
++
++	status |= put_attr(out, IFA_ADDRESS, v6->addr, 16);
++	status |= put_cacheinfo(out);
++	status |= put_u32(out, IFA_FLAGS, v6->flags);
++
++	if (status != 0)
++		return -ENOMEM;
++
++	end_message(out, offset);
++	return 0;
++}
++
++static int put_done(struct rtnl_buf *out, const struct nlmsghdr *request, uint32_t portid)
++{
++	int32_t zero = 0;
++	long offset;
++
++	offset = begin_message(out, NLMSG_DONE, NLM_F_MULTI, request, portid);
++	if (offset < 0 || append(out, &zero, sizeof(zero)) < 0)
++		return -ENOMEM;
++
++	end_message(out, offset);
++	return 0;
++}
++
++/* Like the kernel's netlink_ack(): an error carries the whole
++ * request, an ack only its header.  */
++static int put_error(struct rtnl_buf *out, int error, const struct nlmsghdr *request, uint32_t portid)
++{
++	size_t copied = error != 0 ? request->nlmsg_len : sizeof(*request);
++	int32_t code = error;
++	long offset;
++
++	offset = begin_message(out, NLMSG_ERROR, error != 0 ? 0 : NLM_F_CAPPED, request, portid);
++	if (offset < 0 || append(out, &code, sizeof(code)) < 0)
++		return -ENOMEM;
++
++	if (append(out, request, copied) < 0)
++		return -ENOMEM;
++
++	end_message(out, offset);
++	return 0;
++}
++
++static int is_dump(const struct nlmsghdr *request)
++{
++	return (request->nlmsg_flags & NLM_F_DUMP) != 0;
++}
++
++static int get_link(const struct rtnl_ifs *ifs, const struct nlmsghdr *request,
++		uint32_t portid, struct rtnl_buf *out)
++{
++	const struct ifinfomsg *info = NLMSG_DATA(request);
++	const struct rtnl_link *found = NULL;
++	char name[IFNAMSIZ] = "";
++	size_t i;
++
++	if (is_dump(request)) {
++		for (i = 0; i < ifs->nlinks; i++) {
++			if (put_link(out, &ifs->links[i], NLM_F_MULTI, request, portid) < 0)
++				return -ENOMEM;
++		}
++		return put_done(out, request, portid);
++	}
++
++	if (request->nlmsg_len < NLMSG_LENGTH(sizeof(*info)))
++		return put_error(out, -EINVAL, request, portid);
++
++	if (info->ifi_index == 0) {
++		const struct rtattr *attr = IFLA_RTA(info);
++		int length = (int) IFLA_PAYLOAD(request);
++
++		for (; RTA_OK(attr, length); attr = RTA_NEXT(attr, length)) {
++			size_t size = RTA_PAYLOAD(attr);
++			if (attr->rta_type != IFLA_IFNAME && attr->rta_type != IFLA_ALT_IFNAME)
++				continue;
++			if (size > IFNAMSIZ - 1)
++				size = IFNAMSIZ - 1;
++			memcpy(name, RTA_DATA(attr), size);
++			name[size] = '\0';
++			break;
++		}
++	}
++
++	for (i = 0; i < ifs->nlinks; i++) {
++		if (info->ifi_index != 0 ? ifs->links[i].index == (uint32_t) info->ifi_index
++		    : (name[0] != '\0' && strcmp(ifs->links[i].name, name) == 0)) {
++			found = &ifs->links[i];
++			break;
++		}
++	}
++
++	if (found == NULL)
++		return put_error(out, info->ifi_index == 0 && name[0] == '\0' ? -EINVAL : -ENODEV,
++				request, portid);
++
++	if (put_link(out, found, 0, request, portid) < 0)
++		return -ENOMEM;
++
++	if ((request->nlmsg_flags & NLM_F_ACK) != 0)
++		return put_error(out, 0, request, portid);
++	return 0;
++}
++
++static int get_addr(const struct rtnl_ifs *ifs, const struct nlmsghdr *request,
++		uint32_t portid, struct rtnl_buf *out)
++{
++	int family = AF_UNSPEC;
++	size_t i;
++
++	if (!is_dump(request))
++		return put_error(out, -EOPNOTSUPP, request, portid);
++
++	/* Old requests carry only a struct rtgenmsg.  */
++	if (request->nlmsg_len >= NLMSG_LENGTH(sizeof(struct rtgenmsg)))
++		family = ((const struct rtgenmsg *) NLMSG_DATA(request))->rtgen_family;
++
++	if (family == AF_UNSPEC || family == AF_INET) {
++		for (i = 0; i < ifs->nv4; i++) {
++			if (put_v4(out, ifs, &ifs->v4[i], request, portid) < 0)
++				return -ENOMEM;
++		}
++	}
++
++	if (family == AF_UNSPEC || family == AF_INET6) {
++		for (i = 0; i < ifs->nv6; i++) {
++			if (put_v6(out, &ifs->v6[i], request, portid) < 0)
++				return -ENOMEM;
++		}
++	}
++
++	return put_done(out, request, portid);
++}
++
++/* Like NLMSG_NEXT(), but the length stays unsigned: past an unaligned
++ * last message, like netlink_rcv_skb(), the rest is empty instead of
++ * wrapping around.  */
++static const struct nlmsghdr *next_request(const struct nlmsghdr *request, size_t *len)
++{
++	size_t step = NLMSG_ALIGN((size_t) request->nlmsg_len);
++
++	if (step >= *len) {
++		*len = 0;
++		return request;
++	}
++	*len -= step;
++	return (const struct nlmsghdr *) ((const char *) request + step);
++}
++
++#define FOR_EACH_REQUEST(request, req, len)					\
++	for (request = (const struct nlmsghdr *) (req);				\
++	     len >= sizeof(struct nlmsghdr)					\
++		     && request->nlmsg_len >= sizeof(struct nlmsghdr)		\
++		     && request->nlmsg_len <= len;				\
++	     request = next_request(request, &len))
++
++int rtnl_needs_ifs(const void *req, size_t len)
++{
++	const struct nlmsghdr *request;
++
++	FOR_EACH_REQUEST(request, req, len) {
++		if ((request->nlmsg_flags & NLM_F_REQUEST) == 0)
++			continue;
++		if (request->nlmsg_type == RTM_GETLINK || request->nlmsg_type == RTM_GETADDR)
++			return 1;
++	}
++	return 0;
++}
++
++int rtnl_answer(const struct rtnl_ifs *ifs, const void *req, size_t len,
++		uint32_t portid, struct rtnl_buf *out)
++{
++	static const struct rtnl_ifs empty;
++	const struct nlmsghdr *request;
++	int status;
++
++	if (ifs == NULL)
++		ifs = &empty;
++
++	FOR_EACH_REQUEST(request, req, len) {
++		uint16_t type = request->nlmsg_type;
++
++		/* Like netlink_rcv_skb(): only requests get answers,
++		 * and control messages only an optional ack.  */
++		if ((request->nlmsg_flags & NLM_F_REQUEST) == 0 || type < NLMSG_MIN_TYPE) {
++			status = (request->nlmsg_flags & NLM_F_ACK) != 0 ? put_error(out, 0, request, portid) : 0;
++		}
++		else if (type == RTM_GETLINK)
++			status = get_link(ifs, request, portid, out);
++		else if (type == RTM_GETADDR)
++			status = get_addr(ifs, request, portid, out);
++		else if (type >= RTM_BASE && type <= RTM_MAX && (type - RTM_BASE) % 4 != 2)
++			/* RTM_NEW*, RTM_DEL* and RTM_SET* need CAP_NET_ADMIN.  */
++			status = put_error(out, -EPERM, request, portid);
++		else
++			status = put_error(out, -EOPNOTSUPP, request, portid);
++
++		if (status < 0)
++			return status;
++	}
++
++	return 0;
++}
++
++size_t rtnl_next_datagram(const struct rtnl_buf *answer, size_t offset, size_t max)
++{
++	size_t size = 0;
++
++	while (offset + size + sizeof(struct nlmsghdr) <= answer->len) {
++		struct nlmsghdr header;
++		size_t length;
++
++		memcpy(&header, answer->data + offset + size, sizeof(header));
++		length = NLMSG_ALIGN(header.nlmsg_len);
++		if (length < sizeof(header) || offset + size + length > answer->len)
++			break;
++		if (size != 0 && size + length > max)
++			break;
++		size += length;
++	}
++
++	return size;
++}
+diff --git a/src/extension/netlink/rtnl.h b/src/extension/netlink/rtnl.h
+new file mode 100644
+index 0000000..20c0261
+--- /dev/null
++++ b/src/extension/netlink/rtnl.h
+@@ -0,0 +1,110 @@
++/* -*- c-set-style: "K&R"; c-basic-offset: 8 -*-
++ *
++ * This file is part of PRoot.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License as
++ * published by the Free Software Foundation; either version 2 of the
++ * License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA
++ * 02110-1301 USA.
++ */
++
++/* The NETLINK_ROUTE answers of the netlink extension: the interface
++ * list, read with the ioctls and /proc files an app may still use,
++ * and the RTM_NEWLINK/RTM_NEWADDR messages built from it.  No PRoot
++ * headers, so the host tests can build it on its own.  */
++
++#ifndef NETLINK_RTNL_H
++#define NETLINK_RTNL_H
++
++#include <stddef.h>
++#include <stdint.h>
++#include <net/if.h>
++
++struct rtnl_link {
++	char name[IFNAMSIZ];
++	uint32_t index;
++	uint32_t flags;		/* IFF_*, from SIOCGIFFLAGS.  */
++	uint32_t mtu;		/* 0: unknown.  */
++	uint32_t txqlen;
++	int has_hw;		/* SIOCGIFHWADDR answered.  */
++	uint16_t hwtype;	/* ARPHRD_*.  */
++	uint8_t hw[6];
++};
++
++struct rtnl_v4 {
++	char name[IFNAMSIZ];
++	uint32_t index;
++	uint8_t addr[4];
++	uint8_t mask[4];
++	int has_other;		/* Broadcast (IFF_BROADCAST) or peer (IFF_POINTOPOINT).  */
++	uint8_t other[4];
++};
++
++struct rtnl_v6 {
++	char name[IFNAMSIZ];
++	uint32_t index;
++	uint8_t addr[16];
++	uint8_t prefix;
++	uint8_t scope;		/* IPV6_ADDR_* scope bits of /proc/net/if_inet6.  */
++	uint8_t flags;		/* IFA_F_*.  */
++};
++
++struct rtnl_ifs {
++	struct rtnl_link *links;
++	size_t nlinks;
++	struct rtnl_v4 *v4;
++	size_t nv4;
++	struct rtnl_v6 *v6;
++	size_t nv6;
++};
++
++/* A growable byte buffer.  */
++struct rtnl_buf {
++	uint8_t *data;
++	size_t len;
++	size_t cap;
++};
++
++/* Parse /proc/net/if_inet6 into @ifs->v6 (appended).  Lines that
++ * don't parse are skipped.  Returns -ENOMEM or 0.  */
++extern int rtnl_parse_if_inet6(struct rtnl_ifs *ifs, const char *text);
++
++/* Append to @names (each IFNAMSIZ bytes) the interface names in
++ * /proc/net/dev.  Returns the new count, or -ENOMEM.  */
++extern int rtnl_parse_proc_net_dev(char (**names)[IFNAMSIZ], size_t count, const char *text);
++
++/* Fill @ifs from SIOCGIFCONF, the SIOCGIF* ioctls, /proc/net/dev and
++ * /proc/net/if_inet6 (when readable), as droidc's ifshim does.  Links
++ * are sorted by index; links without an index, and their addresses,
++ * are left out.  Returns -errno or 0.  */
++extern int rtnl_gather(struct rtnl_ifs *ifs);
++
++extern void rtnl_free(struct rtnl_ifs *ifs);
++
++/* Whether the NETLINK_ROUTE request messages in @req need the
++ * interface list.  */
++extern int rtnl_needs_ifs(const void *req, size_t len);
++
++/* Append to @out the kernel's answers to the NETLINK_ROUTE request
++ * messages in @req, for a socket with the port ID @portid: dumps of
++ * RTM_GETLINK and RTM_GETADDR, RTM_GETLINK of one interface, acks,
++ * and errors for everything else.  @ifs may be NULL when
++ * rtnl_needs_ifs() said no.  Returns -ENOMEM or 0.  */
++extern int rtnl_answer(const struct rtnl_ifs *ifs, const void *req, size_t len,
++		uint32_t portid, struct rtnl_buf *out);
++
++/* Size of the next datagram of @answer starting at @offset: whole
++ * messages, at most @max bytes unless one message is larger.  */
++extern size_t rtnl_next_datagram(const struct rtnl_buf *answer, size_t offset, size_t max);
++
++#endif /* NETLINK_RTNL_H */
