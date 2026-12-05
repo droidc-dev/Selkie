@@ -7,6 +7,7 @@ import io.github.keplersj.selkie.engine.AppEntry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -42,5 +43,9 @@ class AppShortcutsTest {
 
     @Test fun idsNameTheContainerAndTheApp() {
         assertEquals("app:fedora/org.gnome.TextEditor.desktop", AppShortcuts.id("fedora", "org.gnome.TextEditor.desktop"))
+    }
+
+    @Test fun unavailableAppsCannotBePinned() {
+        assertFalse(AppShortcuts.pin(ctx, "fedora", editor.copy(available = false)))
     }
 }

@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.keplersj.selkie.platform.AppShortcuts
+import io.github.keplersj.selkie.engine.unavailableDescription
 import io.github.keplersj.selkie.service.DesktopState
 import io.github.keplersj.selkie.service.Operation
 import io.github.keplersj.selkie.service.SessionService
@@ -113,6 +114,9 @@ class AppActivity : ComponentActivity() {
             val app = list.apps.firstOrNull { it.id == target.app }
             if (app == null) {
                 gone = true; problem = "${target.name} isn't in ${target.container} any more."; return@LaunchedEffect
+            }
+            if (!app.available) {
+                problem = app.unavailableDescription(); return@LaunchedEffect
             }
             val message = service.prepareApp(app)
             if (message != null) problem = message

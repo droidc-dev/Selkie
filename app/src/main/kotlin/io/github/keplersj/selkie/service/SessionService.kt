@@ -69,6 +69,7 @@ import io.github.keplersj.selkie.engine.status
 import io.github.keplersj.selkie.media.GuestMedia
 import io.github.keplersj.selkie.media.GuestMediaSnapshot
 import io.github.keplersj.selkie.media.MediaBridge
+import io.github.keplersj.selkie.platform.AppShortcuts
 import io.github.keplersj.selkie.platform.PhantomProcessCheck
 import io.github.keplersj.selkie.platform.RootAccess
 import io.github.keplersj.selkie.proot.EnterCommandBuilder
@@ -269,7 +270,10 @@ class SessionService : Service() {
                 val apps = withContext(Dispatchers.IO) { c.apps() }
                 if (_state.value.container != container) return@launch
                 val parsedApps = (apps as? DroidcOutcome.Success)?.let { runCatching { it.apps() } }
-                parsedApps?.getOrNull()?.let { guestNotifier.setApps(container, it.apps, it.hidden.map { app -> app.id }) }
+                parsedApps?.getOrNull()?.let {
+                    guestNotifier.setApps(container, it.apps, it.hidden.map { app -> app.id })
+                    AppShortcuts.removeUnavailable(this@SessionService, container, it.apps)
+                }
                 _state.update {
                     when (apps) {
                         is DroidcOutcome.Success -> parsedApps!!.fold(

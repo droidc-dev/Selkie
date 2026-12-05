@@ -6,6 +6,7 @@ import io.github.keplersj.selkie.engine.DroidcOutcome
 import io.github.keplersj.selkie.engine.HiddenApp
 import io.github.keplersj.selkie.engine.SelkieJson
 import io.github.keplersj.selkie.engine.apps
+import io.github.keplersj.selkie.engine.unavailableDescription
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -32,6 +33,25 @@ class AppsModelTest {
         assertEquals(listOf("text/plain"), a.mimeTypes)
         assertEquals("New Window", a.actions.single().name)
         assertEquals("no-display", l.hidden.single().reason)
+        assertEquals(true, a.available)
+        assertNull(a.unavailableReason)
+    }
+
+    @Test fun readsAvailabilityAndExplainsReasons() {
+        val json = """{"apps":[
+            {"id":"a.desktop","name":"A","available":true,"unavailable_reason":null},
+            {"id":"b.desktop","name":"B","available":false,"unavailable_reason":"exec-not-found"},
+            {"id":"c.desktop","name":"C","available":false,"unavailable_reason":"try-exec-not-found"},
+            {"id":"d.desktop","name":"D","available":false,"unavailable_reason":"flatpak-not-installed"},
+            {"id":"e.desktop","name":"E","available":false,"unavailable_reason":"new-reason"},
+            {"id":"f.desktop","name":"F","available":false}]}"""
+        val entries = DroidcOutcome.Success(SelkieJson.parseToJsonElement(json)).apps().apps
+        assertEquals(true, entries[0].available)
+        assertEquals("exec-not-found", entries[1].unavailableReason)
+        assertEquals(listOf("The program in Exec was not found.", "The program in TryExec was not found.",
+            "The Flatpak app is not installed.", "The app cannot start: new-reason", "The app cannot start."),
+            entries.drop(1).map { it.unavailableDescription() })
+        assertEquals(AppOpen.None, appOpen(entries[1].copy(argv = listOf("b"), needsDesktop = true)))
     }
 
     @Test fun appListRequiresAnExplicitArray() {

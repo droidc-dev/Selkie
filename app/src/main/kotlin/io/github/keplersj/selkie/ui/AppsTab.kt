@@ -46,6 +46,7 @@ import io.github.keplersj.selkie.engine.AppEntry
 import io.github.keplersj.selkie.engine.AppList
 import io.github.keplersj.selkie.engine.AppOrigin
 import io.github.keplersj.selkie.engine.HiddenApp
+import io.github.keplersj.selkie.engine.unavailableDescription
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -91,7 +92,7 @@ fun appGroup(app: AppEntry): AppGroup = when (app.origin) {
 enum class AppOpen { Alone, Desktop, None }
 
 fun appOpen(app: AppEntry): AppOpen = when {
-    app.terminal || app.argv.isEmpty() -> AppOpen.None
+    !app.available || app.terminal || app.argv.isEmpty() -> AppOpen.None
     app.needsDesktop -> AppOpen.Desktop
     else -> AppOpen.Alone
 }
@@ -134,6 +135,7 @@ internal fun AppsTab(
     initialSheet: String? = null,
 ) {
     var filter by rememberSaveable { mutableStateOf<String?>(null) }
+    var showUnavailable by rememberSaveable { mutableStateOf(false) }
     var sheet by rememberSaveable { mutableStateOf(initialSheet) }
     var message by remember { mutableStateOf<String?>(null) }
     val open: (AppEntry) -> Unit = { app ->
@@ -153,7 +155,9 @@ internal fun AppsTab(
             else -> {
                 MutedText("Read from the container's app entries. An app opens on its own, full screen; " +
                     "one made for a desktop opens inside it.")
-                val chips = categoryFilters(apps.apps)
+                val available = apps.apps.filter { it.available }
+                val unavailable = apps.apps.filterNot { it.available }
+                val chips = categoryFilters(available)
                 if (chips.isNotEmpty()) Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -165,8 +169,9 @@ internal fun AppsTab(
                 message?.let { m ->
                     SelkieCard(Modifier.fillMaxWidth(), tone = CardTone.Tertiary) { Text(m) }
                 }
-                val shown = apps.apps.filter { filter == null || mainCategory(it) == filter }
+                val shown = available.filter { filter == null || mainCategory(it) == filter }
                 if (apps.apps.isEmpty()) MutedText("This container has no apps with desktop entries.")
+                else if (available.isEmpty()) MutedText("This container has no apps that can start.")
                 else if (shown.isEmpty()) MutedText("No apps in $filter.")
                 for (g in AppGroup.entries) {
                     val inGroup = shown.filter { appGroup(it) == g }
@@ -178,11 +183,26 @@ internal fun AppsTab(
                         }
                     }
                 }
+                if (unavailable.isNotEmpty()) {
+                    OutlinedButton(onClick = { showUnavailable = !showUnavailable }) {
+                        Text(if (showUnavailable) "Hide apps that cannot start" else "Show apps that cannot start (${unavailable.size})")
+                    }
+                    if (showUnavailable) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SectionTitle("Cannot start")
+                        Group {
+                            for (app in unavailable) GroupItem(
+                                headline = app.name,
+                                supporting = app.unavailableDescription(),
+                                leading = { AppIconView(app) },
+                            )
+                        }
+                    }
+                }
                 hiddenNote(apps.hidden)?.let { MutedText(it) }
             }
         }
     }
-    val sheetApp = apps?.apps?.firstOrNull { it.id == sheet }
+    val sheetApp = apps?.apps?.firstOrNull { it.id == sheet && it.available }
     if (sheetApp != null) AppSheet(container, sheetApp, onDismiss = { sheet = null },
         onOpen = { a -> sheet = null; open(a) })
 }
