@@ -56,8 +56,15 @@ host-link protocol annotation and required files, makes the guest engine executa
 staging directory before atomically publishing it under the digest. It does not activate the result.
 The returned annotations do not include a resolved digest, so a mutable tag cannot safely
 name an engine directory. The bundled droidc's default trust policy does not yet include a droidc
-engine publisher; without an applicable explicit policy, a pull fails closed. Production update
-discovery and activation remain dependent on the upstream publishing and trust-policy work.
+engine publisher; without an applicable explicit policy, a pull fails closed. `EngineRegistry`
+can independently discover the newest stable SemVer-tagged GHCR engine release and return its
+digest-pinned reference. It is not wired into the app. Registry metadata and digests are untrusted:
+callers must use signature verification and a publisher trust policy before using the artifact.
+Discovery is synchronous (call off the main thread), bounded, and fails closed if pagination,
+authentication, or manifest validation fails. It accepts stable `X.Y.Z` and `vX.Y.Z` tags only,
+not prereleases, build metadata, or the rolling `main` tag. Activation remains dependent on the
+upstream publishing and trust-policy work.
+About shows the version and source of the engine it queries; currently that is always the bundled copy.
 
 ## Containers
 

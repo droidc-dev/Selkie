@@ -191,7 +191,11 @@ class DroidcClient(private val env: EngineEnv) {
     }
 
     suspend fun versionInfo(): EngineVersion? = withContext(Dispatchers.IO) {
-        parseEngineVersion(runPlain(env.droidcCommand + listOf("--json", "version"), env.droidcLaunchEnv))
+        val result = runCatching {
+            NdjsonParser.parseLine(runPlain(env.droidcCommand + listOf("--json", "version"), env.droidcLaunchEnv))
+        }.getOrNull() as? DroidcEvent.Result
+        val data = result?.takeIf { it.ok }?.data as? kotlinx.serialization.json.JsonObject
+        data?.let(::parseEngineVersion)
     }
 
     /** `libproot.so --version`, first lines. */
