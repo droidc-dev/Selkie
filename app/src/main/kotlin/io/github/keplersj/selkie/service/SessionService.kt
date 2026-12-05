@@ -257,9 +257,11 @@ class SessionService : Service() {
                     sessionPick = SessionChoice.read(prefs, container, formFactor())) }
                 val apps = withContext(Dispatchers.IO) { c.apps() }
                 if (_state.value.container != container) return@launch
+                val parsedApps = (apps as? DroidcOutcome.Success)?.let { runCatching { it.apps() } }
+                parsedApps?.getOrNull()?.let { guestNotifier.setApps(container, it.apps) }
                 _state.update {
                     when (apps) {
-                        is DroidcOutcome.Success -> runCatching { apps.apps() }.fold(
+                        is DroidcOutcome.Success -> parsedApps!!.fold(
                             { l -> it.copy(apps = l, appsError = null) },
                             { e -> it.copy(apps = null, appsError = e.message ?: "unreadable app list") })
                         is DroidcOutcome.Failure -> it.copy(apps = null, appsError = apps.error.message)
@@ -317,6 +319,7 @@ class SessionService : Service() {
                 client(EngineEnv.DEFAULT_CONTAINER).removeContainer(name, asRoot)
             }
             if (outcome is DroidcOutcome.Success) {
+                guestNotifier.removeContainer(name)
                 setRootModeEnabled(this@SessionService, name, false)
                 SessionChoice.forget(prefs, name)
                 ShapeChange.forget(prefs, name)
@@ -1100,6 +1103,11 @@ class SessionService : Service() {
     fun storageSettings(container: String) = SharedStorage.read(prefs, container)
 
     private fun ensureServices(env: EngineEnv, b: ProotCommandBuilder) {
+        if (synchronized(services) { services[env.container]?.alive == true }) return
+        val apps = kotlinx.coroutines.runBlocking { client(env.container).apps() }
+        (apps as? DroidcOutcome.Success)?.let { result ->
+            runCatching { result.apps() }.getOrNull()?.let { guestNotifier.setApps(env.container, it.apps) }
+        }
         synchronized(services) {
             val cur = services[env.container]
             if (cur != null && cur.alive) return

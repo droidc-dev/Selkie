@@ -134,6 +134,10 @@ when the screen is left; Stop ends it.
 Guest notifications for a container are posted silently while its running desktop surface or selected terminal
 tab is on a resumed screen and the device is interactive. They remain in the notification shade and bridge to
 Wear; notifications from other containers alert normally.
+Guest notifications use a channel group per container and default and urgent channels per app,
+named from its desktop entry where available. Unknown apps share an "Other Linux apps" pair;
+low-priority posts are silent on the default channel. Jobs use a low-importance "Running tasks"
+channel per container. Channel settings survive link restarts and are removed with the container.
 Across containers, guest posts share a four-per-second token bucket; queued updates coalesce by key.
 After ten new notifications from one app in a rolling minute, further ones are represented by a
 per-app summary until they age out. At most 40 guest notifications (including summaries) are shown
