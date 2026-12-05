@@ -184,10 +184,21 @@ fn connect(socket: &std::path::Path) -> (Connection, EventQueue<Client>, Client)
 
 /// Maps a toplevel with one buffer, which gives it keyboard focus.
 fn map(q: &mut EventQueue<Client>, c: &mut Client) -> wl_surface::WlSurface {
+    map_with_geometry(q, c, None)
+}
+
+fn map_with_geometry(
+    q: &mut EventQueue<Client>,
+    c: &mut Client,
+    geometry: Option<(i32, i32)>,
+) -> wl_surface::WlSurface {
     let qh = q.handle();
     let surface = c.compositor.as_ref().unwrap().create_surface(&qh, ());
     let xs = c.wm.as_ref().unwrap().get_xdg_surface(&surface, &qh, ());
     let _top = xs.get_toplevel(&qh, ());
+    if let Some((x, y)) = geometry {
+        xs.set_window_geometry(x, y, 16, 16);
+    }
     surface.commit();
     until(q, c, "configure", |c| c.acked > 0);
     let (w, h) = (16, 16);
@@ -372,6 +383,32 @@ fn app_mode_reports_the_cursor_in_view_pixels() {
         &sink,
         &Some(TextInputState {
             cursor_rect: Some([20, 40, 4, 30]),
+            ..Default::default()
+        }),
+    );
+    h.stop();
+}
+
+#[test]
+fn extreme_window_geometry_and_cursor_do_not_overflow() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("wayland-0");
+    let h = server::start_app(&socket, 200, 100, 1.0, None).unwrap();
+    let sink = MemoryTextInput::default();
+    h.send(server::Command::TextInputSink(Some(Box::new(sink.clone()))));
+
+    let (_conn, mut q, mut c) = connect(&socket);
+    let _surface = map_with_geometry(&mut q, &mut c, Some((i32::MIN, i32::MAX)));
+    let ti = text_input(&mut q, &mut c);
+    until(&mut q, &mut c, "enter", |c| c.events == ["enter"]);
+    ti.enable();
+    ti.set_cursor_rectangle(1, i32::MIN, 2, 15);
+    ti.commit();
+    q.roundtrip(&mut c).unwrap();
+    wait_state(
+        &sink,
+        &Some(TextInputState {
+            cursor_rect: Some([i32::MAX, i32::MIN, 2, 15]),
             ..Default::default()
         }),
     );

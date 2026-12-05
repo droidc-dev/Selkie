@@ -372,6 +372,32 @@ fn stale_socket_is_replaced() {
 }
 
 #[test]
+fn oversized_shm_width_is_rejected_without_stopping_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("wayland-0");
+    let h = server::start(&socket, 10, 10, None).unwrap();
+    let conn = Connection::from_socket(UnixStream::connect(&socket).unwrap()).unwrap();
+    let mut q = conn.new_event_queue();
+    let qh = q.handle();
+    conn.display().get_registry(&qh, ());
+    let mut c = Client::default();
+    q.roundtrip(&mut c).unwrap();
+    let fd = rustix::fs::memfd_create("test", rustix::fs::MemfdFlags::CLOEXEC).unwrap();
+    rustix::io::write(&fd, &[0; 4]).unwrap();
+    let pool = c.shm.as_ref().unwrap().create_pool(fd.as_fd(), 4, &qh, ());
+    let _buffer = pool.create_buffer(0, i32::MAX, 1, 4, wl_shm::Format::Xrgb8888, &qh, ());
+    assert!(q.roundtrip(&mut c).is_err());
+
+    let conn = Connection::from_socket(UnixStream::connect(&socket).unwrap()).unwrap();
+    let mut q = conn.new_event_queue();
+    conn.display().get_registry(&q.handle(), ());
+    let mut c = Client::default();
+    q.roundtrip(&mut c).unwrap();
+    assert!(c.shm.is_some());
+    h.stop();
+}
+
+#[test]
 fn keyboards_follow_the_platform_layout() {
     use selkie_compositor::keymap::{Key, Layout, Sym, US};
     let dir = tempfile::tempdir().unwrap();
