@@ -50,6 +50,14 @@ DNS servers come from `ConnectivityManager` link properties because Android has 
 `DroidcClient` can also launch a downloaded engine when `EngineEnv.engineDir` is set. It prefixes
 the command with `/system/bin/linker64` and supplies `DROIDC_SELF` and `DROIDC_LAUNCHER` so droidc
 can re-exec itself. The app does not set this directory yet, and proot remains bundled.
+The artifact staging helper accepts only digest-pinned references, invokes the bundled engine's
+`artifact pull` with a previously nonexistent destination, checks the verified manifest's
+host-link protocol annotation and required files, makes the guest engine executable, and seals the
+staging directory before atomically publishing it under the digest. It does not activate the result.
+The returned annotations do not include a resolved digest, so a mutable tag cannot safely
+name an engine directory. The bundled droidc's default trust policy does not yet include a droidc
+engine publisher; without an applicable explicit policy, a pull fails closed. Production update
+discovery and activation remain dependent on the upstream publishing and trust-policy work.
 
 ## Containers
 
