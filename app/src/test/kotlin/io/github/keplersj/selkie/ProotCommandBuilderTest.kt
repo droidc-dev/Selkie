@@ -20,6 +20,7 @@ class ProotCommandBuilderTest {
         val b = ProotCommandBuilder(TestEnv.env(), spec, mapOf("/proc/stat" to File("/files/guest/generated/proc_stat")))
         val inv = b.interactiveShell()
         assertEquals(listOf(
+            "/system/bin/sh", "-c", "umask 022; exec \"\$@\"", "sh",
             "/lib/libproot.so", "--kill-on-exit", "--link2symlink", "-i", "10234:10234",
             "-r", "/files/droidc/current/rootfs", "-w", "/root",
             "-b", "/dev:/dev", "-b", "/proc:/proc", "-b", "/sys:/sys",
@@ -100,7 +101,7 @@ class ProotCommandBuilderTest {
         val server = b.spawnServer()
         val launcher = server.argv.dropWhile { it != "--" }.drop(1)
         assertEquals(listOf("/lib/libdroidc.so", "spawn-server", "--socket", env.spawnerSocket, "--uid", "10234", "--"),
-            server.argv.take(7))
+            server.argv.drop(4).take(7))
         assertEquals(b.prootArgs(rootMode = true), launcher)
         assertEquals("/lib/libproot-loader.so", server.env["PROOT_LOADER"])
         assertEquals("the sandboxes it starts keep their hard links in the same place", "/files/proot-l2s", server.env["PROOT_L2S_DIR"])
