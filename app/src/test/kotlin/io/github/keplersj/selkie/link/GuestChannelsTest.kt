@@ -56,6 +56,15 @@ class GuestChannelsTest {
         assertEquals(Uri.parse("content://example/sound"), manager.getNotificationChannel(id).sound)
     }
 
+    @Test fun unavailableAppsKeepTheirChannelsAndNames() {
+        val id = channels.channel("bluefin", "missing", "Missing", "normal")
+        manager.getNotificationChannel(id).importance = NotificationManager.IMPORTANCE_LOW
+        channels.setApps("bluefin", listOf(AppEntry("missing.desktop", "Missing", available = false)))
+        assertEquals(NotificationManager.IMPORTANCE_LOW, manager.getNotificationChannel(id).importance)
+        assertEquals("$id/urgent", manager.getNotificationChannel("$id/urgent").id)
+        assertEquals(id, channels.channel("bluefin", null, "Missing", "normal"))
+    }
+
     @Test fun refreshRemovesOnlyUninstalledAppChannelsEvenAfterRestart() {
         val removed = channels.channel("bluefin", "removed", null, "normal")
         val kept = channels.channel("bluefin", "kept", null, "normal")

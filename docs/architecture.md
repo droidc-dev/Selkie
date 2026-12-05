@@ -189,6 +189,13 @@ channel per container. The per-container "Terminal" channel is available for ter
 once they are implemented. Channel settings survive link restarts; app channels are removed when a
 successful app-list refresh no longer contains their desktop entry, and all channels are removed with
 the container. Hidden desktop entries still count as installed.
+Apps that droidc reports unavailable also remain installed for notification channels, but are left
+out of the Apps tab's normal list, the TV app row, and launcher shortcuts. The Apps tab can show
+them and their reported reasons, as can the TV home screen. Existing pinned shortcuts explain the problem rather than launch
+the app. Older engines without availability metadata show all entries as before. Availability is a
+static check, not a guarantee that an app or its services will run.
+Selkie refreshes app metadata when returning from guest screens and checks it again before opening a
+launcher shortcut, so changes made inside the guest can be reflected without restarting Selkie.
 Across containers, guest posts share a four-per-second token bucket; queued updates coalesce by key.
 After ten new notifications from one app in a rolling minute, further ones are represented by a
 per-app summary until they age out. At most 40 guest notifications (including summaries) are shown
