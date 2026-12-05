@@ -31,12 +31,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.keplersj.selkie.engine.AppEntry
 import io.github.keplersj.selkie.engine.EngineEnv
+import io.github.keplersj.selkie.engine.ShapeChange
 import io.github.keplersj.selkie.link.GuestNotifier
 import io.github.keplersj.selkie.platform.AppShortcuts
 import io.github.keplersj.selkie.platform.PhantomProcessCheck
@@ -247,7 +249,12 @@ class MainActivity : ComponentActivity() {
         val op = state.operation
         val needPhantom = (phantom == PhantomProcessCheck.State.RESTRICTED || phantom == PhantomProcessCheck.State.UNVERIFIED) && !acknowledged
 
-        val main: @Composable () -> Unit = { Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+        val phoneDesktop = screen == "desktop" && state.desktopApp == null &&
+            ShapeChange.shapeOf(LocalConfiguration.current) == "phone" &&
+            rootRequest == null && !needPhantom && op is Operation.Idle
+        val main: @Composable () -> Unit = { Box(
+            if (phoneDesktop) Modifier.fillMaxSize() else Modifier.fillMaxSize().safeDrawingPadding()
+        ) {
             when {
                 // A security screen leaves whatever was showing, a session included, and comes back to it after.
                 rootRequest != null -> {

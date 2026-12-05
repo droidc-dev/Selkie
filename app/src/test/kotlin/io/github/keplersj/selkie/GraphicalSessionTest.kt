@@ -62,6 +62,14 @@ class GraphicalSessionTest {
         assertEquals(4f, DisplayScale.forDensity(5f))
     }
 
+    @Test fun nativePhoneOutputOnlyForNestedPhoneSessions() {
+        assertTrue(DisplayScale.phoneSession("phone", "wayland"))
+        assertFalse(DisplayScale.phoneSession("tablet", "wayland"))
+        assertFalse(DisplayScale.phoneSession("desktop", "wayland"))
+        assertFalse(DisplayScale.phoneSession("phone", "screencast"))
+        assertFalse(DisplayScale.phoneSession("phone", null))
+    }
+
     @Test fun shellSpecSession() {
         val line = """{"event":"result","ok":true,"data":{"rootfs":"/r","session":{"name":"GNOME",""" +
             """"renderer":"screencast","exec":["gnome-shell","--headless"],"services":[["pipewire"]],""" +
