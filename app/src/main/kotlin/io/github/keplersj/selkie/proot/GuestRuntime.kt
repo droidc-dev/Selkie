@@ -19,7 +19,7 @@ object GuestRuntime {
      */
     fun clearForBoot(env: EngineEnv, servicesRunning: Boolean, proc: File = File("/proc")): Boolean {
         if (servicesRunning || hasProot(env, proc)) return false
-        for (dir in listOf(env.guestRun, env.guestTmp, env.guestShm)) {
+        for (dir in listOf(env.guestRun, env.guestTmp, env.guestShm, env.guestDev)) {
             val path = dir.toPath()
             if (!Files.exists(path, NOFOLLOW_LINKS)) continue
             // walkFileTree does not follow symlinks, including a replaced top-level mount point.

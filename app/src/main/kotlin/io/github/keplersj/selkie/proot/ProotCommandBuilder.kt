@@ -19,7 +19,7 @@ internal fun guestCommand(argv: List<String>): List<String> =
  * Builds the proot command line for entering the current deployment. Pure: no I/O, so the exact
  * argv is unit-tested. [GuestFiles] creates the host files/dirs that the binds refer to.
  *
- * Android binds: /dev, /proc, /sys, libdroidc-guest.so -> /usr/bin/droidc, writable /tmp, /run, /dev/shm,
+ * A private /dev with selected host nodes, /proc, /sys, libdroidc-guest.so -> /usr/bin/droidc, writable /tmp, /run, /dev/shm,
  * generated resolv.conf, and fake /proc files for entries Android hides. Binds from
  * `droidc shell-spec` come after, so guest paths under /run (e.g. /run/droidc/root) land inside
  * the writable /run dir.
@@ -36,6 +36,7 @@ class ProotCommandBuilder(
     private val guestEnv: Map<String, String> = emptyMap(),
     /** Android's shared storage, where the container's settings put it ([io.github.keplersj.selkie.storage.SharedStorage]). */
     private val storage: List<Bind> = emptyList(),
+    private val hostUsbDir: File = File("/dev/bus/usb"),
 ) {
     fun prootArgs(rootMode: Boolean = false): List<String> = buildList {
         add(env.prootBin.path)
@@ -45,7 +46,8 @@ class ProotCommandBuilder(
         add("-r"); add(spec.rootfs)
         add("-w"); add(spec.cwd)
         fun bind(host: String, guest: String) { add("-b"); add("$host:$guest") }
-        bind("/dev", "/dev")
+        bind(env.guestDev.path, "/dev")
+        for (node in GuestFiles.deviceNodes + "pts") bind("/dev/$node", "/dev/$node")
         bind("/proc", "/proc")
         bind("/sys", "/sys")
         bind(env.droidcGuestBin.path, "/usr/bin/droidc")
@@ -59,8 +61,11 @@ class ProotCommandBuilder(
         // link2symlink records absolute targets here; they must also resolve through the guest root.
         bind(env.prootL2s.path, env.prootL2s.path)
         bind(resolvConf.path, "/etc/resolv.conf")
-        // The USB devices Android granted (UsbBridge). A root-mode guest opens the real nodes instead.
-        if (!rootMode) {
+        // The USB devices Android granted (UsbBridge). Preserve direct USB for fake-root commands.
+        if (rootMode) {
+            // Some Android devices have no usbfs tree; don't pass PRoot a missing bind source.
+            if (hostUsbDir.isDirectory) bind(hostUsbDir.path, "/dev/bus/usb")
+        } else {
             bind(env.usbDevDir.path, "/dev/bus/usb")
             bind(env.usbSysDir.path, "/sys/bus/usb/devices")
         }

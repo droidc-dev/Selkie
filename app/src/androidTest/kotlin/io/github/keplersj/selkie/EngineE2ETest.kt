@@ -150,6 +150,29 @@ class EngineE2ETest {
         assertEquals("id output: $id", 0, c4)
         val (c5, root) = inGuest(b.command(listOf("/usr/bin/id", "-u"), rootMode = true))
         assertEquals("root id output: $root", 0, c5); assertEquals("0", root.trim())
+        val usbProbe = File(env.usbDevDir, "selkie-e2e-probe")
+        usbProbe.writeText("usb-bridge")
+        try {
+            val (devExit, devOutput) = inGuest(b.command(listOf("/bin/sh", "-ec", """
+                ls -l /dev
+                test "${'$'}(LC_ALL=C ls -A /dev | paste -sd ' ')" = 'bus fd null ptmx pts random shm stderr stdin stdout tty urandom zero'
+                for node in null zero random urandom tty ptmx; do
+                    test -c "/dev/${'$'}node"
+                done
+                : > /dev/null
+                : <> /dev/ptmx
+                test -d /dev/pts
+                test "${'$'}(cat /dev/bus/usb/selkie-e2e-probe)" = usb-bridge
+                test "${'$'}(stat -c %a /dev/shm)" = 1777
+                test "${'$'}(readlink /dev/fd)" = /proc/self/fd
+                test "${'$'}(readlink /dev/stdin)" = /proc/self/fd/0
+                test "${'$'}(readlink /dev/stdout)" = /proc/self/fd/1
+                test "${'$'}(readlink /dev/stderr)" = /proc/self/fd/2
+            """.trimIndent())))
+            assertEquals("minimal /dev output: $devOutput", 0, devExit)
+        } finally {
+            usbProbe.delete()
+        }
         val (linksExit, links) = inGuest(b.command(listOf("/bin/sh", "-c", GuestRepros.HARD_LINKS)))
         log("hard links exit=$linksExit\n$links")
         assertEquals("hard links output: $links", 0, linksExit)
