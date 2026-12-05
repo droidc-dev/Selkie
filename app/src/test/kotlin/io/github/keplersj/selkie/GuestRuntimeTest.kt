@@ -22,7 +22,7 @@ class GuestRuntimeTest {
 
     private fun stale(env: EngineEnv): List<File> = listOf(
         File(env.guestRuntimeDir, "pipewire-0.lock"), File(env.guestRun, "systemd/stale"),
-        File(env.guestTmp, "node-compile-cache/stale"), File(env.guestShm, "stale"),
+        File(env.guestTmp, "node-compile-cache/stale"), File(env.guestShm, "stale"), File(env.guestDev, "stale"),
     ).onEach { it.parentFile.mkdirs(); it.writeText("stale") }
 
     @Test fun coldStartsClearAllVolatileFilesAndRecreatePrivateRuntime() {
@@ -33,8 +33,11 @@ class GuestRuntimeTest {
         val generated = File(env.guestGenerated, "keep").apply { parentFile.mkdirs(); writeText("keep") }
         val spec = ShellSpec(rootfs.path, listOf(Bind("/state", "/run/droidc/root")), emptyMap(), "/")
         // Every cold start is a boot, including a fresh service after force-stop or device reboot.
+        val stdout = File(env.guestDev, "stdout").toPath()
         repeat(2) {
             val files = stale(env)
+            Files.deleteIfExists(stdout)
+            Files.createFile(stdout)
             val socket = File(env.guestRuntimeDir, "dead.sock")
             val process = ProcessBuilder("python3", "-c",
                 "import socket; s = socket.socket(socket.AF_UNIX); s.bind('dead.sock'); s.close()")
@@ -55,6 +58,8 @@ class GuestRuntimeTest {
             assertEquals("700".toInt(8), mode(env.guestRuntimeDir))
             assertEquals("1777".toInt(8), mode(env.guestTmp))
             assertEquals("1777".toInt(8), mode(env.guestShm))
+            assertEquals("755".toInt(8), mode(env.guestDev))
+            assertEquals("/proc/self/fd/1", Files.readSymbolicLink(stdout).toString())
             assertEquals("keep", persistent.readText())
             assertEquals("keep", generated.readText())
         }
