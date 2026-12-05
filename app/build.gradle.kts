@@ -46,6 +46,8 @@ val nativeBinDir: File = (findProperty("selkie.nativeBinDir") as String?)?.let {
 // The watch remote talks to the watch over the Wear Data Layer, which needs Google Play services.
 // -Pselkie.wear=false builds without them (F-Droid and the like): the remote is left out, the rest is the same.
 val wearRemote = (findProperty("selkie.wear") as String?) != "false"
+// Play builds must never download executable engine updates.
+val playBuild = (findProperty("selkie.playBuild") as String?) == "true"
 val allowMissingNative = (findProperty("selkie.allowMissingNative") as String?) == "true"
 val jniLibsOut = layout.projectDirectory.dir("src/main/jniLibs")
 
@@ -93,6 +95,7 @@ android {
         ndk { abiFilters += abis }
         buildConfigField("String", "SELKIE_COMMIT", buildConfigString(selkieCommit))
         buildConfigField("String", "DROIDC_REF", buildConfigString(droidcRef))
+        buildConfigField("boolean", "ENGINE_UPDATES", (!playBuild).toString())
         buildConfigField("String", "PROOT_SOURCE_URL",
             "\"https://github.com/keplersj/Selkie/releases/tag/v$appVersion\"")
     }
