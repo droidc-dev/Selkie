@@ -1,9 +1,11 @@
 package io.github.keplersj.selkie.ui
 
 import android.app.usage.StorageStatsManager
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.os.Process
+import android.os.Build
 import android.os.StatFs
 import android.os.storage.StorageManager
 import android.provider.Settings
@@ -73,6 +75,8 @@ fun SettingsContent(
     /** Whether Selkie has All files access, for containers' shared storage (#112). */
     filesAccess: Boolean = true,
     onFilesAccess: () -> Unit = {},
+    liveUpdatesOff: Boolean = false,
+    onLiveUpdatesSettings: () -> Unit = {},
 ) {
     val cs = MaterialTheme.colorScheme
     Column(
@@ -98,6 +102,11 @@ fun SettingsContent(
                         else "Selkie can't show progress or what is running",
                     leading = { Icon(SelkieIcons.Bell, contentDescription = null) },
                     trailing = { TextButton(onClick = onNotificationSettings) { Text(if (notificationsOn) "Change" else "Turn on") } })
+                if (liveUpdatesOff) {
+                    GroupItem("Live Updates off", supporting = "Allow live progress for container operations",
+                        leading = { Icon(SelkieIcons.Bell, contentDescription = null) },
+                        trailing = { TextButton(onClick = onLiveUpdatesSettings) { Text("Turn on") } })
+                }
                 GroupItem(if (filesAccess) "Files access allowed" else "Files access off",
                     supporting = if (filesAccess) "Containers can open your shared storage"
                         else "Containers can't open your Download, Pictures and other folders",
@@ -146,12 +155,18 @@ fun SettingsScreen(rail: Boolean, phantom: PhantomProcessCheck.State, suFound: B
                    onPhantomHelp: () -> Unit, onAbout: () -> Unit, onShape: () -> Unit = {}) {
     val ctx = LocalContext.current
     var notificationsOn by remember { mutableStateOf(NotificationManagerCompat.from(ctx).areNotificationsEnabled()) }
+    var liveUpdatesOff by remember {
+        mutableStateOf(Build.VERSION.SDK_INT >= 36 &&
+            !ctx.getSystemService(NotificationManager::class.java).canPostPromotedNotifications())
+    }
     var filesAccess by remember { mutableStateOf(StorageAccess.granted(ctx)) }
     val askFiles = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         filesAccess = StorageAccess.granted(ctx)
     }
     LifecycleResumeEffect(Unit) {
         notificationsOn = NotificationManagerCompat.from(ctx).areNotificationsEnabled()
+        liveUpdatesOff = Build.VERSION.SDK_INT >= 36 &&
+            !ctx.getSystemService(NotificationManager::class.java).canPostPromotedNotifications()
         filesAccess = StorageAccess.granted(ctx)
         onPauseOrDispose {}
     }
@@ -168,6 +183,13 @@ fun SettingsScreen(rail: Boolean, phantom: PhantomProcessCheck.State, suFound: B
             }
         },
         onAbout = onAbout, onShape = onShape, filesAccess = filesAccess,
+        liveUpdatesOff = liveUpdatesOff,
+        onLiveUpdatesSettings = {
+            if (Build.VERSION.SDK_INT >= 36) runCatching {
+                ctx.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName))
+            }
+        },
         onFilesAccess = { if (!StorageAccess.openSettings(ctx)) askFiles.launch(StorageAccess.LEGACY_PERMISSIONS) })
 }
 

@@ -195,7 +195,11 @@ while image-owned and works after `--undo`.
 
 Operations (switch/upgrade/rollback) and terminal sessions live in `SessionService` so they outlive the activity.
 The service enters the foreground (type `specialUse`) while an operation runs or a session is open; the
-notification shows progress or "N sessions running" with a Stop action. The activity re-binds and re-attaches.
+notification shows progress or "N sessions running" with a Stop action. On Android 16 and later, user-initiated
+install, switch, upgrade and rollback progress has a separate operation notification, with phase segments and
+promotion when permitted. A dismissed operation is not promoted again; its completion or failure is a plain
+notification. The session notification remains unpromoted. Earlier Android versions retain foreground progress.
+The activity re-binds and re-attaches.
 
 Android controls CPU groups separately from process importance and the foreground service. On the reported
 Samsung device, both Selkie and its guest were moved to `/background` while another app had focus; the

@@ -113,6 +113,9 @@ class SessionService : Service() {
     val keepAwake: StateFlow<Boolean> = _keepAwake.asStateFlow()
 
     private var opJob: Job? = null
+    private val operationNotifications by lazy {
+        if (Build.VERSION.SDK_INT >= 36) OperationNotifications(this) else null
+    }
     /** The watch remote: a no-op in builds without Play services. */
     private var watchLink: AutoCloseable? = null
     private var foreground = false
@@ -161,6 +164,7 @@ class SessionService : Service() {
     override fun onCreate() {
         super.onCreate()
         ensureChannel()
+        operationNotifications?.clearInterrupted()
         val saved = prefs.getString(KEY_CONTAINER, null)?.takeIf { EngineEnv.isValidContainerName(it) }
         if (saved != null) _state.update { it.copy(container = saved) }
         val env = newEnv()
@@ -181,6 +185,11 @@ class SessionService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) { stopEverything(); return START_NOT_STICKY }
+        if (intent?.action == OperationNotifications.ACTION_DISMISSED) {
+            operationNotifications?.dismiss(intent.data?.lastPathSegment)
+            operationNotifications?.update(_state.value.operation)
+            return START_NOT_STICKY
+        }
         if (intent?.action == ACTION_MEDIA) {
             intent.getStringExtra(EXTRA_VERB)?.let { mediaBridge?.handleAction(it) }
             return START_NOT_STICKY
@@ -204,6 +213,7 @@ class SessionService : Service() {
 
     override fun onDestroy() {
         destroying = true
+        operationNotifications?.cancelRunning()
         stopDesktop()
         terminals.values.forEach { it.session.finishIfRunning() }
         // Selkie ended these itself, so the next start has nothing to explain.
@@ -409,6 +419,9 @@ class SessionService : Service() {
         if (_state.value.operation is Operation.Running) return
         val container = _state.value.container
         val creating = kind == OpKind.SWITCH && _state.value.status?.current == null
+        if (kind in setOf(OpKind.SWITCH, OpKind.UPGRADE, OpKind.ROLLBACK)) {
+            operationNotifications?.start(UUID.randomUUID().toString())
+        }
         _state.update { it.copy(operation = Operation.Running(kind, ref, container = container, insecure = insecure,
             creating = creating)) }
         startForegroundService(Intent(this, SessionService::class.java))
@@ -428,33 +441,34 @@ class SessionService : Service() {
                     }
                     updateForeground()
                 }
+                var r = result
+                // Root mode: the deployment now current must carry the image's owners (a rollback to
+                // one made before root mode, or a switch that reused an older deployment).
+                if (r?.ok == true && c.useRoot && kind in setOf(OpKind.SWITCH, OpKind.UPGRADE, OpKind.ROLLBACK)) {
+                    val cur = (withContext(Dispatchers.IO) { c.status() } as? DroidcOutcome.Success)
+                        ?.let { runCatching { it.status() }.getOrNull() }?.current
+                    if (cur != null && !cur.imageOwned) {
+                        _state.update { it.copy(operation = Operation.Running(kind, ref, "ownership",
+                            message = "Applying image ownership", container = container, insecure = insecure,
+                            creating = creating)) }
+                        updateForeground(force = true)
+                        c.fixOwnership(undo = false).collect { ev -> if (ev is DroidcEvent.Result) r = ev }
+                    }
+                }
+                if (r?.ok == true) onSuccess()
+                _state.update {
+                    it.copy(operation = if (r?.ok == true) Operation.Done(kind, "${kind.label} finished", container, creating)
+                    else Operation.Failed(kind, ref, insecure,
+                        r?.error ?: DroidcError(ErrorKind.INTERNAL, "no result"), c.stderrTail(), container, creating))
+                }
+                updateForeground(force = true)
+                refreshStatus()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 _state.update { it.copy(operation = Operation.Cancelled(kind)) }
                 updateForeground(force = true)
                 refreshStatus()
                 throw e
             }
-            var r = result
-            // Root mode: the deployment now current must carry the image's owners (a rollback to
-            // one made before root mode, or a switch that reused an older deployment).
-            if (r?.ok == true && c.useRoot && kind in setOf(OpKind.SWITCH, OpKind.UPGRADE, OpKind.ROLLBACK)) {
-                val cur = (withContext(Dispatchers.IO) { c.status() } as? DroidcOutcome.Success)
-                    ?.let { runCatching { it.status() }.getOrNull() }?.current
-                if (cur != null && !cur.imageOwned) {
-                    _state.update { it.copy(operation = Operation.Running(kind, ref, "ownership",
-                        message = "Applying image ownership", container = container, insecure = insecure,
-                        creating = creating)) }
-                    c.fixOwnership(undo = false).collect { ev -> if (ev is DroidcEvent.Result) r = ev }
-                }
-            }
-            if (r?.ok == true) onSuccess()
-            _state.update {
-                it.copy(operation = if (r?.ok == true) Operation.Done(kind, "${kind.label} finished", container, creating)
-                else Operation.Failed(kind, ref, insecure,
-                    r?.error ?: DroidcError(ErrorKind.INTERNAL, "no result"), c.stderrTail(), container, creating))
-            }
-            updateForeground(force = true)
-            refreshStatus()
         }
     }
 
@@ -1328,6 +1342,7 @@ class SessionService : Service() {
     private fun updateForeground(force: Boolean = false) {
         recordRunning()
         val op = _state.value.operation
+        if (op !is Operation.Running) operationNotifications?.update(op)
         val active = op is Operation.Running || runningSessions() > 0 || desktopActive()
         if (!active) {
             stopCpuGroupMonitor()
@@ -1354,6 +1369,7 @@ class SessionService : Service() {
         val now = System.currentTimeMillis()
         if (!force && now - lastNotify < 1000) return
         lastNotify = now
+        if (op is Operation.Running) operationNotifications?.update(op)
         val n = buildNotification(op)
         val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
         ServiceCompat.startForeground(this, NOTIF_ID, n, type)
@@ -1370,7 +1386,8 @@ class SessionService : Service() {
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open)
             .addAction(0, "Stop", stop)
-        val text = if (op is Operation.Running) {
+        val text = if (op is Operation.Running && (Build.VERSION.SDK_INT < 36 ||
+                op.kind !in setOf(OpKind.SWITCH, OpKind.UPGRADE, OpKind.ROLLBACK))) {
             b.setContentTitle("${op.kind.label} ${op.ref ?: ""}".trim())
             val total = op.total
             if (total != null && total > 0) b.setProgress(100, (op.current * 100 / total).toInt().coerceIn(0, 100), false)
@@ -1382,7 +1399,7 @@ class SessionService : Service() {
             listOfNotNull(
                 "Desktop running".takeIf { desktopActive() },
                 "$n terminal${if (n == 1) "" else "s"} running".takeIf { n > 0 },
-            ).joinToString(" · ")
+            ).joinToString(" · ").ifEmpty { "Container operation running" }
         }
         val content = cpuGroupNotificationText(text, cpuWarning)
         b.setContentText(content)

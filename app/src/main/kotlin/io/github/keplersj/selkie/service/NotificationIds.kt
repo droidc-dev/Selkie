@@ -15,6 +15,8 @@ object NotificationIds {
     const val MEDIA = 4
     /** [io.github.keplersj.selkie.usb.UsbBridge]'s ask to use a plugged-in USB device, tagged with its device name. */
     const val USB_PROMPT = 5
+    /** User-initiated container operation, distinct from the session service. */
+    const val OPERATION = 6
 
-    val ALL = listOf(SESSION, ROOT_PROMPT, ADB_PAIRING, MEDIA, USB_PROMPT)
+    val ALL = listOf(SESSION, ROOT_PROMPT, ADB_PAIRING, MEDIA, USB_PROMPT, OPERATION)
 }
