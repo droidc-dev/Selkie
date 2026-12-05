@@ -6,10 +6,12 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.channels.SeekableByteChannel
+import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
 import java.nio.file.SecureDirectoryStream
+import java.nio.file.attribute.PosixFileAttributes
 import java.nio.file.StandardOpenOption
 import java.nio.channels.Channels
 import java.security.MessageDigest
@@ -17,6 +19,28 @@ import java.security.MessageDigest
 /** The glibc preload file belongs to the guest's filesystem view, never the host's. */
 object GuestPreload {
     private const val PRELOAD = "/etc/ld.so.preload"
+
+    /** Guest paths bound with proot's `!`, which creates them in the rootfs when the image lacks them. */
+    internal val CREATED_BY_BIND = listOf(PRELOAD, "/etc/hosts", "/etc/hostname")
+
+    /**
+     * Removes the empty files without any permission bits that proot leaves for [CREATED_BY_BIND] when it
+     * is killed before it can delete them. Nothing can read one, so a later start would fail on it. An
+     * image's own empty file keeps its permissions and stays.
+     */
+    @Synchronized
+    fun removeStubs(env: EngineEnv, spec: ShellSpec) {
+        val root = File(spec.rootfs).canonicalFile
+        val l2s = env.prootL2s.canonicalFile
+        for (guest in CREATED_BY_BIND) {
+            val path = guestFile(root, l2s, guest)?.file?.toPath() ?: continue
+            try {
+                val attrs = Files.readAttributes(path, PosixFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+                if (attrs.isRegularFile && attrs.size() == 0L && attrs.permissions().isEmpty()) Files.delete(path)
+            } catch (_: NoSuchFileException) {
+            }
+        }
+    }
 
     @Synchronized
     fun prepare(env: EngineEnv, spec: ShellSpec): Map<String, File> {
@@ -39,7 +63,9 @@ object GuestPreload {
         val imageFile = guestFile(root, l2s, PRELOAD) ?: error("Cannot resolve guest $PRELOAD")
         val original = try {
             withGuestFile(imageFile) { Channels.newInputStream(it).bufferedReader().readText() }
-        } catch (_: NoSuchFileException) { "" }
+        } catch (_: NoSuchFileException) { "" } catch (_: AccessDeniedException) {
+            error("Cannot read guest $PRELOAD: permission denied")
+        }
         val entries = original.lineSequence().flatMap { it.substringBefore('#').split(Regex("[\\s:]+")).asSequence() }.toSet()
         val additions = shims.filterNot { it in entries }
         val content = original + (if (additions.isNotEmpty() && original.isNotEmpty() && !original.endsWith('\n')) "\n" else "") +
