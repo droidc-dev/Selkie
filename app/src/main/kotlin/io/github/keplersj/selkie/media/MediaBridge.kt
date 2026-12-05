@@ -14,6 +14,7 @@ import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import io.github.keplersj.selkie.platform.GuestBranding
 import java.io.File
 import java.net.URI
 
@@ -25,6 +26,7 @@ import java.net.URI
  */
 class MediaBridge(
     private val context: Context,
+    container: String,
     private val hostPath: (String) -> File?,
     private val send: (String) -> Unit,
     /** Opens Selkie from the notification. */
@@ -33,6 +35,7 @@ class MediaBridge(
     private val actionIntent: (String) -> PendingIntent,
 ) {
     private val main = Handler(Looper.getMainLooper())
+    private val branding = GuestBranding(container)
     private val nm = context.getSystemService(NotificationManager::class.java)
     private val session = MediaSession(context, "Selkie desktop")
     @Volatile private var current: GuestPlayer? = null
@@ -84,14 +87,7 @@ class MediaBridge(
             return
         }
         val cover = cover(p.artUrl)
-        session.setMetadata(MediaMetadata.Builder().apply {
-            putString(MediaMetadata.METADATA_KEY_TITLE, p.title.ifEmpty { p.identity })
-            putString(MediaMetadata.METADATA_KEY_ARTIST, p.artist)
-            putString(MediaMetadata.METADATA_KEY_ALBUM, p.album)
-            putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, MediaMapping.subtitle(p))
-            p.lengthUs?.let { putLong(MediaMetadata.METADATA_KEY_DURATION, it / 1000) }
-            cover?.let { putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) }
-        }.build())
+        session.setMetadata(metadata(p, cover))
         session.setPlaybackState(PlaybackState.Builder()
             .setActions(MediaMapping.actions(p))
             .setState(MediaMapping.state(p), MediaMapping.positionMs(p), MediaMapping.speed(p),
@@ -101,6 +97,17 @@ class MediaBridge(
         nm.notify(NOTIF_ID, notification(p, cover))
     }
 
+    /** What the session tells Android about the track; the artist and subtitle lead with the container. */
+    internal fun metadata(p: GuestPlayer, cover: Bitmap?): MediaMetadata = MediaMetadata.Builder().apply {
+        putString(MediaMetadata.METADATA_KEY_TITLE, p.title.ifEmpty { p.identity })
+        putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, p.title.ifEmpty { p.identity })
+        putString(MediaMetadata.METADATA_KEY_ARTIST, branding.label(p.artist))
+        putString(MediaMetadata.METADATA_KEY_ALBUM, p.album)
+        putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, branding.label(MediaMapping.subtitle(p)))
+        p.lengthUs?.let { putLong(MediaMetadata.METADATA_KEY_DURATION, it / 1000) }
+        cover?.let { putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) }
+    }.build()
+
     private fun notification(p: GuestPlayer, cover: Bitmap?): Notification {
         val playing = p.status == "Playing"
         val actions = buildList {
@@ -109,10 +116,9 @@ class MediaBridge(
                 add(Notification.Action.Builder(null, if (playing) "Pause" else "Play", actionIntent("play-pause")).build())
             if (p.canNext) add(Notification.Action.Builder(null, "Next", actionIntent("next")).build())
         }
-        return Notification.Builder(context, CHANNEL)
-            .setSmallIcon(if (playing) android.R.drawable.ic_media_play else android.R.drawable.ic_media_pause)
+        return branding.notification(Notification.Builder(context, CHANNEL))
             .setContentTitle(p.title.ifEmpty { p.identity })
-            .setContentText(MediaMapping.subtitle(p))
+            .setContentText(branding.label(MediaMapping.subtitle(p)))
             .setLargeIcon(cover)
             .setContentIntent(contentIntent)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
@@ -128,6 +134,7 @@ class MediaBridge(
     private fun cover(url: String): Bitmap? {
         art?.let { (u, b) -> if (u == url) return b }
         val b = MediaMapping.guestFilePath(url)?.let(hostPath)?.let { decode(it) }
+            ?.let { branding.artwork(context, it) }
         art = url to b
         return b
     }

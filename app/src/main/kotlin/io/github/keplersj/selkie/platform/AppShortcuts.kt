@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
 import androidx.core.content.pm.ShortcutInfoCompat
@@ -64,6 +65,24 @@ object AppShortcuts {
         runCatching { ShortcutManagerCompat.pushDynamicShortcut(context, info(context, container, app)) }
     }
 
+    /** Replaces shortcuts published by older versions, including pinned shortcuts of other containers. */
+    @Synchronized
+    fun migrateBranding(context: Context) {
+        val prefs = context.getSharedPreferences("shortcut_branding", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("migrated", false)) return
+        runCatching {
+            val flags = ShortcutManagerCompat.FLAG_MATCH_DYNAMIC or ShortcutManagerCompat.FLAG_MATCH_PINNED
+            val shortcuts = ShortcutManagerCompat.getShortcuts(context, flags).mapNotNull { old ->
+                val target = target(old.intent) ?: return@mapNotNull null
+                if (old.id != id(target.container, target.app)) return@mapNotNull null
+                info(context, target.container, AppEntry(id = target.app, name = target.name))
+            }
+            if (shortcuts.isEmpty() || ShortcutManagerCompat.updateShortcuts(context, shortcuts))
+                prefs.edit().putBoolean("migrated", true).apply()
+        }
+    }
+
+    @Synchronized
     fun removeUnavailable(context: Context, container: String, apps: List<AppEntry>) {
         val ids = apps.filterNot { it.available }.map { id(container, it.id) }
         if (ids.isNotEmpty()) runCatching { ShortcutManagerCompat.removeDynamicShortcuts(context, ids) }
@@ -78,19 +97,27 @@ object AppShortcuts {
         }
     }
 
-    private fun info(context: Context, container: String, app: AppEntry): ShortcutInfoCompat =
-        ShortcutInfoCompat.Builder(context, id(container, app.id))
-            .setShortLabel(app.name)
-            .setLongLabel("${app.name} ($container)")
-            .setIcon(icon(context, app))
+    internal fun info(context: Context, container: String, app: AppEntry): ShortcutInfoCompat {
+        val branding = GuestBranding(container)
+        return ShortcutInfoCompat.Builder(context, id(container, app.id))
+            .setShortLabel(branding.label(app.name))
+            .setLongLabel(branding.label(app.name))
+            .setIcon(icon(context, app, branding))
             .setIntent(intent(context, container, app))
             .build()
+    }
+
+    internal fun badgeBounds(size: Int): RectF {
+        val center = size * 0.62f
+        val radius = size * 0.12f
+        return RectF(center - radius, center - radius, center + radius, center + radius)
+    }
 
     /**
      * An adaptive icon: the app's icon from the container's theme in the middle of a light square
      * (the launcher masks it to its own shape), or the app's initial when the theme has none.
      */
-    private fun icon(context: Context, app: AppEntry): IconCompat {
+    private fun icon(context: Context, app: AppEntry, branding: GuestBranding): IconCompat {
         val density = context.resources.displayMetrics.density
         val size = (108 * density).toInt()
         val inner = (56 * density).toInt()
@@ -112,6 +139,8 @@ object AppShortcuts {
             val y = size / 2f - (paint.descent() + paint.ascent()) / 2
             canvas.drawText(app.name.take(1).uppercase(), size / 2f, y, paint)
         }
+        val badge = badgeBounds(size)
+        branding.badge(context, canvas, badge.centerX(), badge.centerY(), badge.width() / 2)
         return IconCompat.createWithAdaptiveBitmap(bmp)
     }
 }

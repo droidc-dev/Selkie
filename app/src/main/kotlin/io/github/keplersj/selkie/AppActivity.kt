@@ -19,6 +19,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.keplersj.selkie.platform.AppShortcuts
 import io.github.keplersj.selkie.engine.unavailableDescription
+import io.github.keplersj.selkie.platform.GuestBranding
 import io.github.keplersj.selkie.service.DesktopState
 import io.github.keplersj.selkie.service.Operation
 import io.github.keplersj.selkie.service.SessionService
@@ -70,7 +71,12 @@ class AppActivity : ComponentActivity() {
     private fun setTarget(intent: Intent?) {
         val t = AppShortcuts.target(intent)
         targetState.value = t
-        if (t != null) setTaskDescription(ActivityManager.TaskDescription("${t.name} · ${t.container}"))
+        if (t != null) setTaskDescription(taskDescription(t))
+    }
+
+    internal companion object {
+        fun taskDescription(target: AppShortcuts.Target): ActivityManager.TaskDescription =
+            GuestBranding(target.container).taskDescription(target.name)
     }
 
     override fun onDestroy() {
