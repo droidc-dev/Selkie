@@ -125,7 +125,7 @@ object AppShortcuts {
             val y = size / 2f - (paint.descent() + paint.ascent()) / 2
             canvas.drawText(app.name.take(1).uppercase(), size / 2f, y, paint)
         }
-        branding.badge(context, canvas, size * 0.68f, size * 0.68f, size * 0.12f)
+        branding.badge(context, canvas, size * 0.65f, size * 0.65f, size * 0.12f)
         return IconCompat.createWithAdaptiveBitmap(bmp)
     }
 }
