@@ -65,26 +65,60 @@ update to the host engine as `DROIDC_ANDROID_FONT`. With no eligible update, dro
 alone. The engine only binds Android fonts for verified, non-insecure proot guests. Android may cache
 its font list for the lifetime of the app process, so an OS font update may require restarting Selkie.
 
-`DroidcClient` can also launch a downloaded engine when `EngineEnv.engineDir` is set. It prefixes
-the command with `/system/bin/linker64` and supplies `DROIDC_SELF` and `DROIDC_LAUNCHER` so droidc
-can re-exec itself. The app does not set this directory yet, and proot remains bundled.
-The artifact staging helper accepts only digest-pinned references, invokes the bundled engine's
-`artifact pull` with a previously nonexistent destination, checks the verified manifest's
-host-link protocol annotation and required files, makes the guest engine executable, and seals the
-staging directory before atomically publishing it under the digest. It does not activate the result.
-The returned annotations do not include a resolved digest, so a mutable tag cannot safely
-name an engine directory. The bundled droidc's built-in default trust policy accepts
-`ghcr.io/droidc-dev/droidc-engine` only when signed keylessly by droidc's `release.yml` on `main`
-(GitHub OIDC issuer); an edited `policy.json` is kept as is, and without an applicable policy a pull
-fails closed. `EngineRegistry`
-can independently discover the newest stable SemVer-tagged GHCR engine release and return its
-digest-pinned reference. It is not wired into the app. Registry metadata and digests are untrusted:
-callers must use signature verification and a publisher trust policy before using the artifact.
-Discovery is synchronous (call off the main thread), bounded, and fails closed if pagination,
-authentication, or manifest validation fails. It accepts stable `X.Y.Z` and `vX.Y.Z` tags only,
-not prereleases, build metadata, or the rolling `main` tag. Production update discovery and
-activation remain future work.
-About shows the version and source of the engine it queries; currently that is always the bundled copy.
+### Engine updates
+
+Builds that may download code (every build today) keep the engine current without a new APK;
+`BuildConfig.ENGINE_UPDATES` is on by default and off with `-Pselkie.playBuild=true`, for a future
+Play build. With it off, Selkie never asks the registry for anything and always runs the bundled engine,
+whatever is in `filesDir/engines`.
+
+- **Check.** When `SessionService` starts, at most once a day, `EngineUpdater` asks `EngineRegistry` for
+  the newest stable `vX.Y.Z` tag of `ghcr.io/droidc-dev/droidc-engine` and its digest. The tag must name
+  an image index. The registry lookup only chooses a digest: Selkie authenticates nothing itself.
+- **Pull.** `EngineArtifact` runs the bundled engine's `artifact pull
+  ghcr.io/droidc-dev/droidc-engine@sha256:<index>`, never a tag, without root. droidc fetches that
+  index by digest, picks the platform manifest, and checks the cosign signature (on the platform
+  manifest or the index) against its trust policy, whose default trusts droidc's `release.yml` on
+  `main`. The files it places are hash-linked to that digest.
+- **Compatibility.** Selkie reads only the annotations `artifact pull` returns, which are the verified
+  platform manifest's: `io.github.droidc.host-link.protocol` must be in Selkie's supported range,
+  `io.github.droidc.selkie.min-version` must be present and not newer than Selkie's version (SemVer
+  precedence), and `org.opencontainers.image.version` must be SemVer and newer than any engine already
+  downloaded, and newer than the bundled engine's release version (see below). An engine with the bundled
+  engine's revision is skipped.
+- **Bundled version.** The pinned index is usually a `main` build, whose `org.opencontainers.image.version`
+  is droidc's unstamped Cargo version (`0.1.0`), so it says nothing about age. After verifying the pin, CI
+  looks up droidc's `release-<rev>` index for the same revision, verifies its signature with the same
+  identity, checks its digest and that its revision is the pin's full revision, and writes its version to
+  `DROIDC_VERSION`. Gradle puts it, the full revision and `droidc.digest` in `BuildConfig`
+  (`BUNDLED_ENGINE_*`). A build without that version (a pin droidc never released, or a local build)
+  fails closed: it never queries the registry and always runs the bundled engine.
+- **Staging.** The verified files are sealed read-only under `filesDir/engines/sha256-<index digest>/`,
+  their version is recorded in `versions`, and the digest is written to `pending`. The index digest is
+  the identity Selkie stores, compares and marks bad.
+- **Activation.** Only when nothing uses the engine (no terminal, desktop, container services or
+  operation), the pending engine must answer `--json version` through `/system/bin/linker64` with a
+  supported host-link protocol. Then `current` names it, and older engines and leftovers of interrupted
+  pulls are removed. `engineEnvFrom` uses `current` only if it is a complete directory that isn't bad,
+  whose recorded version is newer than the bundled engine's, and only if the app is still the build that
+  accepted it; otherwise the bundled engine.
+- **App updates.** `engines/app` records the build (version code and name, Selkie commit, bundled digest and
+  version) that accepted the downloaded engines. When it differs, `current`, `pending` and the recorded
+  versions are dropped (the `bad` list stays), the bundled engine runs, and the check runs again at once,
+  so an engine is kept only if it passes the protocol, `selkie.min-version` and newer-than-bundled checks
+  for this build.
+- **Running.** `DroidcClient` prefixes a downloaded engine with `/system/bin/linker64` and supplies
+  `DROIDC_SELF` and `DROIDC_LAUNCHER` so droidc can re-exec itself; the guest gets the downloaded
+  `libdroidc-guest.so` and shims. proot stays bundled.
+- **Fallback.** A downloaded engine that fails the activation probe, whose `host-link` says `ready`
+  without a supported protocol, or whose `host-link` gives up without ever saying `ready`, is marked bad
+  by its index digest and never used or pulled again. The bundled engine runs from the next start; a
+  session already running keeps the engine it started with.
+- **Root lock.** `artifact pull` takes droidc's root lock, which fails fast, so an operation (switch,
+  upgrade, rollback, clean-up, container removal) first stops a running pull; the check runs again on a
+  later day.
+
+About shows the version of the engine it runs and whether it is bundled or downloaded.
 
 ## Containers
 

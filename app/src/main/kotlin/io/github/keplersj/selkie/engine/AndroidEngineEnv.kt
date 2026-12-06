@@ -5,6 +5,8 @@ import android.content.res.Configuration
 import android.net.ConnectivityManager
 import android.os.Build
 import android.os.Process
+import io.github.keplersj.selkie.BuildConfig
+import java.io.File
 
 /** Android-specific construction of [EngineEnv] for [container], with that container's root mode setting. */
 fun engineEnvFrom(
@@ -14,11 +16,12 @@ fun engineEnvFrom(
 ): EngineEnv {
     val app = context.applicationContext
     val uid = Process.myUid()
+    // Canonical: droidc records absolute host paths in link2symlink entries, so the path droidc
+    // sees and the path proot gets as -r must be the same (/data/user/0 vs /data/data).
+    val filesDir = app.filesDir.canonicalFile
     return EngineEnv(
         nativeLibDir = java.io.File(app.applicationInfo.nativeLibraryDir),
-        // Canonical: droidc records absolute host paths in link2symlink entries, so the path droidc
-        // sees and the path proot gets as -r must be the same (/data/user/0 vs /data/data).
-        filesDir = app.filesDir.canonicalFile,
+        filesDir = filesDir,
         cacheDir = app.cacheDir,
         uid = uid,
         gid = uid,
@@ -35,6 +38,39 @@ fun engineEnvFrom(
                 model = DeviceInfo.clean(Build.MODEL.orEmpty()),
             )
         },
+        // A Play build never runs a downloaded engine, whatever is on disk.
+        engineDir = EngineUpdater.activeEngineDir(BuildConfig.ENGINE_UPDATES, EngineStore(File(filesDir, "engines")), bundledEngine()),
+    )
+}
+
+/**
+ * The bundled engine as CI verified it. The stamp changes with every app update or new bundled engine,
+ * so downloaded engines are checked again against the new build.
+ */
+fun bundledEngine() = EngineUpdater.BundledEngine(
+    version = BuildConfig.BUNDLED_ENGINE_VERSION,
+    revision = BuildConfig.BUNDLED_ENGINE_REVISION,
+    stamp = listOf(
+        BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME, BuildConfig.SELKIE_COMMIT,
+        BuildConfig.BUNDLED_ENGINE_DIGEST, BuildConfig.BUNDLED_ENGINE_VERSION,
+    ).joinToString(" "),
+)
+
+/**
+ * The app's [EngineUpdater], or null in a build without engine updates (a Play build), which then never
+ * asks the registry for anything. Pulls run the bundled engine on the default container's root.
+ */
+fun engineUpdaterFrom(context: Context): EngineUpdater? {
+    if (!BuildConfig.ENGINE_UPDATES) return null
+    val app = context.applicationContext
+    fun bundled() = engineEnvFrom(app, dns = currentDns(app)).copy(engineDir = null, rootMode = false)
+    return EngineUpdater(
+        enabled = true,
+        store = EngineStore(bundled().enginesDir),
+        discover = { EngineRegistry().discover() },
+        stage = { reference, accept -> bundled().let { EngineArtifact(it).stage(reference, accept) } },
+        probe = { dir -> DroidcClient(bundled().copy(engineDir = dir)).versionInfo() },
+        bundled = bundledEngine(),
     )
 }
 

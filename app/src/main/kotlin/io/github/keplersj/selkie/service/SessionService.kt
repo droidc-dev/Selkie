@@ -46,6 +46,7 @@ import io.github.keplersj.selkie.ui.deviceClassOf
 import io.github.keplersj.selkie.engine.apps
 import io.github.keplersj.selkie.engine.containers
 import io.github.keplersj.selkie.engine.engineEnvFrom
+import io.github.keplersj.selkie.engine.engineUpdaterFrom
 import io.github.keplersj.selkie.engine.setRootModeEnabled
 import io.github.keplersj.selkie.engine.shellSpec
 import io.github.keplersj.selkie.engine.launchAvailabilityProblem
@@ -89,6 +90,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -177,6 +179,7 @@ class SessionService : Service() {
         noticeRestart()
         refreshStatus()
         usbBridge = UsbBridge(this, env).apply { start() }
+        scheduleEngineUpdate()
         watchLink = WatchLink.start(this, state, scope,
             onStopDesktop = { stopDesktop() }, onCloseTerminals = { closeTerminals(it) },
             onRefuseRoot = { container, id ->
@@ -345,9 +348,15 @@ class SessionService : Service() {
         // A root-mode container's files belong to the image's owners, so only root can delete them.
         val asRoot = newEnv(name).useRoot
         scope.launch {
-            val outcome = withContext(Dispatchers.IO) {
-                left?.let { stopServices(it, wait = true) }
-                client(EngineEnv.DEFAULT_CONTAINER).removeContainer(name, asRoot)
+            engineUsers++
+            val outcome = try {
+                yieldEngineUpdate()
+                withContext(Dispatchers.IO) {
+                    left?.let { stopServices(it, wait = true) }
+                    client(EngineEnv.DEFAULT_CONTAINER).removeContainer(name, asRoot)
+                }
+            } finally {
+                engineUsers--
             }
             if (outcome is DroidcOutcome.Success) {
                 guestNotifier.removeContainer(name)
@@ -359,6 +368,7 @@ class SessionService : Service() {
             onDone((outcome as? DroidcOutcome.Failure)?.error?.message)
             // refreshStatus moves Home to the next listed container when the shown one has gone.
             refreshStatus()
+            activateEngineIfIdle()
         }
     }
 
@@ -451,6 +461,7 @@ class SessionService : Service() {
         opJob = scope.launch {
             var result: DroidcEvent.Result? = null
             try {
+                yieldEngineUpdate()
                 flow(c).collect { ev ->
                     when (ev) {
                         is DroidcEvent.Progress -> _state.update { st ->
@@ -490,7 +501,7 @@ class SessionService : Service() {
                 refreshStatus()
                 throw e
             }
-        }
+        }.apply { invokeOnCompletion { scope.launch { activateEngineIfIdle() } } }
     }
 
     /**
@@ -500,13 +511,86 @@ class SessionService : Service() {
     fun cleanUpImages(onDone: (String?) -> Unit = {}) {
         if (_state.value.operation is Operation.Running) return
         scope.launch {
-            val outcome = withContext(Dispatchers.IO) { client(_state.value.container).gc() }
+            engineUsers++
+            val outcome = try {
+                yieldEngineUpdate()
+                withContext(Dispatchers.IO) { client(_state.value.container).gc() }
+            } finally {
+                engineUsers--
+            }
             onDone((outcome as? DroidcOutcome.Failure)?.error?.message)
+            activateEngineIfIdle()
         }
     }
 
     /** Kills droidc; it is crash-safe, the next command recovers staging. */
     fun cancelOperation() { opJob?.cancel() }
+
+    // ---------------- engine updates ----------------
+
+    /** Null in a build without engine updates (a Play build): no registry queries, only the bundled engine. */
+    private val engineUpdater by lazy { engineUpdaterFrom(this) }
+    /** The running check. Its pull holds droidc's root lock, so operations stop it first ([yieldEngineUpdate]). */
+    private var engineUpdateJob: Job? = null
+    /** Engine commands outside [opJob] still running (clean-up, container removal). Main thread. */
+    private var engineUsers = 0
+
+    /**
+     * Nothing uses the engine: no terminal, desktop, terminal on its way, container services or operation.
+     * Only then may the engine change. Main thread.
+     */
+    private fun engineIdle(): Boolean =
+        terminals.values.none { it.session.isRunning } && _state.value.desktopContainer == null &&
+            starting.isEmpty() && synchronized(services) { services.isEmpty() } &&
+            opJob?.isActive != true && _state.value.operation !is Operation.Running && engineUsers == 0
+
+    private suspend fun engineIdleOnMain(): Boolean = withContext(Dispatchers.Main) { engineIdle() }
+
+    /**
+     * Activates an engine left pending, then at most once a day checks for a newer one and activates that
+     * once nothing runs. Without engine updates this does nothing.
+     */
+    private fun scheduleEngineUpdate() {
+        val updater = engineUpdater ?: return
+        if (engineUpdateJob?.isActive == true) return
+        engineUpdateJob = scope.launch(Dispatchers.IO) {
+            // After an app update the downloaded engines are forgotten: check again now, not in a day.
+            engineStep("reconcile") { updater.reconcile().also { if (it) prefs.edit().remove(KEY_ENGINE_CHECK).apply() } }
+            engineStep("activate") { updater.activate { engineIdleOnMain() } }
+            val last = prefs.getLong(KEY_ENGINE_CHECK, 0L)
+            if (System.currentTimeMillis() - last !in 0 until ENGINE_CHECK_INTERVAL_MS) {
+                engineStep("check") { updater.check() }
+                prefs.edit().putLong(KEY_ENGINE_CHECK, System.currentTimeMillis()).apply()
+                engineStep("activate") { updater.activate { engineIdleOnMain() } }
+            }
+        }
+    }
+
+    /** When something stops: a pending engine becomes the active one if nothing runs any more. */
+    private fun activateEngineIfIdle() {
+        val updater = engineUpdater ?: return
+        if (engineUpdateJob?.isActive == true) return
+        scope.launch(Dispatchers.IO) { engineStep("activate") { updater.activate { engineIdleOnMain() } } }
+    }
+
+    /** Logs an update step's outcome; an unexpected error is logged too, never thrown into the service's scope. */
+    private suspend fun engineStep(name: String, step: suspend () -> Any) {
+        try {
+            val r = step()
+            if (r !is io.github.keplersj.selkie.engine.EngineUpdater.Activation.NothingPending) {
+                android.util.Log.i(ENGINE_TAG, "$name: $r")
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.w(ENGINE_TAG, "$name failed", e)
+        }
+    }
+
+    /** droidc's root lock fails fast, so a running pull is stopped (and retried another day) before an operation. */
+    private suspend fun yieldEngineUpdate() {
+        engineUpdateJob?.takeIf { it.isActive }?.cancelAndJoin()
+    }
 
     fun dismissOperation() {
         if (_state.value.operation !is Operation.Running) _state.update { it.copy(operation = Operation.Idle) }
@@ -946,7 +1030,17 @@ class SessionService : Service() {
      */
     private fun startLink(b: ProotCommandBuilder, env: EngineEnv): GuestLink {
         val container = env.container
-        val link = GuestLink(b.hostLink(), env.hostLinkLog) { m -> onLinkMessage(container, env.guestRun, m) }.apply { start() }
+        // A downloaded engine whose link never comes up, or speaks an unsupported protocol, is marked bad
+        // by the digest it was started from; the bundled engine runs from the next start.
+        val onEngineFailure = env.engineDir?.let { dir ->
+            {
+                android.util.Log.w(ENGINE_TAG, "downloaded engine ${dir.name} failed; the bundled engine runs from the next start")
+                runCatching { engineUpdater?.engineFailed(dir) }.onFailure { android.util.Log.w(ENGINE_TAG, "cannot mark engine bad", it) }
+                Unit
+            }
+        }
+        val link = GuestLink(b.hostLink(), env.hostLinkLog, onEngineFailure) { m -> onLinkMessage(container, env.guestRun, m) }
+            .apply { start() }
         scope.launch(Dispatchers.Main) {
             if (appearanceWatcher == null)
                 appearanceWatcher = AppearanceWatcher(this@SessionService) { sendAppearance() }.apply { start() }
@@ -1290,6 +1384,7 @@ class SessionService : Service() {
         val idle = synchronized(services) { services.keys.filter { it !in busy }.map { services.remove(it)!! } }
         idle.forEach { stopServices(it, wait = false) }
         stopLinkWatchersIfIdle()
+        activateEngineIfIdle()
     }
 
     private fun stopAllServices() {
@@ -1534,6 +1629,10 @@ class SessionService : Service() {
         private const val KEY_CONTAINER = "container"
         /** What ran, as [encodeRunRecords] writes it; left behind when Android ends the process. */
         private const val KEY_RUNNING = "running"
+        /** When the last engine update check finished (wall clock, ms). */
+        private const val KEY_ENGINE_CHECK = "engine_update_check"
+        private const val ENGINE_CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000
+        private const val ENGINE_TAG = "SelkieEngine"
         /** [noticeRestart] ran in this process. */
         @Volatile private var restartChecked = false
 

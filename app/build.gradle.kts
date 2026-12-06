@@ -42,11 +42,21 @@ val nativeLibs = listOf(
 // -Pselkie.allowMissingNative=true lets a local compile check proceed without them.
 val nativeBinDir: File = (findProperty("selkie.nativeBinDir") as String?)?.let { file(it) }
     ?: rootProject.file("third_party/bin")
-val droidcRef = providers.fileContents(layout.file(providers.provider { File(nativeBinDir, "DROIDC_COMMIT") }))
-    .asText.orNull?.trim()?.takeIf { it.matches(Regex("[0-9a-f]{40}")) }?.take(7) ?: "unknown"
+val droidcRevision = providers.fileContents(layout.file(providers.provider { File(nativeBinDir, "DROIDC_COMMIT") }))
+    .asText.orNull?.trim()?.takeIf { it.matches(Regex("[0-9a-f]{40}")) }
+val droidcRef = droidcRevision?.take(7) ?: "unknown"
+// The release version of the bundled engine, from droidc's signed release index for the same revision (CI
+// writes it). Empty when droidc never released that revision or in a local build: engine updates then
+// fail closed, because a downloaded engine cannot be shown to be newer than the bundled one.
+val droidcVersion = providers.fileContents(layout.file(providers.provider { File(nativeBinDir, "DROIDC_VERSION") }))
+    .asText.orNull?.trim()?.takeIf { it.matches(Regex("[0-9]+\\.[0-9]+\\.[0-9]+")) }.orEmpty()
+val droidcDigest = providers.fileContents(rootProject.layout.projectDirectory.file("droidc.digest"))
+    .asText.get().trim().also { require(it.matches(Regex("sha256:[0-9a-f]{64}"))) { "droidc.digest is not a sha256 digest" } }
 // The watch remote talks to the watch over the Wear Data Layer, which needs Google Play services.
 // -Pselkie.wear=false builds without them (F-Droid and the like): the remote is left out, the rest is the same.
 val wearRemote = (findProperty("selkie.wear") as String?) != "false"
+// Play builds must never download executable engine updates.
+val playBuild = (findProperty("selkie.playBuild") as String?) == "true"
 val allowMissingNative = (findProperty("selkie.allowMissingNative") as String?) == "true"
 val jniLibsOut = layout.projectDirectory.dir("src/main/jniLibs")
 
@@ -95,6 +105,10 @@ android {
         ndk { abiFilters += abis }
         buildConfigField("String", "SELKIE_COMMIT", buildConfigString(selkieCommit))
         buildConfigField("String", "DROIDC_REF", buildConfigString(droidcRef))
+        buildConfigField("boolean", "ENGINE_UPDATES", (!playBuild).toString())
+        buildConfigField("String", "BUNDLED_ENGINE_DIGEST", buildConfigString(droidcDigest))
+        buildConfigField("String", "BUNDLED_ENGINE_REVISION", buildConfigString(droidcRevision.orEmpty()))
+        buildConfigField("String", "BUNDLED_ENGINE_VERSION", buildConfigString(droidcVersion))
         buildConfigField("String", "PROOT_SOURCE_URL",
             "\"https://github.com/keplersj/Selkie/releases/tag/v$appVersion\"")
     }

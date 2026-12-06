@@ -68,6 +68,27 @@ jobs:
           mkdir -p out/arm64-v8a out/x86_64
           jq -er '.annotations["org.opencontainers.image.revision"] | select(test("^[0-9a-f]{40}$"))' \
             "$RUNNER_TEMP/droidc-index.json" > out/DROIDC_COMMIT
+          # The pin is usually a main build, whose version annotation is droidc's unstamped Cargo version.
+          # If droidc released the same revision, that signed release index carries the real version, the
+          # floor the app needs to accept only newer engines. Without one, nothing is written and the app
+          # never updates its engine (it fails closed).
+          revision=$(cat out/DROIDC_COMMIT)
+          if release_digest=$(oras manifest fetch --descriptor "ghcr.io/droidc-dev/droidc-engine:release-${revision:0:7}" |
+            jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))'); then
+            release_image="ghcr.io/droidc-dev/droidc-engine@$release_digest"
+            cosign verify --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              --certificate-identity-regexp '^https://github\.com/droidc-dev/droidc/\.github/workflows/release\.yml@refs/(heads/main|tags/v[^/]+)$' \
+              "$release_image" > /dev/null
+            oras manifest fetch "$release_image" > "$RUNNER_TEMP/droidc-release-index.json"
+            echo "${release_digest#sha256:}  $RUNNER_TEMP/droidc-release-index.json" | sha256sum --check
+            jq -e --arg rev "$revision" '.annotations["org.opencontainers.image.revision"] == $rev' \
+              "$RUNNER_TEMP/droidc-release-index.json" > /dev/null
+            jq -er '.annotations["org.opencontainers.image.version"] | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' \
+              "$RUNNER_TEMP/droidc-release-index.json" > out/DROIDC_VERSION
+            echo "Bundled droidc $revision is release $(cat out/DROIDC_VERSION)."
+          else
+            echo "::warning::droidc $revision has no release index, so this build never updates its engine."
+          fi
           oras pull --platform android/arm64 --output out/arm64-v8a "$image"
           oras pull --platform android/amd64 --output out/x86_64 "$image"
           for abi in arm64-v8a x86_64; do
