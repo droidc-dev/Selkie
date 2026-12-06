@@ -64,6 +64,36 @@ class GuestPreloadTest {
         } finally { dir.deleteRecursively() }
     }
 
+    @Test fun stubsLeftByKilledProotAreRemovedAndRealFilesKept() {
+        val dir = Files.createTempDirectory("selkie-preload").toFile()
+        try {
+            val root = File(dir, "root").apply { mkdirs() }
+            shell(root, "/lib64/ld-linux-x86-64.so.2")
+            File(root, "etc").mkdirs()
+            val libs = File(dir, "lib").apply { mkdirs() }
+            File(libs, "libifshim.so").writeText("")
+            val env = TestEnv.env().copy(nativeLibDir = libs, filesDir = File(dir, "files"))
+            val spec = ShellSpec(root.path, emptyList(), emptyMap(), "/")
+            val preload = File(root, "etc/ld.so.preload")
+            val stubs = listOf(preload, File(root, "etc/hosts"), File(root, "etc/hostname"))
+            for (stub in stubs) {
+                stub.createNewFile()
+                Files.setPosixFilePermissions(stub.toPath(), emptySet())
+            }
+            GuestPreload.removeStubs(env, spec)
+            stubs.forEach { assertFalse(it.path, it.exists()) }
+            assertEquals("/usr/lib/droidc/ifshim.so\n",
+                GuestPreload.prepare(env, spec).getValue("/etc/ld.so.preload").readText())
+            // An image's own files stay, empty or not; so does an unreadable one with content.
+            preload.createNewFile()
+            val hosts = File(root, "etc/hosts").apply { writeText("127.0.0.1 localhost\n") }
+            Files.setPosixFilePermissions(hosts.toPath(), emptySet())
+            GuestPreload.removeStubs(env, spec)
+            assertTrue(preload.exists())
+            assertTrue(hosts.exists())
+        } finally { dir.deleteRecursively() }
+    }
+
     @Test fun muslMissingDisabledAndDuplicateShims() {
         val dir = Files.createTempDirectory("selkie-preload").toFile()
         try {

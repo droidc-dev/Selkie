@@ -25,6 +25,7 @@ import io.github.keplersj.selkie.FilePickerActivity
 import io.github.keplersj.selkie.MainActivity
 import io.github.keplersj.selkie.audio.GuestAudio
 import io.github.keplersj.selkie.engine.AppEntry
+import io.github.keplersj.selkie.engine.AppList
 import io.github.keplersj.selkie.engine.DroidcClient
 import io.github.keplersj.selkie.engine.DroidcError
 import io.github.keplersj.selkie.engine.DroidcEvent
@@ -48,6 +49,7 @@ import io.github.keplersj.selkie.engine.engineEnvFrom
 import io.github.keplersj.selkie.engine.engineUpdaterFrom
 import io.github.keplersj.selkie.engine.setRootModeEnabled
 import io.github.keplersj.selkie.engine.shellSpec
+import io.github.keplersj.selkie.engine.launchAvailabilityProblem
 import io.github.keplersj.selkie.link.AdbRequests
 import io.github.keplersj.selkie.usb.UsbBridge
 import io.github.keplersj.selkie.link.Appearance
@@ -70,6 +72,7 @@ import io.github.keplersj.selkie.engine.status
 import io.github.keplersj.selkie.media.GuestMedia
 import io.github.keplersj.selkie.media.GuestMediaSnapshot
 import io.github.keplersj.selkie.media.MediaBridge
+import io.github.keplersj.selkie.platform.AppShortcuts
 import io.github.keplersj.selkie.platform.PhantomProcessCheck
 import io.github.keplersj.selkie.platform.RootAccess
 import io.github.keplersj.selkie.proot.EnterCommandBuilder
@@ -166,6 +169,7 @@ class SessionService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        io.github.keplersj.selkie.platform.AppShortcuts.migrateBranding(this)
         ensureChannel()
         operationNotifications?.clearInterrupted()
         val saved = prefs.getString(KEY_CONTAINER, null)?.takeIf { EngineEnv.isValidContainerName(it) }
@@ -232,6 +236,19 @@ class SessionService : Service() {
 
     // ---------------- status ----------------
 
+    suspend fun readApps(container: String): Result<AppList> {
+        val outcome = withContext(Dispatchers.IO) { client(container).apps() }
+        val result = when (outcome) {
+            is DroidcOutcome.Success -> runCatching { outcome.apps() }
+            is DroidcOutcome.Failure -> Result.failure(IllegalStateException(outcome.error.message))
+        }
+        result.getOrNull()?.takeIf { it.container.isEmpty() || it.container == container }?.let {
+            guestNotifier.setApps(container, it.apps, it.hidden.map { app -> app.id })
+            AppShortcuts.removeUnavailable(this, container, it.apps)
+        }
+        return result
+    }
+
     fun refreshStatus() {
         scope.launch {
             val container = _state.value.container
@@ -272,7 +289,10 @@ class SessionService : Service() {
                 val apps = withContext(Dispatchers.IO) { c.apps() }
                 if (_state.value.container != container) return@launch
                 val parsedApps = (apps as? DroidcOutcome.Success)?.let { runCatching { it.apps() } }
-                parsedApps?.getOrNull()?.let { guestNotifier.setApps(container, it.apps, it.hidden.map { app -> app.id }) }
+                parsedApps?.getOrNull()?.let {
+                    guestNotifier.setApps(container, it.apps, it.hidden.map { app -> app.id })
+                    AppShortcuts.removeUnavailable(this@SessionService, container, it.apps)
+                }
                 _state.update {
                     when (apps) {
                         is DroidcOutcome.Success -> parsedApps!!.fold(
@@ -590,8 +610,7 @@ class SessionService : Service() {
                 }
             }
             if (env.useRoot) rootPidFiles[id] = pidFile
-            val session = TerminalSession(inv.argv.first(), spec.cwd.let { env.filesDir.path },
-                inv.argv.drop(1).toTypedArray(), inv.envArray, 4000, sessionClient)
+            val session = terminalSession(inv, env.filesDir.path, 4000, sessionClient)
             terminals[id] = Term(container, session)
             _state.update { it.copy(closed = it.closed.filterNot { c -> c.container == container }) }
             val n = terminals.values.count { it.container == container }
@@ -787,6 +806,7 @@ class SessionService : Service() {
      */
     fun prepareApp(app: AppEntry): String? {
         val st = _state.value
+        app.launchAvailabilityProblem()?.let { return it }
         if (st.desktop is DesktopState.Starting || st.desktop is DesktopState.Running) {
             if (st.desktopContainer == st.container && st.desktopApp?.id == app.id) return null
             val what = st.desktopApp?.name ?: "the desktop"
@@ -1140,7 +1160,7 @@ class SessionService : Service() {
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         lateinit var m: GuestMedia
-        val bridge = MediaBridge(this, hostPath = { b.hostPath(it) }, send = { m.send(it) }, contentIntent = open,
+        val bridge = MediaBridge(this, env.container, hostPath = { b.hostPath(it) }, send = { m.send(it) }, contentIntent = open,
             actionIntent = { verb ->
                 PendingIntent.getService(this, 10 + io.github.keplersj.selkie.media.MediaMapping.VERBS.indexOf(verb),
                     Intent(this, SessionService::class.java).setAction(ACTION_MEDIA).putExtra(EXTRA_VERB, verb),
@@ -1210,6 +1230,7 @@ class SessionService : Service() {
         (apps as? DroidcOutcome.Success)?.let { result ->
             runCatching { result.apps() }.getOrNull()?.let {
                 guestNotifier.setApps(env.container, it.apps, it.hidden.map { app -> app.id })
+                AppShortcuts.removeUnavailable(this@SessionService, env.container, it.apps)
             }
         }
         synchronized(services) {

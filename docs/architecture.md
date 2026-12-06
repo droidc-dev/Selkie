@@ -3,7 +3,7 @@
 ```
 MainActivity (Compose) --binds--> SessionService (foreground, specialUse)
                                     |-- DroidcClient  --ProcessBuilder--> libdroidc.so (bionic) --json (NDJSON)
-                                    |-- terminal sessions: TerminalSession(libproot.so ... droidc supervise -- bash -l)
+                                    |-- terminal sessions: TerminalSession(sh -c "umask 022; exec" libproot.so ... droidc supervise -- bash -l)
                                     |-- desktop: NativeCompositor (libselkie_compositor.so) + libproot.so ... droidc supervise --session
                                     |-- per container: libproot.so ... droidc user-services --stay, libdroidc.so spawn-server
                                     '-- StateFlow<ServiceState>  (operation, status, sessions)
@@ -42,6 +42,18 @@ fallback. Without matching zoneinfo, the image's existing `/etc/localtime` is le
 
 ## droidc contract
 
+CI verifies the keyless signature on the `ghcr.io/droidc-dev/droidc-engine` index pinned by
+`droidc.digest` against droidc's release workflow and GitHub's OIDC issuer, then pulls its Android
+arm64 and amd64 manifests with ORAS. The index supplies both droidc binaries and the three guest
+shims for each ABI. Renovate tracks the `main` tag's index digest and automerges updates once CI
+passes; CI always verifies and pulls by digest, never by tag. The source
+revision in `DROIDC_COMMIT` comes from the digest-checked index and is used in release assets and
+the About screen; local builds without it show `unknown`. Proot and
+the compositor are still built in Selkie CI. This changes packaging, not device execution.
+`droidc.digest` names the current pin. The first one is droidc's `sha-31821a3` index,
+`sha256:e5db456cfa02b86cd5e98f2a08cf96fe1c0dcd662de66f8aabb96d5e3fbb1613` (revision
+`31821a323b81ffa6eb859798b921022acd150bb4`).
+
 Command line: `libdroidc.so --root <filesDir>/droidc [--container <name>] --json [--dns a,b] <cmd>`. stdout lines are JSON with an
 `event` of `progress`, `log` or `result`; the last is always `result`. stderr goes to `cacheDir/droidc.log`
 (its tail is shown on error cards). Cancelling kills the process; droidc is crash-safe and recovers on its next run.
@@ -72,16 +84,29 @@ whatever is in `filesDir/engines`.
   platform manifest's: `io.github.droidc.host-link.protocol` must be in Selkie's supported range,
   `io.github.droidc.selkie.min-version` must be present and not newer than Selkie's version (SemVer
   precedence), and `org.opencontainers.image.version` must be SemVer and newer than any engine already
-  downloaded. An engine whose revision is the bundled engine's is skipped. The bundled engine reports
-  `0.1.0 (<rev>)`, not a release number, so it is compared by revision only.
+  downloaded, and newer than the bundled engine's release version (see below). An engine with the bundled
+  engine's revision is skipped.
+- **Bundled version.** The pinned index is usually a `main` build, whose `org.opencontainers.image.version`
+  is droidc's unstamped Cargo version (`0.1.0`), so it says nothing about age. After verifying the pin, CI
+  looks up droidc's `release-<rev>` index for the same revision, verifies its signature with the same
+  identity, checks its digest and that its revision is the pin's full revision, and writes its version to
+  `DROIDC_VERSION`. Gradle puts it, the full revision and `droidc.digest` in `BuildConfig`
+  (`BUNDLED_ENGINE_*`). A build without that version (a pin droidc never released, or a local build)
+  fails closed: it never queries the registry and always runs the bundled engine.
 - **Staging.** The verified files are sealed read-only under `filesDir/engines/sha256-<index digest>/`,
   their version is recorded in `versions`, and the digest is written to `pending`. The index digest is
   the identity Selkie stores, compares and marks bad.
 - **Activation.** Only when nothing uses the engine (no terminal, desktop, container services or
   operation), the pending engine must answer `--json version` through `/system/bin/linker64` with a
   supported host-link protocol. Then `current` names it, and older engines and leftovers of interrupted
-  pulls are removed. `engineEnvFrom` uses `current` only if it is a complete directory that isn't bad;
-  otherwise the bundled engine.
+  pulls are removed. `engineEnvFrom` uses `current` only if it is a complete directory that isn't bad,
+  whose recorded version is newer than the bundled engine's, and only if the app is still the build that
+  accepted it; otherwise the bundled engine.
+- **App updates.** `engines/app` records the build (version code and name, Selkie commit, bundled digest and
+  version) that accepted the downloaded engines. When it differs, `current`, `pending` and the recorded
+  versions are dropped (the `bad` list stays), the bundled engine runs, and the check runs again at once,
+  so an engine is kept only if it passes the protocol, `selkie.min-version` and newer-than-bundled checks
+  for this build.
 - **Running.** `DroidcClient` prefixes a downloaded engine with `/system/bin/linker64` and supplies
   `DROIDC_SELF` and `DROIDC_LAUNCHER` so droidc can re-exec itself; the guest gets the downloaded
   `libdroidc-guest.so` and shims. proot stays bundled.
@@ -158,6 +183,10 @@ installed, enabled network and USB shims. This also covers processes with a clea
 guests retain their image file. The cgroup shim stays scoped to `systemd --user`. Guest `LD_*`
 variables are set inside proot, not passed to the host launcher. Static binaries and direct netlink
 callers still need the separate network work (#14).
+
+proot creates a bound `/etc/ld.so.preload`, `/etc/hosts` or `/etc/hostname` in the rootfs when the image
+lacks it, as an empty file with mode 000, and cannot delete it if it is killed. Selkie removes such leftovers
+before each start.
 
 ### Per-container services
 
@@ -239,6 +268,11 @@ gesture QA remains necessary.
 Guest notifications for a container are posted silently while its running desktop surface or selected terminal
 tab is on a resumed screen and the device is interactive. They remain in the notification shade and bridge to
 Wear; notifications from other containers alert normally.
+Guest shortcuts, app tasks in Recents, notifications (including redacted and burst summaries), and media
+controls use host-owned Selkie branding and a container-first label. Shortcut and media artwork is badged
+after drawing guest-provided images; media session display metadata also carries the container name. The
+full-screen guest surface itself is not overlaid. On upgrade, existing dynamic and pinned shortcuts are
+updated with a badged fallback icon; opening an app refreshes its shortcut with the guest's current icon.
 Guest notifications use a channel group per container and default and urgent channels per app,
 named from its desktop entry where available. Unknown apps share an "Other Linux apps" pair;
 low-priority posts are silent on the default channel. Jobs use a low-importance "Running tasks"
@@ -246,6 +280,13 @@ channel per container. The per-container "Terminal" channel is available for ter
 once they are implemented. Channel settings survive link restarts; app channels are removed when a
 successful app-list refresh no longer contains their desktop entry, and all channels are removed with
 the container. Hidden desktop entries still count as installed.
+Apps that droidc reports unavailable also remain installed for notification channels, but are left
+out of the Apps tab's normal list, the TV app row, and launcher shortcuts. The Apps tab can show
+them and their reported reasons, as can the TV home screen. Existing pinned shortcuts explain the problem rather than launch
+the app. Older engines without availability metadata show all entries as before. Availability is a
+static check, not a guarantee that an app or its services will run.
+Selkie refreshes app metadata when returning from guest screens and checks it again before opening a
+launcher shortcut, so changes made inside the guest can be reflected without restarting Selkie.
 Across containers, guest posts share a four-per-second token bucket; queued updates coalesce by key.
 After ten new notifications from one app in a rolling minute, further ones are represented by a
 per-app summary until they age out. At most 40 guest notifications (including summaries) are shown
@@ -299,6 +340,8 @@ while image-owned and works after `--undo`.
 ## Service lifecycle
 
 Operations (switch/upgrade/rollback) and terminal sessions live in `SessionService` so they outlive the activity.
+Terminal text size and the selected extra keys are device-wide preferences. Pinching in a terminal updates the
+same text size as Settings; on narrow screens additional selected keys are available through More keys.
 The service enters the foreground (type `specialUse`) while an operation runs or a session is open; the
 notification shows progress or "N sessions running" with a Stop action. On Android 16 and later, user-initiated
 install, switch, upgrade and rollback progress has a separate operation notification, with phase segments and

@@ -1,16 +1,23 @@
 package io.github.keplersj.selkie.platform
 
 import android.content.Intent
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
+import io.github.keplersj.selkie.R
 import org.robolectric.RuntimeEnvironment
 import io.github.keplersj.selkie.AppActivity
 import io.github.keplersj.selkie.engine.AppEntry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import kotlin.math.hypot
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -42,5 +49,59 @@ class AppShortcutsTest {
 
     @Test fun idsNameTheContainerAndTheApp() {
         assertEquals("app:fedora/org.gnome.TextEditor.desktop", AppShortcuts.id("fedora", "org.gnome.TextEditor.desktop"))
+    }
+
+    @Test fun shortcutLabelsAndIconCarryHostIdentity() {
+        val info = AppShortcuts.info(ctx, "fedora", editor.copy(name = "bluefin"))
+        assertEquals("fedora · bluefin", info.shortLabel.toString())
+        assertEquals("fedora · bluefin", info.longLabel.toString())
+        assertEquals("fedora · bluefin", AppActivity.taskDescription(AppShortcuts.Target("fedora", editor.id, "bluefin")).label)
+    }
+
+    @Test fun shortcutBadgeAndItsRingFitInsideCircularAdaptiveIconSafeZone() {
+        for (size in listOf(108, 162, 216, 324, 432)) {
+            val bounds = AppShortcuts.badgeBounds(size)
+            val offsetX = bounds.centerX() - size / 2f
+            val offsetY = bounds.centerY() - size / 2f
+            val outerEdge = hypot(offsetX.toDouble(), offsetY.toDouble()) + bounds.width() / 2
+            val safeRadius = size * 33.0 / 108.0
+            assertTrue("badge extends outside safe zone at $size px: $outerEdge > $safeRadius",
+                outerEdge <= safeRadius)
+        }
+    }
+
+    @Test fun upgradeRefreshesExistingShortcutsWithoutChangingTheirTargets() {
+        ctx.getSharedPreferences("shortcut_branding", 0).edit().clear().commit()
+        val old = ShortcutInfoCompat.Builder(ctx, AppShortcuts.id("fedora", editor.id))
+            .setShortLabel(editor.name)
+            .setIcon(IconCompat.createWithResource(ctx, R.drawable.ic_launcher_fg))
+            .setIntent(AppShortcuts.intent(ctx, "fedora", editor))
+            .build()
+        ShortcutManagerCompat.setDynamicShortcuts(ctx, listOf(old))
+        AppShortcuts.migrateBranding(ctx)
+        val updated = ShortcutManagerCompat.getDynamicShortcuts(ctx).single { it.id == old.id }
+        assertEquals("fedora · Text Editor", updated.shortLabel.toString())
+        assertEquals(AppShortcuts.Target("fedora", editor.id, editor.name), AppShortcuts.target(updated.intent))
+        ShortcutManagerCompat.removeAllDynamicShortcuts(ctx)
+    }
+
+    @Test fun unavailableAppsCannotBePinned() {
+        assertFalse(AppShortcuts.pin(ctx, "fedora", editor.copy(available = false)))
+    }
+
+    @Test fun refreshRemovesOnlyUnavailableDynamicShortcutsInThatContainer() {
+        val missing = editor.copy(id = "missing.desktop", name = "Missing")
+        AppShortcuts.opened(ctx, "fedora", editor)
+        AppShortcuts.opened(ctx, "fedora", missing)
+        AppShortcuts.opened(ctx, "bluefin", missing)
+
+        AppShortcuts.removeUnavailable(ctx, "fedora", listOf(editor, missing.copy(available = false)))
+        val ids = ShortcutManagerCompat.getDynamicShortcuts(ctx).map { it.id }
+        assertEquals(true, AppShortcuts.id("fedora", editor.id) in ids)
+        assertEquals(false, AppShortcuts.id("fedora", missing.id) in ids)
+        assertEquals(true, AppShortcuts.id("bluefin", missing.id) in ids)
+
+        AppShortcuts.opened(ctx, "fedora", missing.copy(available = false))
+        assertEquals(false, AppShortcuts.id("fedora", missing.id) in ShortcutManagerCompat.getDynamicShortcuts(ctx).map { it.id })
     }
 }
