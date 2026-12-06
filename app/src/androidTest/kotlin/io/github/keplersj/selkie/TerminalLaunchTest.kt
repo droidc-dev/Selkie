@@ -29,10 +29,12 @@ class TerminalLaunchTest {
             session = terminalSession(inv, instrumentation.targetContext.filesDir.path, 100, client)
             session.updateSize(80, 24, 10, 20) // starts the process
         }
+        val expected = Regex("ran:zero:one:0?022")
         var running = true
         var text = ""
         val deadline = System.currentTimeMillis() + 30_000
-        while (running && System.currentTimeMillis() < deadline) {
+        // Exit and output arrive on different threads, so the exit can be seen before the last output.
+        while ((running || !expected.containsMatchIn(text)) && System.currentTimeMillis() < deadline) {
             Thread.sleep(100)
             instrumentation.runOnMainSync {
                 running = session.isRunning
@@ -41,7 +43,7 @@ class TerminalLaunchTest {
         }
         instrumentation.runOnMainSync { session.finishIfRunning() }
         assertTrue("still running: $text", !running)
-        assertTrue(text, Regex("ran:zero:one:0?022").containsMatchIn(text))
+        assertTrue(text, expected.containsMatchIn(text))
         assertEquals(text, 0, session.exitStatus)
     }
 }
