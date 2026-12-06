@@ -39,9 +39,22 @@ fun engineEnvFrom(
             )
         },
         // A Play build never runs a downloaded engine, whatever is on disk.
-        engineDir = EngineUpdater.activeEngineDir(BuildConfig.ENGINE_UPDATES, EngineStore(File(filesDir, "engines"))),
+        engineDir = EngineUpdater.activeEngineDir(BuildConfig.ENGINE_UPDATES, EngineStore(File(filesDir, "engines")), bundledEngine()),
     )
 }
+
+/**
+ * The bundled engine as CI verified it. The stamp changes with every app update or new bundled engine,
+ * so downloaded engines are checked again against the new build.
+ */
+fun bundledEngine() = EngineUpdater.BundledEngine(
+    version = BuildConfig.BUNDLED_ENGINE_VERSION,
+    revision = BuildConfig.BUNDLED_ENGINE_REVISION,
+    stamp = listOf(
+        BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME, BuildConfig.SELKIE_COMMIT,
+        BuildConfig.BUNDLED_ENGINE_DIGEST, BuildConfig.BUNDLED_ENGINE_VERSION,
+    ).joinToString(" "),
+)
 
 /**
  * The app's [EngineUpdater], or null in a build without engine updates (a Play build), which then never
@@ -57,7 +70,7 @@ fun engineUpdaterFrom(context: Context): EngineUpdater? {
         discover = { EngineRegistry().discover() },
         stage = { reference, accept -> bundled().let { EngineArtifact(it).stage(reference, accept) } },
         probe = { dir -> DroidcClient(bundled().copy(engineDir = dir)).versionInfo() },
-        bundled = { DroidcClient(bundled()).versionInfo() },
+        bundled = bundledEngine(),
     )
 }
 

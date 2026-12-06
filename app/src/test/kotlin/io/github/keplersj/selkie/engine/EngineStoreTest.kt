@@ -220,4 +220,20 @@ class EngineStoreTest {
         store.setCurrent(null)
         store.prune(emptySet())
     }
+
+    @Test
+    fun appStampAndClearedVersions() {
+        assertNull(store.appStamp())
+        store.setAppStamp("1 0.1.0-mvp.1 abc1234 sha256:x 0.7.1")
+        assertEquals("1 0.1.0-mvp.1 abc1234 sha256:x 0.7.1", store.appStamp())
+        assertThrows(IllegalArgumentException::class.java) { store.setAppStamp("") }
+        assertThrows(IllegalArgumentException::class.java) { store.setAppStamp("a\nb") }
+        store.dirFor(first).mkdirs()
+        store.recordVersion(first, "0.7.1")
+        assertEquals("0.7.1", store.versionOf(first))
+        store.clearVersions()
+        assertNull(store.versionOf(first))
+        store.clearVersions()
+        store.prune(emptySet())
+    }
 }

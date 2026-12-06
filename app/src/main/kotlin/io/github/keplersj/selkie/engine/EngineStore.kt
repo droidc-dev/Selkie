@@ -91,6 +91,19 @@ class EngineStore(private val root: File) {
         writeAtomically("versions", (kept + "$digest $version").joinToString(separator = "\n", postfix = "\n"))
     }
 
+    /** Forgets every recorded version, so each engine must be pulled and checked again. */
+    fun clearVersions() {
+        Files.deleteIfExists(File(root, "versions").toPath())
+    }
+
+    /** The build of the app that accepted the downloaded engines (see [EngineUpdater.BundledEngine.stamp]). */
+    fun appStamp(): String? = lines("app").singleOrNull()
+
+    fun setAppStamp(stamp: String) {
+        require(stamp.isNotEmpty() && '\n' !in stamp) { "Invalid app stamp" }
+        writeAtomically("app", "$stamp\n")
+    }
+
     /**
      * The directory of [digest] if it is a real directory (not a link) holding every engine file as a
      * regular file; null otherwise.

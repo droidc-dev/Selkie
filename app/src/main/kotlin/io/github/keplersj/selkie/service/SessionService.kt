@@ -348,10 +348,15 @@ class SessionService : Service() {
         // A root-mode container's files belong to the image's owners, so only root can delete them.
         val asRoot = newEnv(name).useRoot
         scope.launch {
-            yieldEngineUpdate()
-            val outcome = withContext(Dispatchers.IO) {
-                left?.let { stopServices(it, wait = true) }
-                client(EngineEnv.DEFAULT_CONTAINER).removeContainer(name, asRoot)
+            engineUsers++
+            val outcome = try {
+                yieldEngineUpdate()
+                withContext(Dispatchers.IO) {
+                    left?.let { stopServices(it, wait = true) }
+                    client(EngineEnv.DEFAULT_CONTAINER).removeContainer(name, asRoot)
+                }
+            } finally {
+                engineUsers--
             }
             if (outcome is DroidcOutcome.Success) {
                 guestNotifier.removeContainer(name)
@@ -363,6 +368,7 @@ class SessionService : Service() {
             onDone((outcome as? DroidcOutcome.Failure)?.error?.message)
             // refreshStatus moves Home to the next listed container when the shown one has gone.
             refreshStatus()
+            activateEngineIfIdle()
         }
     }
 
@@ -505,9 +511,15 @@ class SessionService : Service() {
     fun cleanUpImages(onDone: (String?) -> Unit = {}) {
         if (_state.value.operation is Operation.Running) return
         scope.launch {
-            yieldEngineUpdate()
-            val outcome = withContext(Dispatchers.IO) { client(_state.value.container).gc() }
+            engineUsers++
+            val outcome = try {
+                yieldEngineUpdate()
+                withContext(Dispatchers.IO) { client(_state.value.container).gc() }
+            } finally {
+                engineUsers--
+            }
             onDone((outcome as? DroidcOutcome.Failure)?.error?.message)
+            activateEngineIfIdle()
         }
     }
 
@@ -520,6 +532,8 @@ class SessionService : Service() {
     private val engineUpdater by lazy { engineUpdaterFrom(this) }
     /** The running check. Its pull holds droidc's root lock, so operations stop it first ([yieldEngineUpdate]). */
     private var engineUpdateJob: Job? = null
+    /** Engine commands outside [opJob] still running (clean-up, container removal). Main thread. */
+    private var engineUsers = 0
 
     /**
      * Nothing uses the engine: no terminal, desktop, terminal on its way, container services or operation.
@@ -528,7 +542,7 @@ class SessionService : Service() {
     private fun engineIdle(): Boolean =
         terminals.values.none { it.session.isRunning } && _state.value.desktopContainer == null &&
             starting.isEmpty() && synchronized(services) { services.isEmpty() } &&
-            opJob?.isActive != true && _state.value.operation !is Operation.Running
+            opJob?.isActive != true && _state.value.operation !is Operation.Running && engineUsers == 0
 
     private suspend fun engineIdleOnMain(): Boolean = withContext(Dispatchers.Main) { engineIdle() }
 
@@ -540,6 +554,8 @@ class SessionService : Service() {
         val updater = engineUpdater ?: return
         if (engineUpdateJob?.isActive == true) return
         engineUpdateJob = scope.launch(Dispatchers.IO) {
+            // After an app update the downloaded engines are forgotten: check again now, not in a day.
+            engineStep("reconcile") { updater.reconcile().also { if (it) prefs.edit().remove(KEY_ENGINE_CHECK).apply() } }
             engineStep("activate") { updater.activate { engineIdleOnMain() } }
             val last = prefs.getLong(KEY_ENGINE_CHECK, 0L)
             if (System.currentTimeMillis() - last !in 0 until ENGINE_CHECK_INTERVAL_MS) {
