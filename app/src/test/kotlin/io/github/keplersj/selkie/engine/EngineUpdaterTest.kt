@@ -31,6 +31,7 @@ class EngineUpdaterTest {
     private var bundled = EngineUpdater.BundledEngine("0.6.1", bundledRev, stamp = "1 0.1.0-mvp.1 abc1234 build-1")
     private var probed: EngineVersion? = EngineVersion("0.7.1 (31821a3)", "31821a3", 1)
     private var discoveries = 0
+    private var clockNow = 0L
 
     private fun engine(digest: String) {
         val dir = store.dirFor(digest).apply { mkdirs() }
@@ -52,6 +53,7 @@ class EngineUpdaterTest {
         },
         probe = { probed },
         bundled = bundled,
+        clock = { clockNow },
     )
 
     /** An engine this build of the app staged and accepted earlier, at [version]. */
@@ -334,5 +336,63 @@ class EngineUpdaterTest {
         assertEquals(EngineUpdater.Check.Staged(new, "0.7.1"), updater().check())
         assertEquals(1, pulled.size)
         store.setPending(null); store.prune(emptySet())
+    }
+
+    @Test fun checkRecordsWhenAndHowItEnded() = runBlocking {
+        clockNow = 1_000L
+        assertEquals(EngineUpdater.Check.Staged(new, "0.7.1"), updater().check())
+        assertEquals(EngineStore.CheckRecord(1_000L, EngineStore.CheckKind.STAGED, "0.7.1"), store.lastCheck())
+        assertEquals("31821a323b81ffa6eb859798b921022acd150bb4", store.revisionOf(new))
+
+        clockNow = 2_000L
+        assertEquals(EngineUpdater.Check.UpToDate, updater().check())
+        assertEquals(EngineStore.CheckRecord(2_000L, EngineStore.CheckKind.UP_TO_DATE, ""), store.lastCheck())
+
+        clockNow = 3_000L
+        store.setPending(null); store.prune(emptySet())
+        release = release.copy(index = false)
+        assertTrue(updater().check() is EngineUpdater.Check.Rejected)
+        assertEquals(EngineStore.CheckRecord(3_000L, EngineStore.CheckKind.REJECTED, "v0.7.1 is not an image index"), store.lastCheck())
+
+        clockNow = 4_000L
+        val failing = EngineUpdater(true, store, discover = { throw IOException("registry unreachable") },
+            stage = { _, _ -> error("not pulled") }, probe = { probed }, bundled = bundled, clock = { clockNow })
+        assertTrue(failing.check() is EngineUpdater.Check.Failed)
+        assertEquals(EngineStore.CheckRecord(4_000L, EngineStore.CheckKind.FAILED, "registry unreachable"), store.lastCheck())
+    }
+
+    @Test fun aCancelledCheckAndABuildThatNeverChecksRecordNothing() = runBlocking {
+        val cancelled = EngineUpdater(true, store, discover = { throw kotlinx.coroutines.CancellationException("operation") },
+            stage = { _, _ -> error("not pulled") }, probe = { probed }, bundled = bundled, clock = { clockNow })
+        try { cancelled.check() } catch (_: kotlinx.coroutines.CancellationException) {}
+        assertNull(store.lastCheck())
+        assertEquals(EngineUpdater.Check.Disabled, updater(enabled = false).check())
+        bundled = bundled.copy(version = "")
+        assertEquals(EngineUpdater.Check.NoBundledVersion, updater().check())
+        assertNull(store.lastCheck())
+    }
+
+    @Test fun anAppUpdateForgetsTheLastCheck() = runBlocking {
+        updater().check()
+        assertTrue(store.lastCheck() != null)
+        bundled = bundled.copy(stamp = "2 0.1.0-mvp.2 def5678 build-2")
+        assertTrue(updater().reconcile())
+        assertNull(store.lastCheck())
+        assertNull(store.revisionOf(new))
+    }
+
+    @Test fun anEngineThatFailsActivationIsMarkedBadWithWhy() = runBlocking {
+        accepted(new, "0.7.1"); store.setPending(new)
+        probed = EngineVersion("0.7.1", "31821a3", 99)
+        assertTrue(updater().activate { true } is EngineUpdater.Activation.Failed)
+        val bad = store.badEngines().single()
+        assertEquals(new, bad.digest)
+        assertEquals("0.7.1", bad.version)
+        assertEquals("Engine did not report a supported host-link protocol", bad.reason)
+
+        accepted(old, "0.7.2"); store.setCurrent(old)
+        updater().engineFailed(store.dirFor(old))
+        assertEquals("Engine did not come up when a session started", store.badEngines().last().reason)
+        assertEquals("0.7.2", store.badEngines().last().version)
     }
 }

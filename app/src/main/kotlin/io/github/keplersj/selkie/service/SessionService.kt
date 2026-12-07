@@ -30,6 +30,7 @@ import io.github.keplersj.selkie.engine.DroidcClient
 import io.github.keplersj.selkie.engine.DroidcError
 import io.github.keplersj.selkie.engine.DroidcEvent
 import io.github.keplersj.selkie.engine.DroidcOutcome
+import io.github.keplersj.selkie.engine.EngineBlocker
 import io.github.keplersj.selkie.engine.EngineEnv
 import io.github.keplersj.selkie.engine.ErrorKind
 import io.github.keplersj.selkie.display.DisplayScale
@@ -539,10 +540,15 @@ class SessionService : Service() {
      * Nothing uses the engine: no terminal, desktop, terminal on its way, container services or operation.
      * Only then may the engine change. Main thread.
      */
-    private fun engineIdle(): Boolean =
-        terminals.values.none { it.session.isRunning } && _state.value.desktopContainer == null &&
-            starting.isEmpty() && synchronized(services) { services.isEmpty() } &&
-            opJob?.isActive != true && _state.value.operation !is Operation.Running && engineUsers == 0
+    private fun engineIdle(): Boolean = engineBlockers().isEmpty()
+
+    /** What uses the engine now, so a pending engine has to wait. Empty means nothing does. Main thread. */
+    fun engineBlockers(): Set<EngineBlocker> = buildSet {
+        if (terminals.values.any { it.session.isRunning } || starting.isNotEmpty()) add(EngineBlocker.TERMINALS)
+        if (_state.value.desktopContainer != null) add(EngineBlocker.DESKTOP)
+        if (synchronized(services) { services.isNotEmpty() }) add(EngineBlocker.SERVICES)
+        if (opJob?.isActive == true || _state.value.operation is Operation.Running || engineUsers != 0) add(EngineBlocker.OPERATION)
+    }
 
     private suspend fun engineIdleOnMain(): Boolean = withContext(Dispatchers.Main) { engineIdle() }
 

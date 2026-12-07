@@ -36,6 +36,8 @@ class EngineUpdater(
     /** `--json version` of the engine in a directory, started through linker64; null if it failed. */
     private val probe: suspend (File) -> EngineVersion?,
     private val bundled: BundledEngine,
+    /** Wall clock in epoch milliseconds, for the time a check is recorded at. */
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     /**
      * The engine in the APK (`BuildConfig.BUNDLED_ENGINE_*`). [version] is the release version of droidc's
@@ -71,8 +73,21 @@ class EngineUpdater(
         return lock.withLock {
             reconcileLocked()
             val base = bundled.semVer ?: return@withLock Check.NoBundledVersion
-            checkLocked(base)
+            // A cancelled check (an operation stopping the pull) throws before this and records nothing.
+            checkLocked(base).also(::record)
         }
+    }
+
+    /** Keeps how the check ended for Settings. A failure to write it never fails the check. */
+    private fun record(check: Check) {
+        val (kind, detail) = when (check) {
+            Check.Disabled, Check.NoBundledVersion -> return
+            Check.UpToDate -> EngineStore.CheckKind.UP_TO_DATE to ""
+            is Check.Staged -> EngineStore.CheckKind.STAGED to check.version
+            is Check.Rejected -> EngineStore.CheckKind.REJECTED to check.reason
+            is Check.Failed -> EngineStore.CheckKind.FAILED to check.reason
+        }
+        runCatching { store.recordCheck(clock(), kind, detail) }
     }
 
     /**
@@ -91,6 +106,7 @@ class EngineUpdater(
         store.setPending(null)
         store.setCurrent(null)
         store.clearVersions()
+        store.clearCheck()
         store.setAppStamp(bundled.stamp)
         return true
     }
@@ -116,9 +132,11 @@ class EngineUpdater(
             store.remove(digest)
         }
         var version: String? = null
+        var revision: String? = null
         val staged = try {
             stage(release.reference) { annotations ->
                 version = acceptVersion(annotations, floor)
+                revision = string(annotations, EngineArtifact.REVISION)
             }
         } catch (e: IOException) {
             return Check.Rejected(e.message ?: "engine rejected")
@@ -131,6 +149,7 @@ class EngineUpdater(
             return Check.Rejected("staged $staged, expected $digest")
         }
         store.recordVersion(digest, v)
+        revision?.takeIf { it.matches(REVISION_FORM) }?.let { store.recordRevision(digest, it) }
         store.setPending(digest)
         return Check.Staged(digest, v)
     }
@@ -170,10 +189,10 @@ class EngineUpdater(
             }
             if (!isIdle()) return@withLock Activation.Busy
             val dir = store.engineDir(pending)
-                ?: return@withLock fail(pending, "engine files are missing")
+                ?: return@withLock fail(pending, "Engine files are missing")
             val version = probe(dir)
             if (version == null || !isSupported(version.hostLinkProtocol)) {
-                return@withLock fail(pending, "engine did not report a supported host-link protocol")
+                return@withLock fail(pending, "Engine did not report a supported host-link protocol")
             }
             if (!isIdle()) return@withLock Activation.Busy
             store.setCurrent(pending)
@@ -184,7 +203,7 @@ class EngineUpdater(
     }
 
     private fun fail(digest: String, reason: String): Activation {
-        store.markBad(digest)
+        store.markBad(digest, reason)
         tidy()
         return Activation.Failed(digest, reason)
     }
@@ -201,13 +220,15 @@ class EngineUpdater(
      * A downloaded engine in [engineDir] did not come up (no `ready` from its host-link, or an
      * unsupported protocol): never use it again. The bundled engine runs from the next start.
      */
-    fun engineFailed(engineDir: File) {
+    fun engineFailed(engineDir: File, reason: String = "Engine did not come up when a session started") {
         if (!enabled) return
         val digest = store.digestOfDir(engineDir) ?: return
-        store.markBad(digest)
+        store.markBad(digest, reason)
     }
 
     companion object {
+        private val REVISION_FORM = Regex("[0-9A-Za-z]{7,64}")
+
         /**
          * The engine to run: the active downloaded one if updates are [enabled], this build of the app
          * accepted it, its recorded version is newer than the [bundled] engine's, and it is still a

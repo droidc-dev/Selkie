@@ -236,4 +236,70 @@ class EngineStoreTest {
         store.clearVersions()
         store.prune(emptySet())
     }
+
+    @Test
+    fun badEnginesKeepTheirReasonAndVersion() {
+        store.markBad(first) // marked before reasons were kept, or without one
+        store.recordVersion(second, "0.7.1")
+        store.markBad(second, "Engine did not report\na supported host-link protocol  ")
+        val bad = store.badEngines()
+        assertEquals(listOf(first, second), bad.map { it.digest })
+        assertNull(bad[0].version)
+        assertNull(bad[0].reason)
+        assertEquals("0.7.1", bad[1].version)
+        assertEquals("Engine did not report a supported host-link protocol", bad[1].reason)
+        assertTrue(store.isBad(first))
+        assertTrue(store.isBad(second))
+        // Marking again replaces the reason instead of listing the engine twice.
+        store.markBad(second, "Failed again")
+        assertEquals(listOf("Failed again"), store.badEngines().filter { it.digest == second }.map { it.reason })
+        assertEquals(2, store.badEngines().size)
+    }
+
+    @Test
+    fun aBadFileFromBeforeReasonsWasKeptStillReads() {
+        root.mkdirs()
+        File(root, "bad").writeText("$first\nnot a digest\n$second\n")
+        assertEquals(listOf(first, second), store.badEngines().map { it.digest })
+        assertTrue(store.badEngines().all { it.version == null && it.reason == null })
+        assertTrue(EngineStore(File(tmp.root, "none")).badEngines().isEmpty())
+    }
+
+    @Test
+    fun aVeryLongReasonIsCutShort() {
+        store.markBad(first, "x".repeat(5000))
+        assertEquals(300, store.badEngines().single().reason!!.length)
+    }
+
+    @Test
+    fun theLastCheckIsKeptUntilCleared() {
+        assertNull(store.lastCheck())
+        store.recordCheck(1_700_000_000_000L, EngineStore.CheckKind.REJECTED, "0.7.0 is not newer\nthan 0.7.1")
+        assertEquals(EngineStore.CheckRecord(1_700_000_000_000L, EngineStore.CheckKind.REJECTED, "0.7.0 is not newer than 0.7.1"),
+            store.lastCheck())
+        store.recordCheck(5L, EngineStore.CheckKind.UP_TO_DATE, "")
+        assertEquals(EngineStore.CheckRecord(5L, EngineStore.CheckKind.UP_TO_DATE, ""), store.lastCheck())
+        store.clearCheck()
+        assertNull(store.lastCheck())
+        File(root, "check").writeText("soon STAGED 0.7.1\n")
+        assertNull(store.lastCheck())
+        File(root, "check").writeText("5 SOMETHING 0.7.1\n")
+        assertNull(store.lastCheck())
+    }
+
+    @Test
+    fun aStagedEnginesRevisionIsKeptWhileItsDirectoryExists() {
+        store.dirFor(first).mkdirs()
+        store.recordRevision(first, "31821a323b81ffa6eb859798b921022acd150bb4")
+        store.recordRevision(second, "d8533ce")
+        assertEquals("31821a323b81ffa6eb859798b921022acd150bb4", store.revisionOf(first))
+        assertEquals("d8533ce", store.revisionOf(second))
+        // Recording another drops the one whose directory is gone.
+        store.recordRevision(third, "abcdef0")
+        assertNull(store.revisionOf(second))
+        assertEquals("abcdef0", store.revisionOf(third))
+        assertThrows(IllegalArgumentException::class.java) { store.recordRevision(first, "short") }
+        store.clearVersions()
+        assertNull(store.revisionOf(first))
+    }
 }

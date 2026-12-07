@@ -64,14 +64,43 @@ class EngineStore(private val root: File) {
         }
     }
 
-    /** Never used again; stops being [current] or [pending] at once, so the bundled engine takes over. */
-    fun markBad(digest: String) {
+    /**
+     * Never used again; stops being [current] or [pending] at once, so the bundled engine takes over.
+     * [reason] and the engine's recorded version are kept (apart from `bad`, whose format stays one digest
+     * per line) so Settings can say what failed.
+     */
+    fun markBad(digest: String, reason: String? = null) {
         validate(digest)
+        val version = versionOf(digest)
         val bad = lines("bad").filter { DIGEST.matches(it) }.toMutableSet()
         bad.add(digest)
         writeAtomically("bad", bad.joinToString(separator = "\n", postfix = "\n"))
+        if (reason != null || version != null) {
+            val others = lines("bad-info").filter { it.substringBefore(' ') != digest }
+            writeAtomically("bad-info",
+                (others + "$digest ${version ?: "-"} ${oneLine(reason ?: "")}").joinToString(separator = "\n", postfix = "\n"))
+        }
         if (current() == digest) setCurrent(null)
         if (pending() == digest) setPending(null)
+    }
+
+    /** An engine that was marked bad. [version] and [reason] are null for one marked before they were kept. */
+    data class BadEngine(val digest: String, val version: String?, val reason: String?)
+
+    /** Every engine marked bad, in the order they were marked. */
+    fun badEngines(): List<BadEngine> {
+        val info = lines("bad-info").mapNotNull { line ->
+            val parts = line.split(' ', limit = 3)
+            if (parts.size < 3 || !DIGEST.matches(parts[0])) null else parts[0] to parts
+        }.toMap()
+        return lines("bad").filter { DIGEST.matches(it) }.distinct().map { digest ->
+            val parts = info[digest]
+            BadEngine(
+                digest,
+                parts?.get(1)?.takeIf { it != "-" && VERSION.matches(it) },
+                parts?.get(2)?.takeIf { it.isNotBlank() },
+            )
+        }
     }
 
     /** The signed `org.opencontainers.image.version` [digest] was staged with, if recorded. */
@@ -94,6 +123,47 @@ class EngineStore(private val root: File) {
     /** Forgets every recorded version, so each engine must be pulled and checked again. */
     fun clearVersions() {
         Files.deleteIfExists(File(root, "versions").toPath())
+        Files.deleteIfExists(File(root, "revisions").toPath())
+    }
+
+    /** The signed `org.opencontainers.image.revision` [digest] was staged with, if recorded. */
+    fun revisionOf(digest: String): String? {
+        validate(digest)
+        return lines("revisions").firstNotNullOfOrNull { line ->
+            line.split(' ').takeIf { it.size == 2 && it[0] == digest && REVISION.matches(it[1]) }?.get(1)
+        }
+    }
+
+    fun recordRevision(digest: String, revision: String) {
+        validate(digest)
+        require(REVISION.matches(revision)) { "Invalid engine revision: $revision" }
+        val kept = lines("revisions").filter { line ->
+            line.split(' ').let { it.size == 2 && DIGEST.matches(it[0]) && it[0] != digest && dirFor(it[0]).exists() }
+        }
+        writeAtomically("revisions", (kept + "$digest $revision").joinToString(separator = "\n", postfix = "\n"))
+    }
+
+    /** How a check for a newer engine ended. */
+    enum class CheckKind { UP_TO_DATE, STAGED, REJECTED, FAILED }
+
+    /** The last check for a newer engine: when ([at], epoch ms), how it ended, and the version or reason. */
+    data class CheckRecord(val at: Long, val kind: CheckKind, val detail: String)
+
+    fun lastCheck(): CheckRecord? {
+        val parts = lines("check").singleOrNull()?.split(' ', limit = 3) ?: return null
+        if (parts.size < 3) return null
+        val at = parts[0].toLongOrNull()?.takeIf { it >= 0 } ?: return null
+        val kind = CheckKind.entries.firstOrNull { it.name == parts[1] } ?: return null
+        return CheckRecord(at, kind, parts[2])
+    }
+
+    fun recordCheck(at: Long, kind: CheckKind, detail: String) {
+        require(at >= 0) { "Invalid check time: $at" }
+        writeAtomically("check", "$at ${kind.name} ${oneLine(detail)}\n")
+    }
+
+    fun clearCheck() {
+        Files.deleteIfExists(File(root, "check").toPath())
     }
 
     /** The build of the app that accepted the downloaded engines (see [EngineUpdater.BundledEngine.stamp]). */
@@ -186,6 +256,10 @@ class EngineStore(private val root: File) {
         }
     }
 
+    /** One line, so a multi-line message from droidc fits a line-per-record file; capped so a file stays small. */
+    private fun oneLine(text: String): String =
+        text.replace(Regex("\\s+"), " ").trim().take(MAX_TEXT)
+
     private fun validate(digest: String) {
         require(DIGEST.matches(digest)) { "Invalid engine digest: $digest" }
     }
@@ -201,5 +275,7 @@ class EngineStore(private val root: File) {
     companion object {
         private val DIGEST = Regex("sha256:[0-9a-f]{64}")
         private val VERSION = Regex("[0-9A-Za-z.+-]{1,256}")
+        private val REVISION = Regex("[0-9A-Za-z]{7,64}")
+        private const val MAX_TEXT = 300
     }
 }

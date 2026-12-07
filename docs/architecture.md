@@ -118,7 +118,39 @@ whatever is in `filesDir/engines`.
   upgrade, rollback, clean-up, container removal) first stops a running pull; the check runs again on a
   later day.
 
-About shows the version of the engine it runs and whether it is bundled or downloaded.
+- **Records for Settings.** Beside `current`, `pending`, `bad` and `versions`, the store keeps `revisions`
+  (the signed `org.opencontainers.image.revision` of each staged engine, dropped with `versions`), `bad-info`
+  (for each bad engine, its version and one line saying why, kept apart so `bad` stays one digest per line and
+  older files still read) and `check` (when the last check ended, how, and the version or reason). An app
+  update clears `check` with the engines it drops. `EngineUpdater.check` writes the record unless the check was
+  cancelled; a failure to write it never fails the check.
+
+#### Engine in Settings
+
+Settings has an Engine group that only reads. `EngineStatus.read` builds it from `EngineStore`, the build's
+`BuildConfig.ENGINE_UPDATES` and bundled engine, and what `SessionService.engineBlockers()` says is using the
+engine; it takes the running engine from `EngineUpdater.activeEngineDir`, so the rules for which engine runs
+live in one place. `engineRows` turns it into text; previews and unit tests fix the time format.
+
+- **Running engine.** Version and revision, and whether it is bundled or downloaded (a downloaded one also shows
+  the start of its index digest). The bundled engine's revision is the pin's; a downloaded one's is the signed
+  annotation recorded when it was staged.
+- **Builds that never update.** A Play build (`ENGINE_UPDATES` off) says it never downloads code and always runs
+  the bundled engine. A build whose bundled engine has no release version says it can't tell whether a download
+  is newer, never checks, and always runs the bundled engine. Neither shows a pending engine, a check or a bad
+  list, whatever is on disk.
+- **Pending engine.** Shown with the blockers from the service (terminals, the desktop, container services, a
+  container operation): it takes over once they have stopped, the same test `activate` applies. After an app
+  update the previous build's pending engine and last check are not shown, since `reconcile` is about to drop them.
+- **Last check.** Not checked yet; up to date; found (and staged) a version; the newest release rejected, with
+  why; or the check failed, with why.
+- **Bad engines.** Each with its version and the reason recorded when it was marked, or that none was recorded
+  for one marked before reasons were kept.
+
+Controls (check now, apply the pending engine, switch automatic updates off, pin to the bundled engine) are not
+in this section yet.
+
+About also shows the version of the engine it runs and whether it is bundled or downloaded.
 
 ## Containers
 

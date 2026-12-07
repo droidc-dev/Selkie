@@ -74,6 +74,12 @@ fun engineUpdaterFrom(context: Context): EngineUpdater? {
     )
 }
 
+/** What Settings shows about the engine in this build, read from the store. Does file I/O. */
+fun engineStatusFrom(context: Context, blockers: Set<EngineBlocker>): EngineStatus {
+    val dir = File(context.applicationContext.filesDir.canonicalFile, "engines")
+    return EngineStatus.read(BuildConfig.ENGINE_UPDATES, EngineStore(dir), bundledEngine(), blockers)
+}
+
 private const val PREFS = "selkie"
 private const val ROOT_MODE = "root_mode"
 
