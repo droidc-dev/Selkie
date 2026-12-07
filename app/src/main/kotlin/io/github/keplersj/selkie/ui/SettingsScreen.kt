@@ -23,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -34,6 +35,10 @@ import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.keplersj.selkie.BuildConfig
+import android.text.format.DateUtils
+import io.github.keplersj.selkie.engine.EngineBlocker
+import io.github.keplersj.selkie.engine.EngineStatus
+import io.github.keplersj.selkie.engine.engineStatusFrom
 import io.github.keplersj.selkie.platform.PhantomProcessCheck
 import io.github.keplersj.selkie.storage.StorageAccess
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -78,6 +83,9 @@ fun SettingsContent(
     onFilesAccess: () -> Unit = {},
     liveUpdatesOff: Boolean = false,
     onLiveUpdatesSettings: () -> Unit = {},
+    /** The engine's state, or null while it is read. */
+    engine: EngineStatus? = null,
+    engineTime: (Long) -> String = { it.toString() },
 ) {
     val cs = MaterialTheme.colorScheme
     Column(
@@ -143,6 +151,8 @@ fun SettingsContent(
                     leading = { Icon(SelkieIcons.Desktop, contentDescription = null) })
             }
 
+            if (engine != null) EngineSection(engine, engineTime)
+
             SectionTitle("Advanced", Modifier.padding(top = 8.dp))
             Group {
                 GroupItem("Container logs in logcat",
@@ -162,7 +172,9 @@ fun SettingsContent(
 @Composable
 fun SettingsScreen(rail: Boolean, phantom: PhantomProcessCheck.State, suFound: Boolean,
                    onPhantomHelp: () -> Unit, onAbout: () -> Unit, onShape: () -> Unit = {},
-                   onTerminal: () -> Unit = {}) {
+                   onTerminal: () -> Unit = {},
+                   /** What uses the engine now ([io.github.keplersj.selkie.service.SessionService.engineBlockers]). */
+                   engineBlockers: Set<EngineBlocker> = emptySet()) {
     val ctx = LocalContext.current
     var notificationsOn by remember { mutableStateOf(NotificationManagerCompat.from(ctx).areNotificationsEnabled()) }
     var liveUpdatesOff by remember {
@@ -170,6 +182,8 @@ fun SettingsScreen(rail: Boolean, phantom: PhantomProcessCheck.State, suFound: B
             !ctx.getSystemService(NotificationManager::class.java).canPostPromotedNotifications())
     }
     var filesAccess by remember { mutableStateOf(StorageAccess.granted(ctx)) }
+    /** Counts resumes, so the engine's state is read again when the user comes back. */
+    var resumed by remember { mutableIntStateOf(0) }
     val askFiles = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         filesAccess = StorageAccess.granted(ctx)
     }
@@ -178,7 +192,11 @@ fun SettingsScreen(rail: Boolean, phantom: PhantomProcessCheck.State, suFound: B
         liveUpdatesOff = Build.VERSION.SDK_INT >= 36 &&
             !ctx.getSystemService(NotificationManager::class.java).canPostPromotedNotifications()
         filesAccess = StorageAccess.granted(ctx)
+        resumed++
         onPauseOrDispose {}
+    }
+    val engine by produceState<EngineStatus?>(null, engineBlockers, resumed) {
+        value = withContext(Dispatchers.IO) { runCatching { engineStatusFrom(ctx, engineBlockers) }.getOrNull() }
     }
     val used by produceState<Long?>(null) { value = withContext(Dispatchers.IO) { usedBySelkie(ctx) } }
     val free by produceState(0L) {
@@ -194,6 +212,8 @@ fun SettingsScreen(rail: Boolean, phantom: PhantomProcessCheck.State, suFound: B
         },
         onAbout = onAbout, onShape = onShape, onTerminal = onTerminal, filesAccess = filesAccess,
         liveUpdatesOff = liveUpdatesOff,
+        engine = engine,
+        engineTime = { DateUtils.formatDateTime(ctx, it, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH) },
         onLiveUpdatesSettings = {
             if (Build.VERSION.SDK_INT >= 36) runCatching {
                 ctx.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS)

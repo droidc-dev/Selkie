@@ -657,6 +657,44 @@ fun SettingsPreview() = SettingsSection(PhantomProcessCheck.State.OK, suFound = 
 @Composable
 fun SettingsRestrictedPreview() = SettingsSection(PhantomProcessCheck.State.RESTRICTED, suFound = true, notifications = false)
 
+// --- Settings: Engine ---
+
+private const val ENGINE_DIGEST = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+@Composable
+private fun EngineSettingsFrame(status: io.github.keplersj.selkie.engine.EngineStatus) = PreviewFrame {
+    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        EngineSection(status, formatTime = { "Dec 5, 9:30 AM" })
+    }
+}
+
+@PhonePreviews
+@Composable
+fun SettingsEngineWaitingPreview() = EngineSettingsFrame(io.github.keplersj.selkie.engine.EngineStatus(
+    updates = io.github.keplersj.selkie.engine.EngineStatus.Updates.On,
+    running = io.github.keplersj.selkie.engine.EngineStatus.Running("0.10.0", "438b052" + "0".repeat(33), null),
+    pending = io.github.keplersj.selkie.engine.EngineStatus.Pending("0.11.0", "31821a3" + "0".repeat(33), ENGINE_DIGEST,
+        setOf(io.github.keplersj.selkie.engine.EngineBlocker.TERMINALS, io.github.keplersj.selkie.engine.EngineBlocker.DESKTOP)),
+    lastCheck = io.github.keplersj.selkie.engine.EngineStore.CheckRecord(0L, io.github.keplersj.selkie.engine.EngineStore.CheckKind.STAGED, "0.11.0"),
+    bad = emptyList()))
+
+@PhonePreviews
+@Composable
+fun SettingsEngineBadPreview() = EngineSettingsFrame(io.github.keplersj.selkie.engine.EngineStatus(
+    updates = io.github.keplersj.selkie.engine.EngineStatus.Updates.On,
+    running = io.github.keplersj.selkie.engine.EngineStatus.Running("0.11.0", "31821a3" + "0".repeat(33), ENGINE_DIGEST),
+    pending = null,
+    lastCheck = io.github.keplersj.selkie.engine.EngineStore.CheckRecord(0L, io.github.keplersj.selkie.engine.EngineStore.CheckKind.FAILED, "registry unreachable"),
+    bad = listOf(io.github.keplersj.selkie.engine.EngineStore.BadEngine("sha256:" + "f".repeat(64), "0.10.1",
+        "Engine did not report a supported host-link protocol"))))
+
+@PhonePreviews
+@Composable
+fun SettingsEnginePlayPreview() = EngineSettingsFrame(io.github.keplersj.selkie.engine.EngineStatus(
+    updates = io.github.keplersj.selkie.engine.EngineStatus.Updates.Off(io.github.keplersj.selkie.engine.EngineStatus.Why.PLAY_BUILD),
+    running = io.github.keplersj.selkie.engine.EngineStatus.Running("0.10.0", "438b052" + "0".repeat(33), null),
+    pending = null, lastCheck = null, bad = emptyList()))
+
 // --- TV (TV-Home, TV-New, TV-Session) ---
 
 /** A 1080p TV: 960x540dp at xhdpi, dark as TV launchers are. */

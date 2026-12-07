@@ -429,7 +429,8 @@ class MainActivity : ComponentActivity() {
                                 onPhantomHelp = { screen = "phantom" },
                                 onAbout = { screen = "about" },
                                 onShape = { screen = "shape" },
-                                onTerminal = { screen = "terminal-settings" })
+                                onTerminal = { screen = "terminal-settings" },
+                                engineBlockers = service.engineBlockers())
                         }
                     }
                     if (tv) {
