@@ -100,7 +100,7 @@ class EngineE2ETest {
         assertTrue("libdroidc.so missing", env.droidcBin.isFile)
         assertTrue("libproot.so missing", env.prootBin.isFile)
         assertTrue("libdroidc-guest.so missing", env.droidcGuestBin.isFile)
-        env.droidcRoot.deleteRecursively()
+        env.droidcRoot.deleteTree()
         log("droidc: ${client.version()} / proot: ${client.prootVersion()}")
 
         // 1. switch + metrics

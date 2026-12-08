@@ -155,6 +155,9 @@ android {
     // What the phone and the watch say to each other, shared with :wear.
     sourceSets.getByName("main").kotlin.srcDir(rootProject.file("shared/watch/kotlin"))
     sourceSets.getByName("main").kotlin.srcDir(if (wearRemote) "src/wear/kotlin" else "src/nowear/kotlin")
+    // Helpers for both unit and device tests.
+    sourceSets.getByName("test").kotlin.srcDir("src/sharedTest/kotlin")
+    sourceSets.getByName("androidTest").kotlin.srcDir("src/sharedTest/kotlin")
     testOptions {
         unitTests.isReturnDefaultValues = true
         unitTests.isIncludeAndroidResources = true

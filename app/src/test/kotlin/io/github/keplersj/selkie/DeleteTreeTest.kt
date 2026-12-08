@@ -49,7 +49,8 @@ class DeleteTreeTest {
 
     @Test fun testsDoNotUseTheDeleteThatFollowsLinks() {
         val banned = "delete" + "Recursively("
-        val sources = File("src/test").walk().filter { it.extension == "kt" || it.extension == "java" }.toList()
+        val sources = listOf("test", "androidTest", "sharedTest").flatMap { File("src/$it").walk().toList() }
+            .filter { it.extension == "kt" || it.extension == "java" }
         assertTrue(sources.isNotEmpty())
         assertEquals(emptyList<File>(), sources.filter { banned in it.readText() })
     }
