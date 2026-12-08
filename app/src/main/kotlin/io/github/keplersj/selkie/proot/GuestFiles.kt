@@ -201,7 +201,7 @@ object GuestFiles {
                 try { chmod(d, 0x1ff) } catch (_: ErrnoException) {}
             }
         }
-        readableFile(File(env.guestGenerated, "resolv.conf").apply { writeText(resolvConf(env.dns)) })
+        GeneratedFiles.replace(File(env.guestGenerated, "resolv.conf"), resolvConf(env.dns))
 
         val out = linkedMapOf<String, File>()
         // Before anything reads the rootfs: also in root mode, after earlier proot runs.
@@ -213,8 +213,8 @@ object GuestFiles {
         for (guest in FAKE_PROC_ENTRIES) {
             if (guest != PROC_HOSTNAME && readable(guest)) continue
             val f = fakeProcFile(env, guest)
-            f.writeText(fakeProcContent(guest, uptimeSeconds, cpus, env.hostname, k, sys, h))
-            readableFile(f)
+            val content = fakeProcContent(guest, uptimeSeconds, cpus, env.hostname, k, sys, h)
+            if (guest in REFRESHED_ENTRIES) GeneratedFiles.update(f, content) else GeneratedFiles.replace(f, content)
             out[guest] = f
         }
         return out
@@ -247,23 +247,15 @@ object GuestFiles {
     fun refresh(env: EngineEnv, uptimeSeconds: Double, cpus: Int, host: Host = Host(cpus = cpus)) {
         for (guest in REFRESHED_ENTRIES) {
             val f = fakeProcFile(env, guest)
-            if (!f.isFile) continue
             if (guest != "/proc/uptime" && host.meminfo.isEmpty()) continue
-            val bytes = fakeProcContent(guest, uptimeSeconds, cpus, host = host).toByteArray()
-            try {
-                java.io.RandomAccessFile(f, "rw").use { it.seek(0); it.write(bytes); it.setLength(bytes.size.toLong()) }
-            } catch (_: Exception) {}
+            GeneratedFiles.rewrite(f, fakeProcContent(guest, uptimeSeconds, cpus, host = host).toByteArray())
         }
     }
 
     /** Rewrites only the fake `/proc/uptime`; see [refresh]. Uptime only grows, so readers never see a stale tail. */
     fun refreshUptime(env: EngineEnv, uptimeSeconds: Double, cpus: Int) {
-        val f = fakeProcFile(env, "/proc/uptime")
-        if (!f.isFile) return
         val bytes = fakeProcContent("/proc/uptime", uptimeSeconds, cpus).toByteArray()
-        try {
-            java.io.RandomAccessFile(f, "rw").use { it.seek(0); it.write(bytes); it.setLength(bytes.size.toLong()) }
-        } catch (_: Exception) {}
+        GeneratedFiles.rewrite(fakeProcFile(env, "/proc/uptime"), bytes)
     }
 
     /**
@@ -280,8 +272,7 @@ object GuestFiles {
     ): Map<String, File> {
         directory(env.guestGenerated)
         val f = File(env.guestGenerated, "proc_filesystems")
-        f.writeText(withoutSelinuxfs(try { read() } catch (_: Exception) { FALLBACK_FILESYSTEMS }))
-        readableFile(f)
+        GeneratedFiles.replace(f, withoutSelinuxfs(try { read() } catch (_: Exception) { FALLBACK_FILESYSTEMS }))
         val empty = directory(File(env.guestGenerated, "empty"))
         return mapOf("/proc/filesystems" to f, "/sys/fs/selinux" to empty)
     }
@@ -311,28 +302,24 @@ object GuestFiles {
         val home = spec.env["HOME"] ?: "/root"
         val passwd = File(env.guestGenerated, "passwd")
         val group = File(env.guestGenerated, "group")
-        passwd.writeText(passwdWithUser(readOrEmpty(File(etc, "passwd")), env.uid, env.gid, home))
-        group.writeText(groupWithGid(readOrEmpty(File(etc, "group")), env.gid, supplementaryGids))
-        readableFile(passwd)
-        readableFile(group)
-        val hostname = readableFile(File(env.guestGenerated, "hostname").apply { writeText(env.hostname + "\n") })
-        val hosts = readableFile(File(env.guestGenerated, "hosts").apply {
-            // Keep the image's other names, but don't read a host file through an image symlink.
-            val base = runCatching {
-                val root = File(spec.rootfs).canonicalFile
-                File(root, "etc/hosts").canonicalFile
-                    .takeIf { it.toPath().startsWith(root.toPath()) && it.isFile }
-                    ?.readText().orEmpty()
-            }.getOrDefault("")
-            writeText("127.0.0.1\t${env.hostname}\n::1\t${env.hostname}\n$base")
-        })
+        GeneratedFiles.replace(passwd, passwdWithUser(readOrEmpty(File(etc, "passwd")), env.uid, env.gid, home))
+        GeneratedFiles.replace(group, groupWithGid(readOrEmpty(File(etc, "group")), env.gid, supplementaryGids))
+        val hostname = GeneratedFiles.replace(File(env.guestGenerated, "hostname"), env.hostname + "\n")
+        // Keep the image's other names, but don't read a host file through an image symlink.
+        val base = runCatching {
+            val root = File(spec.rootfs).canonicalFile
+            File(root, "etc/hosts").canonicalFile
+                .takeIf { it.toPath().startsWith(root.toPath()) && it.isFile }
+                ?.readText().orEmpty()
+        }.getOrDefault("")
+        val hosts = GeneratedFiles.replace(File(env.guestGenerated, "hosts"),
+            "127.0.0.1\t${env.hostname}\n::1\t${env.hostname}\n$base")
         val out =
             linkedMapOf("/etc/passwd" to passwd, "/etc/group" to group, "/etc/hostname" to hostname, "/etc/hosts" to hosts)
         localtime(env, spec)?.let { out["/etc/localtime"] = it }
         if (isZoneId(env.timeZone)) {
-            out["/etc/timezone"] = readableFile(File(env.guestGenerated, "timezone").apply {
-                writeText(env.timeZone + "\n")
-            })
+            out["/etc/timezone"] =
+                GeneratedFiles.replace(File(env.guestGenerated, "timezone"), env.timeZone + "\n")
         }
         seedLocaleConf(spec, env.locale)
         return out
@@ -372,7 +359,7 @@ object GuestFiles {
         val zone = File(spec.rootfs, "usr/share/zoneinfo/${env.timeZone}")
         if (!zone.isFile) return null
         val out = File(env.guestGenerated, "localtime")
-        val fallback = try { readableFile(zone.copyTo(out, overwrite = true)) } catch (_: Exception) { null }
+        val fallback = try { GeneratedFiles.replace(out, zone.readBytes()) } catch (_: Exception) { null }
         return try {
             val rootfs = File(spec.rootfs).canonicalFile
             val localtime = File(rootfs, "etc/localtime")

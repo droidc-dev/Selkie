@@ -73,15 +73,8 @@ object GuestPreload {
         env.guestGenerated.mkdirs()
         val digest = MessageDigest.getInstance("SHA-256").digest(content.toByteArray()).joinToString("") { "%02x".format(it) }
         val target = File(env.guestGenerated, "ld.so.preload-$digest")
-        if (target.exists()) return mapOf(PRELOAD to target)
-        val tmp = File.createTempFile("ld.so.preload-", ".tmp", env.guestGenerated)
-        try {
-            tmp.writeText(content)
-            Files.setPosixFilePermissions(tmp.toPath(), java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"))
-            Files.move(tmp.toPath(), target.toPath())
-        } finally {
-            tmp.delete()
-        }
+        // A file already there stays, with any changes the guest made to it; a link does not count as one.
+        if (!Files.isRegularFile(target.toPath(), LinkOption.NOFOLLOW_LINKS)) GeneratedFiles.replace(target, content)
         return mapOf(PRELOAD to target)
     }
 
