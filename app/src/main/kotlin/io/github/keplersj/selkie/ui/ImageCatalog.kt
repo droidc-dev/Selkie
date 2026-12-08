@@ -31,6 +31,8 @@ data class TunedVariant(
     val ref: String?,
     val anyDevice: Boolean = false,
     val signed: Boolean = false,
+    /** No graphical session: it is used from a terminal. */
+    val terminalOnly: Boolean = false,
 ) {
     val ready: Boolean get() = ref != null
 }
@@ -63,7 +65,10 @@ data class KnownImage(
     val signed: Boolean,
     val arches: Set<String> = Arch.ALL,
     val fits: Set<DeviceClass> = emptySet(),
-)
+) {
+    /** As its chips say. */
+    val terminalOnly: Boolean get() = "Terminal only" in chips
+}
 
 /** Pocketblue, Fedora Atomic for phones and tablets: `quay.io/pocketblue/<device>-<desktop>:<Fedora release>`. */
 object Pocketblue {
@@ -92,7 +97,7 @@ object ImageCatalog {
             setOf(DeviceClass.Foldable, DeviceClass.Tablet, DeviceClass.Desktop, DeviceClass.Xr, DeviceClass.Car),
             ref = PinnipedOs.droidcRef("harbor"), signed = true),
         TunedVariant("Monk", "Pinniped OS, terminal only", "Any device", emptySet(),
-            ref = PinnipedOs.droidcRef("monk"), signed = true, anyDevice = true),
+            ref = PinnipedOs.droidcRef("monk"), signed = true, anyDevice = true, terminalOnly = true),
         TunedVariant("Hooded", "Pinniped OS with Phosh", "Phone", setOf(DeviceClass.Phone, DeviceClass.Foldable),
             ref = PinnipedOs.droidcRef("hooded"), signed = true),
         TunedVariant("Ringed", "Plasma Mobile", "Phone", setOf(DeviceClass.Phone, DeviceClass.Foldable), ref = null),

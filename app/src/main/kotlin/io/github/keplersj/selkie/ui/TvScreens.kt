@@ -2,8 +2,10 @@ package io.github.keplersj.selkie.ui
 
 import android.content.Context
 import android.hardware.input.InputManager
+import android.os.SystemClock
 import android.view.InputDevice
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -14,7 +16,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,13 +36,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -52,13 +62,16 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.keplersj.selkie.engine.AppEntry
 import io.github.keplersj.selkie.engine.unavailableDescription
 import io.github.keplersj.selkie.service.DesktopState
 import io.github.keplersj.selkie.service.ServiceState
+import kotlinx.coroutines.delay
 
 // The ten-foot layout from the canvas's TV artboards: tabs along the top, one featured container, and rows
-// that the D-pad walks left to right. Focus is a 3dp ring and a slight lift; selection is a tint.
+// that the D-pad walks left to right. Focus is a 3dp ring set off from the item, and a slight lift; selection
+// is a tint.
 
 /** What is plugged in or paired, for the top row's chips and for whether the desktop can be used. */
 data class TvInputs(val gamepad: Boolean = false, val keyboard: Boolean = false, val pointer: Boolean = false)
@@ -156,8 +169,8 @@ internal fun tvStateLine(c: ContainerSummary, starting: Boolean): String {
 }
 
 /** TV overscan: the 5% margin Android TV's guidelines keep clear of the screen's edges. */
-private val TV_H = 48.dp
-private val TV_V = 27.dp
+internal val TV_H = 48.dp
+internal val TV_V = 27.dp
 
 /** A focusable surface for a remote: tinted when [selected], ringed and lifted when focused. */
 @Composable
@@ -174,14 +187,11 @@ fun TvFocusable(
     val cs = MaterialTheme.colorScheme
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
-    val border = when {
-        focused -> BorderStroke(3.dp, cs.primary)
-        outlined -> BorderStroke(1.dp, cs.outlineVariant)
-        else -> null
-    }
+    val border = if (outlined) BorderStroke(1.dp, cs.outlineVariant) else null
     Surface(
         onClick = onClick,
-        modifier = modifier.graphicsLayer { val s = if (focused) 1.05f else 1f; scaleX = s; scaleY = s },
+        modifier = modifier.graphicsLayer { val s = if (focused) 1.05f else 1f; scaleX = s; scaleY = s }
+            .then(if (focused) Modifier.focusRing(shape, cs.onSurface) else Modifier),
         enabled = enabled,
         shape = shape,
         color = if (selected) cs.secondaryContainer else color,
@@ -191,14 +201,23 @@ fun TvFocusable(
     ) { content() }
 }
 
-/** A remote-friendly button: a pill with an icon and a label, filled when [primary]. */
+/** A 3dp outline of [shape], 3dp clear of the item, drawn outside its bounds. */
+private fun Modifier.focusRing(shape: Shape, color: Color): Modifier = drawWithContent {
+    drawContent()
+    val out = 4.5.dp.toPx()
+    val ring = shape.createOutline(Size(size.width + out * 2, size.height + out * 2), layoutDirection, this)
+    translate(-out, -out) { drawOutline(ring, color, style = Stroke(3.dp.toPx())) }
+}
+
+/** A remote-friendly button: a 52dp pill with an icon and a label, filled when [primary]. */
 @Composable
 fun TvButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null,
              primary: Boolean = false, enabled: Boolean = true) {
     val cs = MaterialTheme.colorScheme
     TvFocusable(onClick, modifier, shape = RoundedCornerShape(50), enabled = enabled,
         color = if (primary) cs.primary else cs.surfaceContainerHigh) {
-        Row(Modifier.padding(horizontal = 24.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
+        Row(Modifier.heightIn(min = 52.dp).padding(horizontal = 24.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val fg = if (primary) cs.onPrimary else cs.onSurface
             if (icon != null) Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(20.dp))
@@ -254,13 +273,22 @@ fun TvHome(
     inputs: TvInputs = TvInputs(),
     /** Opens one app on its own; returns why it can't open, or null. */
     onOpenApp: (AppEntry) -> String? = { null },
+    /** The time on the clock [ServiceState.desktopStartedAt] uses. */
+    clock: () -> Long = SystemClock::elapsedRealtime,
 ) {
     val containers = summaries(state)
     val featured = tvFeatured(state, containers)
     var stopping by remember { mutableStateOf<String?>(null) }
     var appMessage by remember { mutableStateOf<String?>(null) }
     val first = remember { FocusRequester() }
-    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+    var now by remember { mutableLongStateOf(clock()) }
+    LaunchedEffect(state.desktopStartedAt) {
+        while (state.desktopStartedAt != null) {
+            now = clock()
+            delay(30_000)
+        }
+    }
+    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         if (featured == null) {
             SelkieCard(Modifier.fillMaxWidth()) {
                 Text("No containers yet", style = MaterialTheme.typography.headlineSmall)
@@ -268,7 +296,7 @@ fun TvHome(
                 TvButton("New container", onNewContainer, Modifier.focusRequester(first), icon = SelkieIcons.Plus, primary = true)
             }
         } else {
-            TvFeatured(featured, state, first,
+            TvFeatured(featured, state, first, now,
                 onResume = {
                     if (featured.name != state.container) onSelectContainer(featured.name)
                     onOpenDesktop()
@@ -288,31 +316,19 @@ fun TvHome(
 
         if (containers.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Containers", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp), contentPadding = PaddingValues(vertical = 8.dp, horizontal = 4.dp)) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp), contentPadding = TV_ROW_PADDING) {
                 items(containers, key = { it.name }) { c ->
-                    TvFocusable(onClick = { onSelectContainer(c.name) }, selected = c.name == featured?.name,
-                        modifier = Modifier.width(260.dp).semantics { selected = c.name == featured?.name }) {
-                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            ContainerMark(c.name, style = if (c.running) MarkStyle.Primary else MarkStyle.Neutral, size = 40.dp)
-                            Column {
-                                Text(c.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                MutedText(tvStateLine(c, state.desktop is DesktopState.Starting),
-                                    style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                    }
+                    TvCard(c.name, tvStateLine(c, state.desktop is DesktopState.Starting),
+                        onClick = { onSelectContainer(c.name) }, selected = c.name == featured?.name)
                 }
                 item(key = "new") {
-                    TvFocusable(onClick = onNewContainer, outlined = true, color = Color.Transparent,
-                        modifier = Modifier.width(260.dp)) {
-                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically,
+                    TvFocusable(onClick = onNewContainer, outlined = true, color = Color.Transparent, shape = TV_CARD,
+                        modifier = Modifier.width(TV_CARD_WIDTH)) {
+                        Row(Modifier.heightIn(min = TV_CARD_HEIGHT).padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Mark(style = MarkStyle.Neutral, size = 40.dp) { Icon(SelkieIcons.Plus, null) }
-                            Column {
-                                Text("New container", style = MaterialTheme.typography.titleMedium)
-                                MutedText("Install another image", style = MaterialTheme.typography.bodySmall)
-                            }
+                            Icon(SelkieIcons.Plus, null)
+                            Text("New container", style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 }
@@ -351,23 +367,22 @@ private fun TvAppsRow(
                 else -> "From $container. Choose another container below to see its apps."
             })
         }
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp), contentPadding = PaddingValues(vertical = 8.dp, horizontal = 4.dp)) {
+        val running = state.desktopContainer == container
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp), contentPadding = TV_ROW_PADDING) {
             items(apps.orEmpty(), key = { it.id + it.argv.joinToString(" ") }) { app ->
-                TvCard(title = app.name, line = tvAppLine(container, app, inputs), onClick = { onOpenApp(app) }) {
-                    AppIconView(app, size = 40.dp)
+                TvCard(app.name, tvAppLine(container, app, inputs), onClick = { onOpenApp(app) },
+                    selected = running && state.desktopApp?.id == app.id) {
+                    AppIconView(app, size = 32.dp)
                 }
             }
             if (desktop != null) item(key = "desktop") {
-                TvCard(title = desktop.name?.let { "$it desktop" } ?: "Desktop",
-                    line = if (inputs.pointer) container else "$container · needs a pointer", onClick = onOpenDesktop) {
-                    Mark(style = MarkStyle.Neutral, size = 40.dp) { Icon(SelkieIcons.Desktop, null) }
-                }
+                TvCard(desktop.name?.let { "$it desktop" } ?: "Desktop",
+                    if (inputs.pointer) container else "$container · needs a pointer", onClick = onOpenDesktop,
+                    selected = running && state.desktopApp == null)
             }
             item(key = "terminal") {
-                TvCard(title = "Terminal", line = if (inputs.keyboard) container else "$container · needs a keyboard",
-                    onClick = onOpenTerminal) {
-                    Mark(style = MarkStyle.Neutral, size = 40.dp) { Icon(SelkieIcons.Terminal, null) }
-                }
+                TvCard("Terminal", if (inputs.keyboard) container else "$container · needs a keyboard",
+                    onClick = onOpenTerminal)
             }
         }
         message?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
@@ -389,67 +404,104 @@ internal fun TvUnavailableApps(apps: List<AppEntry>) {
     }
 }
 
+private val TV_CARD = RoundedCornerShape(20.dp)
+private val TV_CARD_WIDTH = 220.dp
+private val TV_CARD_HEIGHT = 72.dp
+private val TV_ROW_PADDING = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+
+/** A row card: a title and a line under it, with an app's icon when there is one. */
 @Composable
-private fun TvCard(title: String, line: String, onClick: () -> Unit, mark: @Composable () -> Unit) {
-    TvFocusable(onClick = onClick, modifier = Modifier.width(260.dp)) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            mark()
+private fun TvCard(
+    title: String,
+    line: String,
+    onClick: () -> Unit,
+    selected: Boolean = false,
+    icon: (@Composable () -> Unit)? = null,
+) {
+    TvFocusable(onClick = onClick, selected = selected, shape = TV_CARD,
+        modifier = Modifier.width(TV_CARD_WIDTH).semantics { this.selected = selected }) {
+        Row(Modifier.heightIn(min = TV_CARD_HEIGHT).padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            icon?.invoke()
             Column {
                 Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(line, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                MutedText(line, style = MaterialTheme.typography.bodySmall)
             }
         }
     }
 }
 
+/** "running for 42 min", "running for 2 h 5 min"; just "running" when the start isn't known or was a moment ago. */
+internal fun tvRunningFor(startedAt: Long?, now: Long): String {
+    val minutes = startedAt?.let { (now - it) / 60_000 } ?: 0
+    return when {
+        minutes < 1 -> "running"
+        minutes < 60 -> "running for $minutes min"
+        else -> "running for ${minutes / 60} h ${minutes % 60} min"
+    }
+}
+
+/** The featured container, as the canvas draws it: a large title and its actions, and room for a preview. */
 @Composable
 private fun TvFeatured(
     c: ContainerSummary,
     state: ServiceState,
     first: FocusRequester,
+    now: Long,
     onResume: () -> Unit,
     onTerminal: () -> Unit,
     onStop: () -> Unit,
     onChangeImage: () -> Unit,
 ) {
     val starting = state.desktop is DesktopState.Starting
-    // The session's name is only known for the selected container's image.
-    val desktopName = state.graphical?.takeIf { it.configured && c.name == state.container }?.name
+    // The session's name is only known for the selected container's image, or while its desktop runs.
+    val desktopName = state.desktopSession?.takeIf { c.desktop }
+        ?: state.graphical?.takeIf { it.configured && c.name == state.container }?.name
+    val app = state.desktopApp?.name?.takeIf { c.desktop }
     val hasDesktop = c.desktop || desktopName != null
-    SelkieCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(20.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(if (c.desktop) desktopName?.let { "$it desktop" } ?: "Desktop" else c.name,
-                        style = MaterialTheme.typography.headlineSmall)
-                    MutedText(if (c.desktop) "In the ${c.name} container · " + (if (starting) "starting" else "running")
-                        else tvStateLine(c, starting))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    when {
-                        c.desktop -> {
-                            TvButton("Resume", onResume, Modifier.focusRequester(first), icon = SelkieIcons.Play, primary = true)
-                            TvButton("Stop…", onStop, icon = SelkieIcons.Stop)
-                        }
-                        hasDesktop -> {
-                            TvButton("Open desktop", onResume, Modifier.focusRequester(first), icon = SelkieIcons.Desktop, primary = true)
-                            TvButton("Terminal", onTerminal, icon = SelkieIcons.Terminal)
-                        }
-                        else -> {
-                            TvButton("Open terminal", onTerminal, Modifier.focusRequester(first), icon = SelkieIcons.Terminal, primary = true)
-                            TvButton("Change image", onChangeImage, icon = SelkieIcons.ChangeImage)
-                        }
+    Row(Modifier.fillMaxWidth().height(148.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+        Column(Modifier.weight(1f).fillMaxHeight().padding(start = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)) {
+            Text(app ?: if (c.desktop) desktopName?.let { "$it desktop" } ?: "Desktop" else c.name,
+                style = MaterialTheme.typography.displaySmall.copy(lineHeight = 40.sp), maxLines = 1,
+                overflow = TextOverflow.Ellipsis)
+            MutedText(if (c.desktop) "In the ${c.name} container · " +
+                (if (starting) "starting" else tvRunningFor(state.desktopStartedAt, now))
+                else tvStateLine(c, starting), style = MaterialTheme.typography.bodyLarge)
+            Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                when {
+                    c.desktop -> {
+                        TvButton("Resume", onResume, Modifier.focusRequester(first), icon = SelkieIcons.Play, primary = true)
+                        TvButton("Stop…", onStop, icon = SelkieIcons.Stop)
+                    }
+                    hasDesktop -> {
+                        TvButton("Open desktop", onResume, Modifier.focusRequester(first), icon = SelkieIcons.Desktop, primary = true)
+                        TvButton("Terminal", onTerminal, icon = SelkieIcons.Terminal)
+                    }
+                    else -> {
+                        TvButton("Open terminal", onTerminal, Modifier.focusRequester(first), icon = SelkieIcons.Terminal, primary = true)
+                        TvButton("Change image", onChangeImage, icon = SelkieIcons.ChangeImage)
                     }
                 }
             }
-            if (c.desktop) SelkieCard(Modifier.width(240.dp).height(135.dp), tone = CardTone.Low) {
-                Icon(SelkieIcons.Desktop, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                MutedText("Live preview of the session")
-                PlannedChip()
-            }
         }
+        if (c.desktop) Column(Modifier.width(380.dp).fillMaxHeight()
+            .background(SelkieTheme.terminal.background, RoundedCornerShape(24.dp)),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)) {
+            Text("Live preview of the session", style = MaterialTheme.typography.labelMedium,
+                color = SelkieTheme.terminal.dim)
+            PlannedChip()
+        }
+    }
+}
+
+/** One of the cards beside the gate. */
+@Composable
+private fun TvNote(title: String, text: String) {
+    SelkieCard(Modifier.fillMaxWidth(), shape = TV_CARD) {
+        Text(title, style = MaterialTheme.typography.titleMedium)
+        MutedText(text)
     }
 }
 
@@ -468,26 +520,32 @@ fun TvPointerGate(
     app: String? = null,
 ) {
     val first = remember { FocusRequester() }
-    Column(modifier.fillMaxSize().padding(horizontal = TV_H, vertical = TV_V), verticalArrangement = Arrangement.Center) {
-        Column(Modifier.widthIn(max = 640.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            Mark(style = MarkStyle.Tertiary, size = 56.dp) { Icon(SelkieIcons.Desktop, null) }
+    Row(modifier.fillMaxSize().padding(horizontal = TV_H, vertical = TV_V),
+        horizontalArrangement = Arrangement.spacedBy(32.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text(app?.let { "$it needs a pointer" } ?: sessionName?.let { "The $it desktop needs a pointer" }
                 ?: "This desktop needs a pointer", Modifier.semantics { heading() },
                 style = MaterialTheme.typography.headlineMedium)
             MutedText("A remote can't move a mouse cursor. Connect a mouse or trackpad and " +
                 (if (app != null) "$app opens" else "the desktop opens") + " on its own." +
-                if (inputs.keyboard) " Your keyboard works there too." else "")
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                TvButton("Pair a Bluetooth mouse or keyboard", onPair, Modifier.focusRequester(first),
-                    icon = SelkieIcons.Keyboard, primary = true)
+                if (inputs.keyboard) " Your keyboard works there too." else "",
+                style = MaterialTheme.typography.bodyLarge)
+            Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     TvButton("Use my phone as trackpad and keyboard", {}, icon = SelkieIcons.Device, enabled = false)
                     PlannedChip()
                 }
+                TvButton("Pair a Bluetooth mouse or keyboard", onPair, Modifier.focusRequester(first),
+                    icon = SelkieIcons.Open)
                 TvButton("Open anyway", onOpenAnyway)
             }
-            MutedText("Inside a desktop, Back shows Selkie's controls for a few seconds. Back again returns to Selkie.",
-                style = MaterialTheme.typography.bodySmall)
+            MutedText("Inside a session, Back shows Selkie's controls for a few seconds; Back again returns to " +
+                "Selkie. The session keeps running.")
+        }
+        Column(Modifier.width(340.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            TvNote("Terminal", "Needs a keyboard. Pair a Bluetooth or USB one before typing much.")
+            TvNote("Big-screen apps", "Made for a remote or gamepad. They open straight away.")
         }
     }
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
