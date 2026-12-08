@@ -10,6 +10,7 @@ import io.github.keplersj.selkie.engine.ShellSpec
 import java.io.File
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.attribute.PosixFilePermissions
 
 /**
@@ -19,9 +20,17 @@ import java.nio.file.attribute.PosixFilePermissions
 object GuestFiles {
     internal val deviceNodes = listOf("null", "zero", "random", "urandom", "tty", "ptmx")
 
-    private fun directory(file: File): File = file.apply {
+    /**
+     * Makes [file] a directory with [permissions]. The guest can write where some of these are, so
+     * anything else found there, a link included, is removed itself and never followed: setting
+     * permissions through a link would change whatever it points at.
+     */
+    private fun directory(file: File, permissions: String = "rwxr-xr-x"): File = file.apply {
+        val path = toPath()
+        // Only what is there: another start may be making a missing directory at the same time.
+        if (Files.exists(path, NOFOLLOW_LINKS) && !Files.isDirectory(path, NOFOLLOW_LINKS)) Files.deleteIfExists(path)
         mkdirs()
-        Files.setPosixFilePermissions(toPath(), PosixFilePermissions.fromString("rwxr-xr-x"))
+        Files.setPosixFilePermissions(path, PosixFilePermissions.fromString(permissions))
     }
 
     private fun readableFile(file: File): File = file.apply {
@@ -184,8 +193,7 @@ object GuestFiles {
         directory(File(env.guestRun, "droidc"))
         // XDG_RUNTIME_DIR: created here (0700) so the compositor can listen in it before the guest starts.
         directory(env.guestRuntimeDir.parentFile)
-        env.guestRuntimeDir.mkdirs()
-        Files.setPosixFilePermissions(env.guestRuntimeDir.toPath(), PosixFilePermissions.fromString("rwx------"))
+        directory(env.guestRuntimeDir, "rwx------")
         // /tmp and /dev/shm are 1777 on any Linux host. java.io.File cannot set the sticky bit (setWritable
         // only adds w bits, which made /tmp 0722), so Os.chmod; 0777 if the filesystem refuses S_ISVTX.
         for (d in listOf(env.guestTmp, env.guestShm)) {
