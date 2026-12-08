@@ -1,0 +1,20 @@
+--- a/crates/droidc/src/platform.rs	2026-12-08 07:13:52.000000000 +0000
++++ b/crates/droidc/src/platform.rs	2026-12-08 08:07:08.100321154 +0000
+@@ -41,6 +41,7 @@
+     match machine {
+         "aarch64" | "arm64" | "aarch64_be" => Ok("arm64"),
+         "x86_64" | "amd64" => Ok("amd64"),
++        "armv7l" | "armv8l" | "arm" => Ok("arm"),
+         other => Err(Error::invalid(format!(
+             "unsupported machine architecture '{other}'"
+         ))),
+--- a/crates/droidc/src/registry.rs	2026-12-08 07:13:52.000000000 +0000
++++ b/crates/droidc/src/registry.rs	2026-12-08 08:07:08.100535989 +0000
+@@ -589,6 +589,7 @@
+                             && p.architecture == *want
+                             && (want != "arm64"
+                                 || matches!(p.variant.as_deref(), None | Some("") | Some("v8")))
++                            && (want != "arm" || matches!(p.variant.as_deref(), Some("v7")))
+                     }) == Some(true)
+                 })
+                 .ok_or_else(|| {

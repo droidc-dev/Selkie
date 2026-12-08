@@ -14,6 +14,8 @@ public class Main extends Activity {
         view.setText("Selkie armv7 spike running. Output goes to logcat.");
         setContentView(view);
         new Thread(() -> {
+            try { System.loadLibrary("selkie_compositor"); Log.i("SPIKE", "compositor library loaded"); }
+            catch (Throwable e) { Log.i("SPIKE", "compositor load failed: " + e); }
             try {
                 File files = getFilesDir();
                 for (String name : getAssets().list("spike")) {
