@@ -13,6 +13,17 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.io.File
+import java.io.InputStream
+import java.nio.channels.Channels
+import java.nio.channels.SeekableByteChannel
+import java.nio.file.FileAlreadyExistsException
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.Paths
+import java.nio.file.SecureDirectoryStream
+import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.BasicFileAttributeView
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -23,6 +34,9 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * A save creates the document on Android and answers with an empty file of the same name in `dir`; each
  * `file-saved` line after that copies the file back to the document.
+ *
+ * The guest can write everything under its `/run`, so what is there may be a link to anywhere the app can
+ * reach. Files are created and read relative to directories opened one by one without following links.
  */
 object FilePicker {
     private const val TAG = "SelkieFilePicker"
@@ -42,7 +56,7 @@ object FilePicker {
     )
 
     /** A dialog the activity is showing, and where to answer it. */
-    class Pending(val request: Request, val hostDir: File, private val send: (String) -> Unit) {
+    class Pending(val request: Request, val hostDir: File, val l2s: File?, private val send: (String) -> Unit) {
         /** The activity showed it; set from the main thread. */
         @Volatile var shown = false
         /** Answers once, and forgets the dialog. */
@@ -52,8 +66,11 @@ object FilePicker {
     }
 
     private val pending = ConcurrentHashMap<String, Pending>()
-    /** Saved files by request id: the Android document and the file the guest writes. */
-    private val saves = ConcurrentHashMap<String, Pair<Uri, File>>()
+    /** An Android document, the file the guest writes for it, and PRoot's link2symlink directory. */
+    private class Save(val document: Uri, val file: File, val l2s: File?)
+
+    /** Saved files by request id. */
+    private val saves = ConcurrentHashMap<String, Save>()
 
     fun parse(body: JsonObject): Request? = runCatching {
         val id = body["id"]?.jsonPrimitive?.contentOrNull ?: return null
@@ -108,13 +125,11 @@ object FilePicker {
         return n.takeIf { it.isNotEmpty() && it != "." && it != ".." }?.take(MAX_NAME)
     }
 
-    /** [name], or `name (2).ext` and on, so two picks with one name don't overwrite each other. */
-    fun uniqueIn(dir: File, name: String): File {
-        var f = File(dir, name)
-        var n = 2
+    /** [name], then `name (2).ext` and on, so two picks with one name don't overwrite each other. */
+    fun numbered(name: String): Sequence<String> {
         val dot = name.lastIndexOf('.').takeIf { it > 0 } ?: name.length
-        while (f.exists()) { f = File(dir, "${name.substring(0, dot)} ($n)${name.substring(dot)}"); n++ }
-        return f
+        return sequenceOf(name) +
+            generateSequence(2) { it + 1 }.map { "${name.substring(0, dot)} ($it)${name.substring(dot)}" }
     }
 
     fun filesLine(id: String, files: List<String>): String = buildJsonObject {
@@ -130,10 +145,13 @@ object FilePicker {
         put("kind", "file-chooser-result"); put("id", id); put("error", error)
     }.toString()
 
-    /** Keeps [r] for the activity to show. False when its directory isn't one droidc would use. */
-    fun begin(run: File, r: Request, answer: (String) -> Unit): Boolean {
+    /**
+     * Keeps [r] for the activity to show. False when its directory isn't one droidc would use. [l2s] is
+     * where PRoot's link2symlink keeps hard-linked files, which a saved file may have become a link to.
+     */
+    fun begin(run: File, r: Request, l2s: File? = null, answer: (String) -> Unit): Boolean {
         val dir = hostDir(run, r.guestDir) ?: return false
-        pending[r.id] = Pending(r, dir, answer)
+        pending[r.id] = Pending(r, dir, l2s, answer)
         return true
     }
 
@@ -150,13 +168,16 @@ object FilePicker {
         val id = p.request.id
         if (uris.isEmpty()) return p.answer(cancelledLine(id))
         try {
-            p.hostDir.mkdirs()
-            val files = uris.map { uri ->
-                val name = displayName(resolver, uri)?.let { safeName(it) } ?: "file"
-                val target = uniqueIn(p.hostDir, name)
-                val input = resolver.openInputStream(uri) ?: error("$uri can't be read")
-                input.use { i -> target.outputStream().use { o -> i.copyTo(o) } }
-                "${p.request.guestDir}/${target.name}"
+            val files = inPickDirectory(p.hostDir) { dir ->
+                uris.map { uri ->
+                    val name = displayName(resolver, uri)?.let { safeName(it) } ?: "file"
+                    val input = resolver.openInputStream(uri) ?: error("$uri can't be read")
+                    input.use { i ->
+                        val (target, channel) = createUnique(dir, name)
+                        Channels.newOutputStream(channel).use { o -> i.copyTo(o) }
+                        "${p.request.guestDir}/$target"
+                    }
+                }
             }
             p.answer(filesLine(id, files))
         } catch (e: Exception) {
@@ -170,12 +191,16 @@ object FilePicker {
         val id = p.request.id
         if (uri == null) return p.answer(cancelledLine(id))
         try {
-            p.hostDir.mkdirs()
             val name = displayName(resolver, uri)?.let { safeName(it) } ?: p.request.currentName ?: "file"
-            val target = File(p.hostDir, name)
-            target.createNewFile()
-            saves[id] = uri to target
-            p.answer(filesLine(id, listOf("${p.request.guestDir}/${target.name}")))
+            inPickDirectory(p.hostDir) { dir ->
+                try {
+                    create(dir, name).close()
+                } catch (e: FileAlreadyExistsException) {
+                    check(isRegularFile(dir, name)) { "$name is already there, and isn't a file" }
+                }
+            }
+            saves[id] = Save(uri, File(p.hostDir, name), p.l2s)
+            p.answer(filesLine(id, listOf("${p.request.guestDir}/$name")))
         } catch (e: Exception) {
             Log.w(TAG, "preparing a save failed", e)
             p.answer(errorLine(id, "the file couldn't be prepared: ${e.message}"))
@@ -185,18 +210,96 @@ object FilePicker {
     /** A `file-saved` line: copies the guest's file back to the Android document it was saved as. */
     fun saved(resolver: ContentResolver, body: JsonObject) {
         val id = body["id"]?.jsonPrimitive?.contentOrNull ?: return
-        val (uri, file) = saves[id] ?: run {
+        val save = saves[id] ?: run {
             Log.w(TAG, "a save nobody started ($id)")
             return
         }
         try {
-            val out = resolver.openOutputStream(uri, "wt") ?: error("$uri can't be written")
-            out.use { o -> file.inputStream().use { i -> i.copyTo(o) } }
-            Log.i(TAG, "saved ${file.length()} bytes to Android")
+            // The guest's file first: opening the document empties it.
+            val bytes = openSaved(save).use { i ->
+                val out = resolver.openOutputStream(save.document, "wt") ?: error("${save.document} can't be written")
+                out.use { o -> i.copyTo(o) }
+            }
+            Log.i(TAG, "saved $bytes bytes to Android")
         } catch (e: Exception) {
             Log.w(TAG, "copying a save back failed", e)
         }
     }
+
+    /** The dialog's directory, `<base>/run/droidc-files/<id>`: the guest can write from `run` down. */
+    private fun <T> inPickDirectory(hostDir: File, use: (SecureDirectoryStream<Path>) -> T): T {
+        val files = hostDir.parentFile!!
+        val run = files.parentFile!!
+        return inDirectory(run.parentFile!!, listOf(run.name, files.name, hostDir.name), use)
+    }
+
+    /**
+     * The file the guest wrote for [save]. droidc's document store moves a Flatpak app's file and leaves a
+     * relative link where it was, and link2symlink does much the same for a hard-linked one, so links are
+     * followed as far as they stay in `droidc-files` or end at one of link2symlink's files.
+     */
+    private fun openSaved(save: Save): InputStream {
+        val files = save.file.parentFile!!.parentFile!!
+        val run = files.parentFile!!
+        val real = save.file.toPath().toRealPath()
+        /** [real] read from the directory [names] below [base], or null when it isn't in there. */
+        fun openIn(base: File, names: List<String>): InputStream? {
+            val root = names.fold(base.toPath().toRealPath()) { path, name -> path.resolve(name) }
+            if (!real.startsWith(root) || real == root) return null
+            val below = root.relativize(real).map { it.toString() }
+            return inDirectory(base, names + below.dropLast(1)) { dir ->
+                check(isRegularFile(dir, below.last())) { "$real isn't a file" }
+                val options = setOf(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
+                Channels.newInputStream(dir.newByteChannel(Paths.get(below.last()), options))
+            }
+        }
+        return openIn(run.parentFile!!, listOf(run.name, files.name))
+            ?: save.l2s?.takeIf { real.fileName.toString().startsWith(".l2s.") }
+                ?.let { openIn(it.parentFile!!, listOf(it.name)) }
+            ?: error("${save.file} leads out of the container's picks")
+    }
+
+    /**
+     * Opens [names] one below the other under [base], a directory the guest can't write, failing on a link
+     * or anything else that isn't a directory. What [use] does is relative to the directory opened, so the
+     * guest can't redirect it by replacing one of them meanwhile.
+     */
+    private fun <T> inDirectory(base: File, names: List<String>, use: (SecureDirectoryStream<Path>) -> T): T {
+        val opened = mutableListOf<SecureDirectoryStream<Path>>()
+        try {
+            val first = Files.newDirectoryStream(base.toPath())
+            if (first !is SecureDirectoryStream<Path>) {
+                first.close()
+                error("this device can't open a directory without following links")
+            }
+            opened.add(first)
+            for (name in names) {
+                opened.add(opened.last().newDirectoryStream(Paths.get(name), LinkOption.NOFOLLOW_LINKS))
+            }
+            return use(opened.last())
+        } finally {
+            opened.asReversed().forEach { it.close() }
+        }
+    }
+
+    /** A new file [name] in [dir]; fails when anything has that name, a link included. */
+    private fun create(dir: SecureDirectoryStream<Path>, name: String): SeekableByteChannel =
+        dir.newByteChannel(Paths.get(name),
+            setOf(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS))
+
+    /** A new file in [dir] under the first of [name]'s [numbered] forms that is free. */
+    private fun createUnique(dir: SecureDirectoryStream<Path>, name: String): Pair<String, SeekableByteChannel> =
+        numbered(name).firstNotNullOf { candidate ->
+            try {
+                candidate to create(dir, candidate)
+            } catch (_: FileAlreadyExistsException) {
+                null
+            }
+        }
+
+    private fun isRegularFile(dir: SecureDirectoryStream<Path>, name: String): Boolean =
+        dir.getFileAttributeView(Paths.get(name), BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS)
+            .readAttributes().isRegularFile
 
     private fun displayName(resolver: ContentResolver, uri: Uri): String? = runCatching {
         resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
