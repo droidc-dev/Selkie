@@ -705,16 +705,17 @@ annotation class TvPreview
 private val tvRemote = TvInputs(gamepad = true)
 
 @Composable
-private fun TvHomeFrame(state: ServiceState, inputs: TvInputs = tvRemote) = PreviewFrame {
+private fun TvHomeFrame(state: ServiceState, inputs: TvInputs = tvRemote, now: Long = 0) = PreviewFrame {
     TvScaffold(Section.Containers, onSection = {}, inputs = inputs) {
         TvHome(state, onSelectContainer = {}, onOpenDesktop = noop, onOpenTerminal = noop, onStopDesktop = noop,
-            onChangeImage = noop, onNewContainer = noop, inputs = inputs)
+            onChangeImage = noop, onNewContainer = noop, inputs = inputs, clock = { now })
     }
 }
 
 @TvPreview
 @Composable
-fun TvHomePreview() = TvHomeFrame(Fixtures.homeContainers.copy(apps = Fixtures.tvApps), TvInputs(gamepad = true, keyboard = true))
+fun TvHomePreview() = TvHomeFrame(Fixtures.homeContainers.copy(apps = Fixtures.tvApps, desktopStartedAt = 0),
+    TvInputs(gamepad = true, keyboard = true), now = 42 * 60_000L)
 
 /** Nothing running: the selected container is featured with its terminal. */
 @TvPreview
@@ -750,8 +751,16 @@ fun TvPointerGateAppPreview() = PreviewFrame {
 @TvPreview
 @Composable
 fun TvNewContainerPreview() = PreviewFrame {
-    NewContainerScreen(existing = listOf("default"), onCreate = { _, _, _ -> }, onClose = {}, free = FREE,
-        device = DeviceClass.Tv)
+    TvNewContainerScreen(listOf("default"), onCreate = { _, _, _ -> }, inputs = tvRemote, free = FREE,
+        arch = Arch.AARCH64)
+}
+
+/** With a keyboard and mouse connected, nothing is said to be missing. */
+@TvPreview
+@Composable
+fun TvNewContainerInputsPreview() = PreviewFrame {
+    TvNewContainerScreen(emptyList(), onCreate = { _, _, _ -> }, inputs = TvInputs(keyboard = true, pointer = true),
+        free = FREE, arch = Arch.AARCH64)
 }
 
 // --- Car (parked-only) ---

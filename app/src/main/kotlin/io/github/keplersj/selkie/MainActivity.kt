@@ -19,6 +19,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -81,7 +82,9 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) takeNotificationTap(intent)
         setContent {
             val fold by rememberFold(this)
-            SelkieTheme { CompositionLocalProvider(LocalFold provides fold) { Surface(Modifier.fillMaxSize()) { Root() } } }
+            SelkieTheme(dark = isSystemInDarkTheme() || deviceClassOf(LocalConfiguration.current) == DeviceClass.Tv) {
+                CompositionLocalProvider(LocalFold provides fold) { Surface(Modifier.fillMaxSize()) { Root() } }
+            }
         }
     }
 
@@ -344,15 +347,18 @@ class MainActivity : ComponentActivity() {
                 screen == "new" -> {
                     BackHandler { screen = "auto" }
                     val existing = summaries(state).map { it.name }
-                    NewContainerScreen(
+                    val create = { name: String, ref: String, insecure: Boolean ->
+                        screen = "auto"; retryName = null; newRef = null; section = Section.Containers
+                        service.createContainer(name, ref, insecure)
+                    }
+                    if (tv) TvNewContainerScreen(existing, create, initialName = retryName, initialRef = newRef,
+                        inputs = inputs)
+                    else NewContainerScreen(
                         existing = existing,
                         // The first container takes droidc's default name, which the user can still change.
                         initialName = retryName ?: if (existing.isEmpty()) EngineEnv.DEFAULT_CONTAINER else "",
                         initialRef = newRef,
-                        onCreate = { name, ref, insecure ->
-                            screen = "auto"; retryName = null; newRef = null; section = Section.Containers
-                            service.createContainer(name, ref, insecure)
-                        },
+                        onCreate = create,
                         onClose = { screen = "auto"; retryName = null; newRef = null })
                 }
                 screen == "change" -> {

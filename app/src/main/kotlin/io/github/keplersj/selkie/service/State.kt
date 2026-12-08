@@ -91,6 +91,8 @@ data class ServiceState(
     /** Id of the session the desktop runs, while it runs; null with older droidc, which lists none. */
     val desktopSessionId: String? = null,
     val desktop: DesktopState = DesktopState.Stopped,
+    /** `SystemClock.elapsedRealtime()` when the running desktop started; only meaningful while it runs. */
+    val desktopStartedAt: Long? = null,
     /** Container the desktop belongs to while it is starting or running. One desktop at a time. */
     val desktopContainer: String? = null,
     /** The app the compositor shows on its own, instead of the desktop; null for the desktop. */

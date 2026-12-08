@@ -78,7 +78,7 @@ private fun FormColumn(content: @Composable () -> Unit) {
 
 /** Asks before an image whose signature Selkie can't check. */
 @Composable
-private fun UnsignedDialog(title: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+internal fun UnsignedDialog(title: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(SelkieIcons.Warn, contentDescription = null, tint = MaterialTheme.colorScheme.error) },

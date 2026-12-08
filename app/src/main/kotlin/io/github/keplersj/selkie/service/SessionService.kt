@@ -966,7 +966,8 @@ class SessionService : Service() {
             }
             desktop = p
             android.util.Log.i(TAG, "${app?.id ?: "desktop session"} started at ${width}x$height")
-            _state.update { it.copy(desktop = DesktopState.Running(width, height)) }
+            _state.update { it.copy(desktop = DesktopState.Running(width, height),
+                desktopStartedAt = SystemClock.elapsedRealtime()) }
             updateForeground(force = true)
             keepUptimeCurrent()
             val code = withContext(Dispatchers.IO) { p.waitFor() }
