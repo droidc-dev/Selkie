@@ -1,6 +1,8 @@
 package io.github.keplersj.selkie.usb
 
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
 
 /**
  * What the guest learns about one USB device the person allowed, read from Android's `UsbDevice` and
@@ -34,6 +36,9 @@ data class UsbDeviceInfo(
  * directories that Selkie binds into proot at `/dev/bus/usb` and `/sys/bus/usb/devices`. Only devices
  * Android granted get entries, so a scan in the guest finds exactly those. The layout copies the
  * kernel's, which is what fastboot and adb read.
+ *
+ * The guest can write in both directories, so what is found in them may be a link to anywhere the app
+ * can reach: nothing here follows one.
  */
 object UsbTree {
     private val DEVICE_NAME = Regex("""/dev/bus/usb/(\d{1,3})/(\d{1,3})""")
@@ -74,17 +79,37 @@ object UsbTree {
 
     /** Removes the entries for one device, if there are any. */
     fun remove(devDir: File, sysDir: File, bus: Int, dev: Int) {
-        File(devDir, nodeName(bus, dev)).delete()
+        ensureDirectories(devDir, sysDir)
+        val node = File(devDir, nodeName(bus, dev))
+        // A bus directory that is a link (or a file) goes; the node's name would lead through it.
+        val busDir = node.parentFile!!
+        if (isDirectory(busDir)) delete(node) else busDir.delete()
         val name = sysName(bus, dev)
         sysDir.listFiles()?.filter { it.name == name || it.name.startsWith("$name:") }
-            ?.forEach { it.deleteRecursively() }
+            ?.forEach(::delete)
     }
 
     /** Removes every entry: at start, before writing what Android grants now. */
     fun clear(devDir: File, sysDir: File) {
-        devDir.listFiles()?.forEach { it.deleteRecursively() }
-        sysDir.listFiles()?.forEach { it.deleteRecursively() }
-        devDir.mkdirs(); sysDir.mkdirs()
+        ensureDirectories(devDir, sysDir)
+        devDir.listFiles()?.forEach(::delete)
+        sysDir.listFiles()?.forEach(::delete)
+    }
+
+    /** The guest can replace either directory itself too: anything but a real one is removed and made again. */
+    private fun ensureDirectories(vararg dirs: File) {
+        for (dir in dirs) {
+            if (!isDirectory(dir)) dir.delete()
+            dir.mkdirs()
+        }
+    }
+
+    private fun isDirectory(file: File) = Files.isDirectory(file.toPath(), LinkOption.NOFOLLOW_LINKS)
+
+    /** Removes [file] and what is in it. A link is removed itself, never followed. */
+    private fun delete(file: File) {
+        if (isDirectory(file)) file.listFiles()?.forEach(::delete)
+        file.delete()
     }
 
     private fun oneLine(s: String): String = s.replace('\n', ' ').trim()
