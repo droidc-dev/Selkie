@@ -75,7 +75,7 @@ class ProotCommandBuilderTest {
             GuestFiles.prepare(env, spec, readable = { true }, uptimeSeconds = 1.0, cpus = 1, chmod = { _, _ -> },
                 extraBinds = listOf(Bind("/storage/emulated/0", "/run/media/selkie/Internal"), Bind("/storage/emulated/0/a", "/mnt/a")))
             assertTrue(File(env.guestRun, "media/selkie/Internal").isDirectory)
-        } finally { dir.deleteRecursively() }
+        } finally { dir.deleteTree() }
     }
 
     @Test fun rootModeOpensTheRealUsbNodes() {
@@ -89,7 +89,7 @@ class ProotCommandBuilderTest {
             assertTrue("/lib/libusbshim.so:/usr/lib/droidc/usbshim.so" in args)
             val withoutUsb = ProotCommandBuilder(TestEnv.env(), spec, hostUsbDir = File(usb, "absent"))
             assertFalse(withoutUsb.prootArgs(rootMode = true).any { it.endsWith(":/dev/bus/usb") })
-        } finally { usb.deleteRecursively() }
+        } finally { usb.deleteTree() }
     }
 
     @Test fun guestDeviceTreeContainsOnlyBindTargetsAndStandardFdLinks() {
@@ -113,7 +113,7 @@ class ProotCommandBuilderTest {
                 assertEquals(target, Files.readSymbolicLink(File(dev, name).toPath()).toString())
             }
             assertTrue("${dev.path}:/dev" in ProotCommandBuilder(env, spec).prootArgs())
-        } finally { dir.deleteRecursively() }
+        } finally { dir.deleteTree() }
     }
 
     @Test fun anAppRunsOnItsOwnInTheCompositor() {
@@ -210,7 +210,7 @@ class ProotCommandBuilderTest {
         assertTrue(fake.getValue("/proc/stat").readText().startsWith("cpu "))
         assertEquals("nameserver 8.8.4.4\n", File(env.guestGenerated, "resolv.conf").readText())
         assertTrue(File(env.guestRun, "droidc/root").isDirectory)
-        dir.deleteRecursively()
+        dir.deleteTree()
     }
 
     @Test fun identityAddsAppUserOnce() {
@@ -234,7 +234,7 @@ class ProotCommandBuilderTest {
         val text = m.getValue("/proc/filesystems").readText()
         assertTrue(text.contains("proc")); assertFalse(text.contains("selinuxfs"))
         assertTrue(m.getValue("/sys/fs/selinux").isDirectory)
-        dir.deleteRecursively()
+        dir.deleteTree()
     }
 
     @Test fun identityFilesAreBound() {
@@ -262,7 +262,7 @@ class ProotCommandBuilderTest {
         assertEquals("fr_FR.UTF-8", GuestFiles.guestLang(root, "fr_FR"))
         assertEquals("C.UTF-8", GuestFiles.guestLang(root, ""))
         assertEquals("C.UTF-8", GuestFiles.guestLang(root, "en_US.UTF-8;rm"))
-        root.deleteRecursively()
+        root.deleteTree()
     }
 
     @Test fun zoneIdsStayInsideZoneinfo() {
@@ -301,7 +301,7 @@ class ProotCommandBuilderTest {
             mapOf("TZ" to "America/Denver", "LANG" to "C.UTF-8", "DROIDC_CHASSIS" to "tablet",
                 "DROIDC_HARDWARE_VENDOR" to "Samsung", "DROIDC_HARDWARE_MODEL" to "SM-X930"),
             GuestFiles.guestEnv(tab, s))
-        dir.deleteRecursively()
+        dir.deleteTree()
     }
 
     @Test fun generatedHostsPreservesImageEntriesAndAddsBothLoopbacks() {
@@ -327,7 +327,7 @@ class ProotCommandBuilderTest {
             val fallback = GuestFiles.prepareIdentity(default, s, intArrayOf()).getValue("/etc/hosts")
             assertEquals("127.0.0.1\tselkie\n::1\tselkie\n", fallback.readText())
         } finally {
-            dir.deleteRecursively()
+            dir.deleteTree()
         }
     }
 
@@ -350,7 +350,7 @@ class ProotCommandBuilderTest {
         assertEquals("TZif-denver", denver.readText())
         assertEquals("America/New_York\n", updated.getValue("/etc/timezone").readText())
         assertFalse("/etc/localtime" in updated)
-        dir.deleteRecursively()
+        dir.deleteTree()
     }
 
     @Test fun missingZoneinfoKeepsRegularLocaltimeAndTerminalTZ() {
@@ -368,7 +368,7 @@ class ProotCommandBuilderTest {
         assertEquals("America/Denver\n", overlays.getValue("/etc/timezone").readText())
         assertEquals("America/Denver", ProotCommandBuilder(env, s, overlays = overlays,
             guestEnv = GuestFiles.guestEnv(env, s)).interactiveShell().env["TZ"])
-        dir.deleteRecursively()
+        dir.deleteTree()
     }
 
     @Test fun localtimeFallsBackToRegularBindWhenSymlinkCannotBeWritten() {
@@ -383,7 +383,7 @@ class ProotCommandBuilderTest {
 
         assertFalse(Files.isSymbolicLink(fallback.toPath()))
         assertEquals("TZif-utc", fallback.readText())
-        dir.deleteRecursively()
+        dir.deleteTree()
     }
 
     @Test fun invalidTimezoneDoesNotWriteTimezoneFiles() {
@@ -400,7 +400,7 @@ class ProotCommandBuilderTest {
             assertFalse("TZ" in GuestFiles.guestEnv(env, s))
             assertEquals("keep", localtime.readText())
         }
-        dir.deleteRecursively()
+        dir.deleteTree()
     }
 
     @Test fun localeConfIsSeededOnceFromTheDevice() {
@@ -416,7 +416,7 @@ class ProotCommandBuilderTest {
         conf.writeText("LANG=fr_FR.UTF-8\n")
         assertFalse("the guest's own choice stands", GuestFiles.seedLocaleConf(s, "de_DE"))
         assertEquals("LANG=fr_FR.UTF-8\n", conf.readText())
-        dir.deleteRecursively()
+        dir.deleteTree()
     }
 
     @Test fun tmpAndShmGetTheStickyBit() {
@@ -426,7 +426,7 @@ class ProotCommandBuilderTest {
         GuestFiles.prepare(env, spec, readable = { true }, uptimeSeconds = 1.0, cpus = 1,
             chmod = { f, m -> modes[f] = m })
         assertEquals(mapOf(env.guestTmp to "1777".toInt(8), env.guestShm to "1777".toInt(8)), modes)
-        dir.deleteRecursively()
+        dir.deleteTree()
     }
 
     @Test fun procSysDefaultsAndVersionMatchingUname() {
@@ -446,7 +446,7 @@ class ProotCommandBuilderTest {
         val all = GuestFiles.prepare(env, spec, readable = { false }, uptimeSeconds = 10.0, cpus = 1,
             chmod = { _, _ -> }, kernel = { throw IllegalStateException("no uname") })
         assertTrue(all.getValue("/proc/version").readText().startsWith("Linux version unknown"))
-        dir.deleteRecursively()
+        dir.deleteTree()
     }
 
     @Test fun uptimeAdvancesInPlace() {
@@ -460,7 +460,7 @@ class ProotCommandBuilderTest {
         assertEquals("9.50 17.10\n", f.readText())
         GuestFiles.refreshUptime(env, 123.25, 2)
         assertEquals("123.25 221.85\n", f.readText())
-        dir.deleteRecursively()
+        dir.deleteTree()
     }
 
     @Test fun localtimeDoesNotReplaceFilesThroughAnEscapingEtcSymlink() {
@@ -477,7 +477,7 @@ class ProotCommandBuilderTest {
         assertEquals("keep", localtime.readText())
         assertFalse(Files.isSymbolicLink(localtime.toPath()))
         assertEquals("TZif-utc", overlays.getValue("/etc/localtime").readText())
-        dir.deleteRecursively()
+        dir.deleteTree()
     }
 
     @Test fun phantomEvaluate() {

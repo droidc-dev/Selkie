@@ -25,7 +25,8 @@ class GuestPreloadTest {
         System.arraycopy(interp, 0, bytes, 120, interp.size)
         File(root, "usr/bin").mkdirs()
         File(root, "usr/bin/sh").writeBytes(bytes)
-        Files.createSymbolicLink(File(root, "bin").toPath(), java.nio.file.Paths.get("/usr/bin"))
+        // Relative, as distributions ship it: an absolute target would be the test machine's own /usr/bin.
+        Files.createSymbolicLink(File(root, "bin").toPath(), java.nio.file.Paths.get("usr/bin"))
     }
 
     @Test fun glibcPreloadPreservesImageAndIsBoundOnlyInsideProot() {
@@ -61,7 +62,7 @@ class GuestPreloadTest {
             assertNotEquals(file, updated)
             assertTrue(file.readText().endsWith("/guest-change.so\n"))
             assertTrue(updated.readText().startsWith("/new-image.so\n"))
-        } finally { dir.deleteRecursively() }
+        } finally { dir.deleteTree() }
     }
 
     @Test fun stubsLeftByKilledProotAreRemovedAndRealFilesKept() {
@@ -91,7 +92,7 @@ class GuestPreloadTest {
             GuestPreload.removeStubs(env, spec)
             assertTrue(preload.exists())
             assertTrue(hosts.exists())
-        } finally { dir.deleteRecursively() }
+        } finally { dir.deleteTree() }
     }
 
     @Test fun muslMissingDisabledAndDuplicateShims() {
@@ -119,7 +120,7 @@ class GuestPreloadTest {
             Files.createSymbolicLink(File(root, "lib/ld-linux-x86-64.so.2").toPath(),
                 java.nio.file.Paths.get("ld-2.31.so"))
             assertTrue(GuestPreload.prepare(env, spec).isNotEmpty())
-        } finally { dir.deleteRecursively() }
+        } finally { dir.deleteTree() }
     }
 
     @Test fun imagePreloadSymlinkIsResolvedInsideGuest() {
@@ -140,7 +141,7 @@ class GuestPreloadTest {
             assertTrue(file.readText().startsWith("/image.so\n"))
             assertTrue(ProotCommandBuilder(env, spec, mapOf("/etc/ld.so.preload" to file))
                 .prootArgs().contains("${file.path}:/etc/ld.so.preload!"))
-        } finally { dir.deleteRecursively() }
+        } finally { dir.deleteTree() }
     }
 
     @Test fun link2symlinkShellAndLoaderAreResolvedInTheGuest() {
@@ -186,7 +187,7 @@ class GuestPreloadTest {
             Files.delete(intermediate.toPath())
             Files.createSymbolicLink(intermediate.toPath(), outside.toPath())
             assertTrue(GuestPreload.prepare(env, spec).isEmpty())
-        } finally { dir.deleteRecursively() }
+        } finally { dir.deleteTree() }
     }
 
     @Test fun guestLdVariablesAreNotPassedToHostProot() {

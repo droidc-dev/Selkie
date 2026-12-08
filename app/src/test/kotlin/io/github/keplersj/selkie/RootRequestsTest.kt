@@ -62,7 +62,7 @@ class RootRequestsTest {
         assertNull(RootRequests.resolveProgram(rootfs.path, "nope"))
         val e = RootRequests.parse("""{"ask":{"id":1,"via":"sudo","argv":["id","-u"],"cwd":"/"}}""", "dev", rootfs.path)
         assertEquals("/usr/bin/id", (e as SpawnerEvent.Asked).request.program)
-        rootfs.deleteRecursively()
+        rootfs.deleteTree()
     }
 
     @Test fun showsTheCommandQuotedOnlyWhereNeeded() {

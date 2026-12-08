@@ -92,7 +92,7 @@ class GuestRuntimeTest {
         }
         assertFalse(GuestRuntime.clearForBoot(env, servicesRunning = false, proc = proc))
         assertTrue(files.all { it.exists() })
-        File(proc, "123").deleteRecursively()
+        File(proc, "123").deleteTree()
         assertTrue(GuestRuntime.clearForBoot(env, servicesRunning = false, proc = proc))
         assertTrue(files.none { it.exists() })
     }
