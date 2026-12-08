@@ -135,6 +135,18 @@ class GuestGeneratedLinksTest {
         }
     }
 
+    @Test fun aLinkInPlaceOfTheEmptyFolderIsReplacedAndTheTargetIsLeftAlone() {
+        launch()
+        val host = temporary.newFolder("host")
+        Files.setPosixFilePermissions(host.toPath(), PosixFilePermissions.fromString("rwx------"))
+        val empty = File(env.guestGenerated, "empty")
+        empty.delete()
+        Files.createSymbolicLink(empty.toPath(), host.toPath())
+        launch()
+        assertEquals("rwx------", permissions(host))
+        assertTrue(Files.isDirectory(empty.toPath(), NOFOLLOW_LINKS))
+    }
+
     /** procps keeps these open and seeks back to 0, so a second launch must not give them a new file. */
     @Test fun refreshedFakesKeepTheirFileAcrossLaunchesAndRefreshes() {
         launch()
