@@ -190,6 +190,23 @@ class GuestPreloadTest {
         } finally { dir.deleteTree() }
     }
 
+    @Test fun absoluteBinLinkIsResolvedInsideGuest() {
+        val dir = Files.createTempDirectory("selkie-preload").toFile()
+        try {
+            val root = File(dir, "root").apply { mkdirs() }
+            shell(root, "/lib64/ld-linux-x86-64.so.2")
+            // A name only the guest has, so resolving the link on the test machine finds nothing.
+            Files.move(File(root, "usr/bin").toPath(), File(root, "usr/selkie-guest-bin").toPath())
+            Files.delete(File(root, "bin").toPath())
+            Files.createSymbolicLink(File(root, "bin").toPath(), java.nio.file.Paths.get("/usr/selkie-guest-bin"))
+            File(root, "etc").mkdirs()
+            val libs = File(dir, "lib").apply { mkdirs() }
+            File(libs, "libifshim.so").writeText("")
+            val env = TestEnv.env().copy(nativeLibDir = libs, filesDir = File(dir, "files"))
+            assertTrue(GuestPreload.prepare(env, ShellSpec(root.path, emptyList(), emptyMap(), "/")).isNotEmpty())
+        } finally { dir.deleteTree() }
+    }
+
     @Test fun guestLdVariablesAreNotPassedToHostProot() {
         val spec = ShellSpec("/rootfs", emptyList(), mapOf("LD_PRELOAD" to "/image.so", "LD_LIBRARY_PATH" to "/lib"), "/")
         val b = ProotCommandBuilder(TestEnv.env(), spec)
