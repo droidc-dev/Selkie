@@ -27,7 +27,8 @@ object GuestFiles {
      */
     private fun directory(file: File, permissions: String = "rwxr-xr-x"): File = file.apply {
         val path = toPath()
-        if (!Files.isDirectory(path, NOFOLLOW_LINKS)) Files.deleteIfExists(path)
+        // Only what is there: another start may be making a missing directory at the same time.
+        if (Files.exists(path, NOFOLLOW_LINKS) && !Files.isDirectory(path, NOFOLLOW_LINKS)) Files.deleteIfExists(path)
         mkdirs()
         Files.setPosixFilePermissions(path, PosixFilePermissions.fromString(permissions))
     }
