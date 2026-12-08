@@ -123,7 +123,7 @@ class GuestProcFakesTest {
             assertTrue(fake.getValue("/proc/swaps").readText().contains("zram0"))
             assertTrue("each fake has its own host file",
                 fake.values.map { it.name }.toSet().size == fake.size)
-        } finally { dir.deleteRecursively() }
+        } finally { dir.deleteTree() }
     }
 
     @Test fun refreshFollowsMemoryAndUptime() {
@@ -143,6 +143,6 @@ class GuestProcFakesTest {
             // Unreadable meminfo leaves the memory fakes as they were rather than emptying them.
             GuestFiles.refresh(env, 100.0, 1, Host(cpus = 1))
             assertTrue(fake.getValue("/proc/vmstat").readText().startsWith("nr_free_pages 2\n"))
-        } finally { dir.deleteRecursively() }
+        } finally { dir.deleteTree() }
     }
 }

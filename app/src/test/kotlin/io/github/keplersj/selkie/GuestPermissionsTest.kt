@@ -100,7 +100,7 @@ class GuestPermissionsTest {
                 for (file in directories) Files.setAttribute(file.toPath(), "unix:mode", "700".toInt(8))
             }
         } finally {
-            dir.deleteRecursively()
+            dir.deleteTree()
         }
     }
 
@@ -121,7 +121,7 @@ class GuestPermissionsTest {
                 Files.setAttribute(fallback.toPath(), "unix:mode", "600".toInt(8))
             }
         } finally {
-            dir.deleteRecursively()
+            dir.deleteTree()
         }
     }
 

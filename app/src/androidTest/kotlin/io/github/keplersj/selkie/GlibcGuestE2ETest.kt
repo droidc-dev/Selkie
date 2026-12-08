@@ -41,7 +41,7 @@ class GlibcGuestE2ETest {
     }
 
     @Test fun tarAndOpenat2InGlibc243Guest() = runBlocking {
-        env.droidcRoot.deleteRecursively()
+        env.droidcRoot.deleteTree()
         log("glibc guest: switching to $ref")
         var lastPhase = ""
         val out = client.run(DroidcArgs.switch(ref, insecure = true)) { ev ->

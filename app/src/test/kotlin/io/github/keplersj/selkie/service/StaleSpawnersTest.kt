@@ -1,5 +1,6 @@
 package io.github.keplersj.selkie.service
 
+import io.github.keplersj.selkie.deleteTree
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -98,7 +99,7 @@ class StaleSpawnersTest {
         val record = tmp.newFile("spawner.listener").apply { writeText("boot=7\ninodes=900\n") }
         val killed = ArrayList<Int>()
         val log = StaleSpawners(root, self = 100).clear(socket, record, 7, waitMillis = 0,
-            kill = { pid -> killed += pid; File(root, "$pid").deleteRecursively() }, bound = { false })
+            kill = { pid -> killed += pid; File(root, "$pid").deleteTree() }, bound = { false })
         assertEquals(listOf(200, 300, 301), killed)
         assertEquals(1, log.size)
         assertTrue(log[0], log[0].contains("@$socket") && log[0].contains("200 300 301"))
@@ -111,7 +112,7 @@ class StaleSpawnersTest {
         val record = tmp.newFile("spawner.listener").apply { writeText("boot=7\ninodes=900\n") }
         val killed = ArrayList<Int>()
         val log = StaleSpawners(root, self = 100).clear(socket, record, 7, waitMillis = 0, sessionRunning = true,
-            kill = { pid -> killed += pid; File(root, "$pid").deleteRecursively() }, bound = { true })
+            kill = { pid -> killed += pid; File(root, "$pid").deleteTree() }, bound = { true })
         // The root shell and sandbox that only inherited the listener may hold the user's work.
         assertEquals(listOf(200), killed)
         assertTrue(File(root, "300").exists() && File(root, "301").exists())
@@ -124,7 +125,7 @@ class StaleSpawnersTest {
         val record = tmp.newFile("spawner.listener").apply { writeText("boot=6\ninodes=900\n") }
         val killed = ArrayList<Int>()
         StaleSpawners(root, self = 100).clear(socket, record, 7, waitMillis = 0,
-            kill = { pid -> killed += pid; File(root, "$pid").deleteRecursively() }, bound = { false })
+            kill = { pid -> killed += pid; File(root, "$pid").deleteTree() }, bound = { false })
         assertEquals(listOf(200), killed)
     }
 
