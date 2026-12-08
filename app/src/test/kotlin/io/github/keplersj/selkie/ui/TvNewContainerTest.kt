@@ -1,8 +1,10 @@
 package io.github.keplersj.selkie.ui
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.input.key.Key
@@ -10,12 +12,15 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import io.github.keplersj.selkie.engine.EngineEnv
 import org.junit.Assert.assertEquals
@@ -91,6 +96,24 @@ class TvNewContainerTest {
         compose.onNodeWithText("Use without checking").performClick()
         assertEquals("centos-stream-10", created.single().first)
         assertTrue(created.single().third)
+    }
+
+    // Not through the dialog: a Material text field in a dialog never goes idle under Robolectric.
+    @Test fun theKeyboardsDoneContinuesWithATypedAddress() {
+        val focused = FocusRequester()
+        var chosen: String? = null
+        compose.setContent {
+            CompositionLocalProvider(LocalInputModeManager provides remote) {
+                SelkieTheme(dark = true, dynamicColor = false) {
+                    Column { TvAddressEntry(focused) { chosen = it } }
+                }
+            }
+        }
+        compose.runOnIdle { focused.requestFocus() }
+        val field = compose.onNode(hasSetTextAction())
+        field.performTextInput("registry.example/os/tv:latest")
+        field.performImeAction()
+        assertEquals("registry.example/os/tv:latest", chosen)
     }
 
     @Test fun theRowsHoldWhatATvCanUse() {

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -165,18 +166,8 @@ fun TvNewContainerScreen(
         }
     }
 
-    if (typing) {
-        var address by rememberSaveable { mutableStateOf("") }
-        val resolved = ImageCatalog.resolve(ImageSelection.Custom, address, variants)
-        TvDialog(title = "Any other image", onDismiss = { typing = false }) { focused ->
-            OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth().focusRequester(focused),
-                singleLine = true, label = { Text("Container image address") },
-                placeholder = { Text("registry.example/name:tag", style = MonoStyle) },
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None,
-                    autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done))
-            TvButton("Continue", { typing = false; chosenRef = resolved?.ref }, primary = true,
-                enabled = resolved != null)
-        }
+    if (typing) TvDialog(title = "Any other image", onDismiss = { typing = false }) { focused ->
+        TvAddressEntry(focused, variants) { typing = false; chosenRef = it }
     }
 
     val chosen = chosenRef?.let {
@@ -199,6 +190,25 @@ fun TvNewContainerScreen(
             }
         }
     }
+}
+
+/** The address field and its button, apart from the dialog so a test can drive them. */
+@Composable
+internal fun TvAddressEntry(
+    focused: FocusRequester,
+    variants: List<TunedVariant> = ImageCatalog.tuned,
+    onContinue: (ref: String) -> Unit,
+) {
+    var address by rememberSaveable { mutableStateOf("") }
+    val resolved = ImageCatalog.resolve(ImageSelection.Custom, address, variants)
+    // Done continues too, so a remote need not find its way from the field to the button.
+    val proceed = { resolved?.let { onContinue(it.ref) }; Unit }
+    OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth().focusRequester(focused),
+        singleLine = true, label = { Text("Container image address") },
+        placeholder = { Text("registry.example/name:tag", style = MonoStyle) },
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None,
+            autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { proceed() }))
+    TvButton("Continue", proceed, primary = true, enabled = resolved != null)
 }
 
 private val TV_CARD = RoundedCornerShape(20.dp)

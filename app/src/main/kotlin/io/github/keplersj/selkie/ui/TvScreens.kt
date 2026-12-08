@@ -11,6 +11,7 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -282,8 +283,9 @@ fun TvHome(
     var appMessage by remember { mutableStateOf<String?>(null) }
     val first = remember { FocusRequester() }
     var now by remember { mutableLongStateOf(clock()) }
-    LaunchedEffect(state.desktopStartedAt) {
-        while (state.desktopStartedAt != null) {
+    val timed = state.desktopStartedAt.takeIf { state.desktop is DesktopState.Running }
+    LaunchedEffect(timed) {
+        while (timed != null) {
             now = clock()
             delay(30_000)
         }
@@ -459,7 +461,9 @@ private fun TvFeatured(
         ?: state.graphical?.takeIf { it.configured && c.name == state.container }?.name
     val app = state.desktopApp?.name?.takeIf { c.desktop }
     val hasDesktop = c.desktop || desktopName != null
-    Row(Modifier.fillMaxWidth().height(148.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+    // At least the artboard's height, and taller when a larger text size needs it.
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).heightIn(min = 148.dp),
+        horizontalArrangement = Arrangement.spacedBy(24.dp)) {
         Column(Modifier.weight(1f).fillMaxHeight().padding(start = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)) {
             Text(app ?: if (c.desktop) desktopName?.let { "$it desktop" } ?: "Desktop" else c.name,
