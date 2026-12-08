@@ -5,9 +5,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.LinkOption
 
 class UsbTreeTest {
     private val pixel = UsbDeviceInfo(bus = 1, dev = 5, vendorId = 0x18d1, productId = 0x4ee0,
@@ -70,6 +73,58 @@ class UsbTreeTest {
         UsbTree.clear(dev, sys)
         assertTrue(dev.isDirectory && dev.list()!!.isEmpty())
         assertTrue(sys.isDirectory && sys.list()!!.isEmpty())
+    }
+
+    // Stand-ins for host directories live beside the tree, under the same temporary folder.
+    @get:Rule val temporary = TemporaryFolder()
+
+    private fun standIn(vararg path: String): File {
+        val keep = File(temporary.newFolder("host"), path.joinToString("/"))
+        keep.parentFile!!.mkdirs()
+        keep.writeText("keep")
+        return keep
+    }
+
+    private fun link(at: File, target: File) {
+        at.parentFile!!.mkdirs()
+        Files.createSymbolicLink(at.toPath(), target.toPath())
+    }
+
+    private fun guestDirs() = temporary.newFolder("dev") to temporary.newFolder("sys")
+
+    @Test fun clearRemovesLinksTheGuestMadeAndKeepsWhatTheyPointTo() {
+        val keep = standIn("data", "keep")
+        val (dev, sys) = guestDirs()
+        val links = listOf(File(dev, "001"), File(dev, "002/deep"), File(sys, "x"), File(sys, "1-5/deep"))
+        links.forEach { link(it, keep.parentFile!!) }
+        UsbTree.clear(dev, sys)
+        assertEquals("keep", keep.readText())
+        assertTrue(dev.list()!!.isEmpty() && sys.list()!!.isEmpty())
+    }
+
+    @Test fun aLinkedBusDirectoryIsReplacedNotWrittenThrough() {
+        // Named like the device's node, so removing or writing through the link would change it.
+        val keep = standIn("005")
+        val (dev, sys) = guestDirs()
+        link(File(dev, "001"), keep.parentFile!!)
+        UsbTree.remove(dev, sys, 1, 5)
+        assertEquals("keep", keep.readText())
+        link(File(dev, "001"), keep.parentFile!!)
+        UsbTree.write(dev, sys, pixel)
+        assertEquals("keep", keep.readText())
+        assertTrue(Files.isDirectory(File(dev, "001").toPath(), LinkOption.NOFOLLOW_LINKS))
+    }
+
+    @Test fun linksInPlaceOfEntriesAreReplacedNotWrittenThrough() {
+        val keep = standIn("busnum")
+        val (dev, sys) = guestDirs()
+        link(File(dev, "001/005"), keep)
+        link(File(sys, "1-5"), keep.parentFile!!)
+        link(File(sys, "1-5:1.0"), keep.parentFile!!)
+        UsbTree.write(dev, sys, pixel)
+        assertEquals("keep", keep.readText())
+        assertEquals(listOf("busnum"), keep.parentFile!!.list()!!.toList())
+        assertEquals("1\n", File(sys, "1-5/busnum").readText())
     }
 
     @Test fun stringsStayOnOneLine() {
