@@ -1,0 +1,14 @@
+--- a/src/syscall/exit.c	2026-12-08 07:52:25.798873282 +0000
++++ b/src/syscall/exit.c	2026-12-08 07:52:25.820645523 +0000
+@@ -557,6 +557,11 @@
+ 	}
+ 
+ 	case PR_statx:
++		/* statx returns 0 or -errno.  A positive value here is the dirfd, left in
++		 * the result register by a seccomp trap (they are the same register on ARM);
++		 * leave it for the SIGSYS handler.  */
++		if ((int) syscall_result > 0)
++			goto end;
+ 		status = handle_statx_syscall(tracee, false);
+ 		break;
+ 

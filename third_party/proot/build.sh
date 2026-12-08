@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build proot for Selkie.
 #
-#   third_party/proot/build.sh <outdir> <abi>      abi: arm64-v8a | x86_64 | host
+#   third_party/proot/build.sh <outdir> <abi>      abi: arm64-v8a | armeabi-v7a (spike, #329) | x86_64 | host
 #
 # Outputs <outdir>/libproot.so and <outdir>/libproot-loader.so (stripped) plus
 # <outdir>/proot-src-<version>.tar.gz, the corresponding source (GPL-2).
@@ -16,7 +16,7 @@
 #   PROOT_NO_PATCH=1  build plain termux/proot (no DroidDeck or Selkie patches)
 set -euo pipefail
 
-usage() { echo "usage: $0 <outdir> <arm64-v8a|x86_64|host>" >&2; exit 2; }
+usage() { echo "usage: $0 <outdir> <arm64-v8a|armeabi-v7a|x86_64|host>" >&2; exit 2; }
 [[ $# -eq 2 ]] || usage
 OUTDIR=$(mkdir -p "$1" && cd "$1" && pwd)
 ABI=$2
@@ -34,12 +34,16 @@ sha_check() { printf '%s  %s\n' "$2" "$1" | sha256sum -c - >/dev/null; }
 
 # --- toolchain -------------------------------------------------------------
 case $ABI in
-  arm64-v8a|x86_64)
+  arm64-v8a|armeabi-v7a|x86_64)
     [[ -d $NDK/toolchains/llvm/prebuilt ]] || { echo "NDK not found at $NDK" >&2; exit 1; }
     TC=$(echo "$NDK"/toolchains/llvm/prebuilt/linux-x86_64/bin)
     [[ -d $TC ]] || { echo "need a linux-x86_64 NDK toolchain" >&2; exit 1; }
-    case $ABI in arm64-v8a) TRIPLE=aarch64 ;; x86_64) TRIPLE=x86_64 ;; esac
-    CC="$TC/${TRIPLE}-linux-android${API}-clang"
+    case $ABI in
+      arm64-v8a) TRIPLE=aarch64-linux-android ;;
+      armeabi-v7a) TRIPLE=armv7a-linux-androideabi ;;
+      x86_64) TRIPLE=x86_64-linux-android ;;
+    esac
+    CC="$TC/${TRIPLE}${API}-clang"
     AR="$TC/llvm-ar"; STRIP="$TC/llvm-strip"; OBJCOPY="$TC/llvm-objcopy"
     OBJDUMP="$TC/llvm-objdump"; READELF="$TC/llvm-readelf"
     [[ -x $CC ]] || { echo "missing $CC" >&2; exit 1; }
