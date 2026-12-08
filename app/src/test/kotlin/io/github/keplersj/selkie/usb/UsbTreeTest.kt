@@ -127,6 +127,26 @@ class UsbTreeTest {
         assertEquals("1\n", File(sys, "1-5/busnum").readText())
     }
 
+    @Test fun aLinkInPlaceOfEitherDirectoryIsReplacedNotFollowed() {
+        val keep = standIn("001", "005")
+        val host = keep.parentFile!!.parentFile!!
+        val changes = listOf<(File, File) -> Unit>(
+            { dev, sys -> UsbTree.clear(dev, sys) },
+            { dev, sys -> UsbTree.remove(dev, sys, 1, 5) },
+            { dev, sys -> UsbTree.write(dev, sys, pixel) },
+        )
+        for ((i, change) in changes.withIndex()) {
+            val dev = File(temporary.root, "dev$i")
+            val sys = File(temporary.root, "sys$i")
+            link(dev, host)
+            link(sys, host)
+            change(dev, sys)
+            assertEquals("keep", keep.readText())
+            assertEquals(listOf("001"), host.list()!!.toList())
+            assertTrue(listOf(dev, sys).all { Files.isDirectory(it.toPath(), LinkOption.NOFOLLOW_LINKS) })
+        }
+    }
+
     @Test fun stringsStayOnOneLine() {
         val (dev, sys) = dirs()
         UsbTree.write(dev, sys, pixel.copy(product = "Pixel\n9 "))

@@ -79,6 +79,7 @@ object UsbTree {
 
     /** Removes the entries for one device, if there are any. */
     fun remove(devDir: File, sysDir: File, bus: Int, dev: Int) {
+        ensureDirectories(devDir, sysDir)
         val node = File(devDir, nodeName(bus, dev))
         // A bus directory that is a link (or a file) goes; the node's name would lead through it.
         val busDir = node.parentFile!!
@@ -90,9 +91,17 @@ object UsbTree {
 
     /** Removes every entry: at start, before writing what Android grants now. */
     fun clear(devDir: File, sysDir: File) {
+        ensureDirectories(devDir, sysDir)
         devDir.listFiles()?.forEach(::delete)
         sysDir.listFiles()?.forEach(::delete)
-        devDir.mkdirs(); sysDir.mkdirs()
+    }
+
+    /** The guest can replace either directory itself too: anything but a real one is removed and made again. */
+    private fun ensureDirectories(vararg dirs: File) {
+        for (dir in dirs) {
+            if (!isDirectory(dir)) dir.delete()
+            dir.mkdirs()
+        }
     }
 
     private fun isDirectory(file: File) = Files.isDirectory(file.toPath(), LinkOption.NOFOLLOW_LINKS)
