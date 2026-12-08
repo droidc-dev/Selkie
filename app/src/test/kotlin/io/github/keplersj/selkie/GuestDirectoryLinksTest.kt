@@ -53,9 +53,9 @@ class GuestDirectoryLinksTest {
             dir.deleteTree()
             replace(dir)
             prepare(env)
+            check()
             assertTrue(dir.path, Files.isDirectory(dir.toPath(), NOFOLLOW_LINKS))
             assertEquals(dir.path, mode, permissions(dir))
-            check()
         }
     }
 
