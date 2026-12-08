@@ -1046,7 +1046,7 @@ class SessionService : Service() {
                 Unit
             }
         }
-        val link = GuestLink(b.hostLink(), env.hostLinkLog, onEngineFailure) { m -> onLinkMessage(container, env.guestRun, m) }
+        val link = GuestLink(b.hostLink(), env.hostLinkLog, onEngineFailure) { m -> onLinkMessage(container, env, m) }
             .apply { start() }
         scope.launch(Dispatchers.Main) {
             if (appearanceWatcher == null)
@@ -1069,7 +1069,7 @@ class SessionService : Service() {
 
     private fun linkOf(container: String): GuestLink? = synchronized(services) { services[container]?.link }
 
-    private fun onLinkMessage(container: String, guestRun: java.io.File, m: GuestLinkMessage) {
+    private fun onLinkMessage(container: String, env: EngineEnv, m: GuestLinkMessage) {
         when (m.kind) {
             "ready" -> {
                 // A restarted link knows none of this container's notifications already up, so they can't be acted on.
@@ -1098,7 +1098,7 @@ class SessionService : Service() {
             }
             "close-notification" -> (m.body["key"] as? kotlinx.serialization.json.JsonPrimitive)?.content
                 ?.let { guestNotifier.cancel(GuestNotification.scopedKey(container, it)) }
-            "file-chooser" -> FilePicker.parse(m.body)?.let { r -> pickFile(container, guestRun, r) }
+            "file-chooser" -> FilePicker.parse(m.body)?.let { r -> pickFile(container, env, r) }
             "sensors-wanted" -> SensorsWanted.parse(m.body).let { w ->
                 scope.launch(Dispatchers.Main) { sensorWatcher?.want(container, w) }
             }
@@ -1108,9 +1108,9 @@ class SessionService : Service() {
     }
 
     /** Shows Android's document picker for a desktop dialog; the answer goes back on [container]'s link. */
-    private fun pickFile(container: String, guestRun: java.io.File, r: FilePicker.Request) {
+    private fun pickFile(container: String, env: EngineEnv, r: FilePicker.Request) {
         val answer = { line: String -> linkOf(container)?.send(line); Unit }
-        if (!FilePicker.begin(guestRun, r, answer)) {
+        if (!FilePicker.begin(env.guestRun, r, env.prootL2s, answer)) {
             answer(FilePicker.errorLine(r.id, "not a directory Selkie writes picks to"))
             return
         }

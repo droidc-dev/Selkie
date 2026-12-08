@@ -28,11 +28,13 @@ class FilePickerLinksTest {
     private val lines = mutableListOf<String>()
     private lateinit var run: File
     private lateinit var outside: File
+    private lateinit var l2s: File
 
     @Before fun setUp() {
         Robolectric.setupContentProvider(FilePickerTest.Docs::class.java, "test.docs")
         run = tmp.newFolder("guest", "run")
         outside = tmp.newFolder("outside")
+        l2s = tmp.newFolder("proot-l2s")
     }
 
     private fun link(at: File, to: File) = link(at, to.absolutePath)
@@ -45,7 +47,7 @@ class FilePickerLinksTest {
     private fun pending(id: String, mode: String): FilePicker.Pending {
         val r = FilePicker.parse(GuestLinkMessage.parse(
             """{"kind":"file-chooser","id":"$id","mode":"$mode","dir":"/run/droidc-files/$id"}""")!!.body)!!
-        assertTrue(FilePicker.begin(run, r) { lines += it })
+        assertTrue(FilePicker.begin(run, r, l2s) { lines += it })
         return FilePicker.show(id)!!
     }
 
@@ -131,7 +133,7 @@ class FilePickerLinksTest {
         File(outside, "2-4.txt").writeText("Selkie's own")
         val dir = File(run, "droidc-files/2-4").apply { mkdirs() }
         create("2-4")
-        dir.deleteRecursively()
+        assertTrue(File(dir, "2-4.txt").delete() && dir.delete())
         link(dir, outside)
         document("2-4").writeText("before")
         saved("2-4")
@@ -150,5 +152,30 @@ class FilePickerLinksTest {
         moved.writeText("written by the app")
         saved("3-1")
         assertEquals("written by the app", document("3-1").readText())
+    }
+
+    /** PRoot's link2symlink turns a hard-linked file into a link, through another, into its own directory. */
+    @Test fun aSaveThatWasHardLinkedIsStillCopiedBack() {
+        File(run, "droidc-files/3-2").mkdirs()
+        create("3-2")
+        val file = File(run, "droidc-files/3-2/3-2.txt")
+        File(l2s, ".l2s.3-2.txt0001.0002").writeText("hard-linked")
+        link(File(l2s, ".l2s.3-2.txt0001"), File(l2s, ".l2s.3-2.txt0001.0002"))
+        file.delete()
+        link(file, File(l2s, ".l2s.3-2.txt0001"))
+        saved("3-2")
+        assertEquals("hard-linked", document("3-2").readText())
+    }
+
+    @Test fun aLinkIntoTheLink2symlinkDirectoryReachesOnlyItsFiles() {
+        File(l2s, "other").writeText("not one of PRoot's")
+        File(run, "droidc-files/3-3").mkdirs()
+        create("3-3")
+        val file = File(run, "droidc-files/3-3/3-3.txt")
+        file.delete()
+        link(file, File(l2s, "other"))
+        document("3-3").writeText("before")
+        saved("3-3")
+        assertEquals("before", document("3-3").readText())
     }
 }

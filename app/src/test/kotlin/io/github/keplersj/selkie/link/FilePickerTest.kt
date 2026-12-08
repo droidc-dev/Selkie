@@ -66,10 +66,8 @@ class FilePickerTest {
     }
 
     @Test fun twoPicksWithOneNameKeepBoth() {
-        val d = tmp.newFolder()
-        File(d, "a.txt").writeText("1")
-        assertEquals("a (2).txt", FilePicker.uniqueIn(d, "a.txt").name)
-        assertEquals("b", FilePicker.uniqueIn(d, "b").name)
+        assertEquals(listOf("a.txt", "a (2).txt", "a (3).txt"), FilePicker.numbered("a.txt").take(3).toList())
+        assertEquals(listOf(".b", ".b (2)"), FilePicker.numbered(".b").take(2).toList())
         assertNull(FilePicker.safeName(".."))
     }
 
@@ -94,14 +92,20 @@ class FilePickerTest {
         val context = RuntimeEnvironment.getApplication()
         val resolver = context.contentResolver
         val run = tmp.newFolder("run")
+        // droidc makes each dialog's directory before it asks.
+        File(run, "droidc-files/1-1").mkdirs()
+        File(run, "droidc-files/1-2").mkdirs()
         val lines = mutableListOf<String>()
+        // A pick whose name is taken goes beside it.
+        File(run, "droidc-files/1-1/photo.png").writeText("already there")
 
         val open = FilePicker.parse(body("""{"kind":"file-chooser","id":"1-1","mode":"open","dir":"/run/droidc-files/1-1"}"""))!!
         assertTrue(FilePicker.begin(run, open) { lines += it })
         val p = FilePicker.show("1-1")!!
         FilePicker.deliverOpened(resolver, p, listOf(Uri.parse("content://test.docs/photo.png")))
-        assertEquals(FilePicker.filesLine("1-1", listOf("/run/droidc-files/1-1/photo.png")), lines.single())
-        assertEquals("from android", File(run, "droidc-files/1-1/photo.png").readText())
+        assertEquals(FilePicker.filesLine("1-1", listOf("/run/droidc-files/1-1/photo (2).png")), lines.single())
+        assertEquals("from android", File(run, "droidc-files/1-1/photo (2).png").readText())
+        assertEquals("already there", File(run, "droidc-files/1-1/photo.png").readText())
         // Answered once: the dialog is gone.
         assertNull(FilePicker.show("1-1"))
 
