@@ -297,6 +297,38 @@ host's advertised scale automatically. Its preferred `/etc/phosh/phoc.ini` needs
 host density reporting alone does not guarantee correct Phosh scaling; real-device keyboard and
 gesture QA remains necessary.
 
+### Text input (the Android keyboard)
+
+```
+guest field --zwp_text_input_v3--> compositor (server/text_input.rs) --TextInputSink--> CompositorView
+            <-preedit/commit/delete/done--      <--Command::TextInput--  GuestTextInput.Connection
+```
+
+The compositor serves `zwp_text_input_v3` (version 1). The text input entered on the keyboard-focused
+surface and enabled is the active one. Its committed state (surrounding text, cursor and anchor,
+content hint and purpose, cursor rectangle in view pixels) goes to `TextInputSink`, or `None` when no
+guest field wants input. `CompositorView` turns that into `GuestTextInput.State`. While one is set,
+the view's `InputConnection` is a `GuestTextInput.Connection` and `EditorInfo` follows the field's
+purpose and hints: passwords and sensitive data turn suggestions and learning off, and a terminal
+gets keys as typed. Composing text goes back as `preedit_string`, `commitText` as `commit_string`,
+and `deleteSurroundingText` as `delete_surrounding_text`. Each update ends with `done`, whose serial
+is the number of commits the client has sent. `getTextBeforeCursor` and `getTextAfterCursor` answer
+from the guest's surrounding text, with the composing text placed at the cursor.
+
+Android counts UTF-16 code units, and the protocol counts UTF-8 bytes. The compositor converts
+delete lengths and cursor offsets using the surrounding text. After each update it applies the update
+to its copy of that text (`apply_update`): deletes around the selection, then the commit in place of
+the selection. It reports the result as the field's state until the client commits surrounding text
+of its own. So a delete that follows a commit before the guest has answered (an autocorrection, say)
+counts the characters just committed.
+
+With no guest field enabled, the view keeps the older path: the keyboard's text becomes US-layout key
+presses with suggestions off, and hardware keys go as key events with the keyboard's own layout
+(`HardwareLayout`). Terminals and games therefore still get keys. In GNOME sessions the guest apps are
+not Selkie's clients. `droidc bridge` enables one text input for the whole session and types commits
+into GNOME. It sends no surrounding text and no cursor rectangle, so `GuestTextInput.State.blind`
+gives it keys as typed, and the keyboard opens only from the keyboard button.
+
 Guest notifications for a container are posted silently while its running desktop surface or selected terminal
 tab is on a resumed screen and the device is interactive. They remain in the notification shade and bridge to
 Wear; notifications from other containers alert normally.

@@ -10,7 +10,8 @@
 //! then `done` with the count of commits the client has sent.
 //!
 //! The protocol counts bytes of UTF-8 and the platform counts UTF-16 code units (Android); the
-//! conversion uses the surrounding text the client last committed.
+//! conversion uses the surrounding text the client last committed, with the updates sent since
+//! applied to it ([`apply_update`]) until the client commits surrounding text of its own.
 
 use super::State;
 use crate::{Surrounding, TextInputSink, TextInputState, TextInputUpdate};
@@ -39,6 +40,9 @@ struct Ti {
     pending: Fields,
     current: Fields,
     commits: u32,
+    /// `set_surrounding_text` (or `enable`, which clears it) came since the last `commit`; without
+    /// it, a commit keeps the current surrounding text, which may be [`apply_update`]'s prediction.
+    surrounding_pending: bool,
     /// The surface it was sent `enter` for.
     entered: Option<ObjectId>,
 }
@@ -93,21 +97,65 @@ pub fn bytes_after(s: &str, units: usize) -> usize {
     b
 }
 
+/// The selection in `text` as byte offsets on char boundaries, start first.
+fn selection(text: &str, cursor: i32, anchor: i32) -> (usize, usize) {
+    let clamp = |i: i32| floor_boundary(text, i.max(0) as usize);
+    let (c, a) = (clamp(cursor), clamp(anchor));
+    (c.min(a), c.max(a))
+}
+
 /// The delete lengths in bytes for `u`, around the selection in `surrounding` (bytes); one byte per
 /// unit without surrounding text.
 pub fn delete_bytes(surrounding: Option<&(String, i32, i32)>, u: &TextInputUpdate) -> (u32, u32) {
     let Some((text, cursor, anchor)) = surrounding else {
         return (u.delete_before as u32, u.delete_after as u32);
     };
-    let clamp = |i: i32| floor_boundary(text, i.max(0) as usize);
-    let (start, end) = {
-        let (c, a) = (clamp(*cursor), clamp(*anchor));
-        (c.min(a), c.max(a))
-    };
+    let (start, end) = selection(text, *cursor, *anchor);
+    let (before, after) = around(text, start, end, u);
+    (before as u32, after as u32)
+}
+
+/// Bytes to delete before `start` and after `end` for `u`'s UTF-16 lengths.
+fn around(text: &str, start: usize, end: usize, u: &TextInputUpdate) -> (usize, usize) {
     (
-        bytes_before(&text[..start], u.delete_before) as u32,
-        bytes_after(&text[end..], u.delete_after) as u32,
+        bytes_before(&text[..start], u.delete_before),
+        bytes_after(&text[end..], u.delete_after),
     )
+}
+
+/// The surrounding text (bytes) the client will have once it applies `u`, following the order of
+/// `zwp_text_input_v3.done`: delete around the selection, then insert the commit string in place of
+/// the selection with the cursor after it. Preedit is not part of surrounding text. A commit-less
+/// update keeps the selection.
+///
+/// Until the client sends its own surrounding text again, this is what the next update's lengths
+/// are measured against and what the platform is told, so a quick delete after a commit (an
+/// autocorrection, say) counts the characters just committed instead of the ones they replaced.
+pub fn apply_update(
+    (text, cursor, anchor): &(String, i32, i32),
+    u: &TextInputUpdate,
+) -> (String, i32, i32) {
+    let (start, end) = selection(text, *cursor, *anchor);
+    let (before, after) = around(text, start, end, u);
+    let (from, to) = (start - before, end + after);
+    let int = |i: usize| i.min(i32::MAX as usize) as i32;
+    match u.commit.as_deref().filter(|c| !c.is_empty()) {
+        Some(c) => {
+            let out = format!("{}{c}{}", &text[..from], &text[to..]);
+            let at = int(from + c.len());
+            (out, at, at)
+        }
+        None => {
+            let out = format!("{}{}{}", &text[..from], &text[start..end], &text[to..]);
+            // Keep the selection's direction.
+            let (c, a) = (int(from), int(from + (end - start)));
+            if cursor <= anchor {
+                (out, c, a)
+            } else {
+                (out, a, c)
+            }
+        }
+    }
 }
 
 fn enum_value<E: Into<u32>>(v: WEnum<E>) -> u32 {
@@ -225,8 +273,12 @@ impl State {
         let Some(i) = self.active_text_input() else {
             return;
         };
-        let t = &self.text_inputs.inputs[i];
+        let t = &mut self.text_inputs.inputs[i];
         let (before, after) = delete_bytes(t.current.surrounding.as_ref(), &u);
+        // What the client will have, until it says otherwise.
+        if let Some(s) = t.current.surrounding.as_mut() {
+            *s = apply_update(s, &u);
+        }
         if before > 0 || after > 0 {
             t.res.delete_surrounding_text(before, after);
         }
@@ -238,6 +290,7 @@ impl State {
             t.res.preedit_string(Some(p), end, end);
         }
         t.res.done(t.commits);
+        self.report_text_input();
     }
 }
 
@@ -271,6 +324,7 @@ impl Dispatch<zwp_text_input_manager_v3::ZwpTextInputManagerV3, ()> for State {
                 pending: Fields::default(),
                 current: Fields::default(),
                 commits: 0,
+                surrounding_pending: false,
                 entered: None,
             });
             st.text_input_focus();
@@ -298,14 +352,18 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for State {
                 t.pending = Fields {
                     enabled: true,
                     ..Fields::default()
-                }
+                };
+                t.surrounding_pending = true;
             }
             Request::Disable => t.pending.enabled = false,
             Request::SetSurroundingText {
                 text,
                 cursor,
                 anchor,
-            } => t.pending.surrounding = Some((text, cursor, anchor)),
+            } => {
+                t.pending.surrounding = Some((text, cursor, anchor));
+                t.surrounding_pending = true;
+            }
             Request::SetContentType { hint, purpose } => {
                 t.pending.hint = enum_value(hint);
                 t.pending.purpose = enum_value(purpose);
@@ -318,6 +376,9 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for State {
             } => t.pending.rect = Some([x, y, width, height]),
             Request::Commit => {
                 t.commits = t.commits.wrapping_add(1);
+                if !std::mem::take(&mut t.surrounding_pending) {
+                    t.pending.surrounding = t.current.surrounding.clone();
+                }
                 // Requests between leave and the next enter are ignored.
                 if t.entered.is_none() {
                     return;
@@ -384,5 +445,93 @@ mod tests {
         assert_eq!(delete_bytes(None, &u), (1, 1));
         let past = ("ab".to_string(), 9, -4);
         assert_eq!(delete_bytes(Some(&past), &u), (0, 0));
+    }
+
+    fn update(before: usize, after: usize, commit: Option<&str>) -> TextInputUpdate {
+        TextInputUpdate {
+            delete_before: before,
+            delete_after: after,
+            commit: commit.map(Into::into),
+            preedit: Some("ignored".into()),
+        }
+    }
+
+    fn s(text: &str, cursor: i32, anchor: i32) -> (String, i32, i32) {
+        (text.into(), cursor, anchor)
+    }
+
+    #[test]
+    fn a_commit_goes_in_at_the_cursor() {
+        assert_eq!(
+            apply_update(&s("ab", 1, 1), &update(0, 0, Some("\u{e9}"))),
+            s("a\u{e9}b", 3, 3)
+        );
+        assert_eq!(
+            apply_update(&s("", 0, 0), &update(0, 0, Some("\u{1f600}"))),
+            s("\u{1f600}", 4, 4)
+        );
+    }
+
+    #[test]
+    fn a_commit_replaces_the_selection() {
+        // "hello world" with "world" selected, either way round.
+        for (c, a) in [(6, 11), (11, 6)] {
+            assert_eq!(
+                apply_update(&s("hello world", c, a), &update(0, 0, Some("there"))),
+                s("hello there", 11, 11)
+            );
+        }
+    }
+
+    #[test]
+    fn deletes_and_commits_together_replace_a_word() {
+        // An autocorrection: "teh" before the cursor becomes "the".
+        assert_eq!(
+            apply_update(&s("I said teh", 10, 10), &update(3, 0, Some("the "))),
+            s("I said the ", 11, 11)
+        );
+        // Deleting after the cursor as well.
+        assert_eq!(
+            apply_update(&s("a\u{e9}|\u{1f600}z", 3, 3), &update(1, 2, None)),
+            s("az", 1, 1)
+        );
+    }
+
+    #[test]
+    fn deletes_without_a_commit_keep_the_selection() {
+        // "abcdef", "cd" selected backwards (cursor at its start); one unit goes from each side.
+        assert_eq!(
+            apply_update(&s("abcdef", 2, 4), &update(1, 1, None)),
+            s("acdf", 1, 3)
+        );
+        assert_eq!(
+            apply_update(&s("abcdef", 4, 2), &update(1, 1, None)),
+            s("acdf", 3, 1)
+        );
+    }
+
+    #[test]
+    fn preedit_alone_changes_nothing() {
+        let before = s("abc", 1, 1);
+        assert_eq!(apply_update(&before, &update(0, 0, None)), before);
+        assert_eq!(apply_update(&before, &update(0, 0, Some(""))), before);
+    }
+
+    #[test]
+    fn out_of_range_offsets_are_clamped() {
+        // A cursor past the end, an anchor before the start, and a cursor inside a character.
+        assert_eq!(
+            apply_update(&s("ab", 9, -4), &update(5, 5, Some("x"))),
+            s("x", 1, 1)
+        );
+        assert_eq!(
+            apply_update(&s("\u{e9}", 1, 1), &update(0, 0, Some("x"))),
+            s("x\u{e9}", 1, 1)
+        );
+        // Lengths past either end delete only what is there.
+        assert_eq!(
+            apply_update(&s("abc", 1, 1), &update(99, 99, None)),
+            s("", 0, 0)
+        );
     }
 }
