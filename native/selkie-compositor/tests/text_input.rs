@@ -414,3 +414,82 @@ fn extreme_window_geometry_and_cursor_do_not_overflow() {
     );
     h.stop();
 }
+
+fn surrounding(text: &str, cursor: usize) -> TextInputState {
+    TextInputState {
+        surrounding: Some(Surrounding {
+            text: text.into(),
+            cursor,
+            anchor: cursor,
+        }),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn updates_count_against_the_text_they_leave() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("wayland-0");
+    let h = server::start(&socket, 64, 48, None).unwrap();
+    let sink = MemoryTextInput::default();
+    h.send(server::Command::TextInputSink(Some(Box::new(sink.clone()))));
+
+    let (_conn, mut q, mut c) = connect(&socket);
+    let _surface = map(&mut q, &mut c);
+    let ti = text_input(&mut q, &mut c);
+    until(&mut q, &mut c, "enter", |c| c.events == ["enter"]);
+    ti.enable();
+    ti.set_surrounding_text("ab".into(), 2, 2);
+    ti.commit();
+    q.roundtrip(&mut c).unwrap();
+    wait_state(&sink, &Some(surrounding("ab", 2)));
+
+    // The keyboard commits "é", then takes it back before the client has said what it holds now:
+    // the delete is the two bytes of "é", not the one of "b".
+    c.events.clear();
+    h.send(server::Command::TextInput(TextInputUpdate {
+        commit: Some("\u{e9}".into()),
+        ..Default::default()
+    }));
+    wait_state(&sink, &Some(surrounding("ab\u{e9}", 3)));
+    h.send(server::Command::TextInput(TextInputUpdate {
+        delete_before: 1,
+        ..Default::default()
+    }));
+    until(&mut q, &mut c, "two updates", |c| c.events.len() == 4);
+    assert_eq!(
+        c.events,
+        ["commit \u{e9}", "done 1", "delete 2 0", "done 1"]
+    );
+    wait_state(&sink, &Some(surrounding("ab", 2)));
+
+    // A commit that leaves surrounding text alone keeps what the updates made of it.
+    h.send(server::Command::TextInput(TextInputUpdate {
+        commit: Some("\u{1f600}".into()),
+        ..Default::default()
+    }));
+    wait_state(&sink, &Some(surrounding("ab\u{1f600}", 4)));
+    ti.set_cursor_rectangle(0, 0, 1, 1);
+    ti.commit();
+    q.roundtrip(&mut c).unwrap();
+    wait_state(
+        &sink,
+        &Some(TextInputState {
+            cursor_rect: Some([0, 0, 4, 3]),
+            ..surrounding("ab\u{1f600}", 4)
+        }),
+    );
+
+    // The client's own surrounding text replaces it.
+    ti.set_surrounding_text("xyz".into(), 1, 1);
+    ti.commit();
+    q.roundtrip(&mut c).unwrap();
+    wait_state(
+        &sink,
+        &Some(TextInputState {
+            cursor_rect: Some([0, 0, 4, 3]),
+            ..surrounding("xyz", 1)
+        }),
+    );
+    h.stop();
+}
