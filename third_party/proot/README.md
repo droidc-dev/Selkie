@@ -68,6 +68,7 @@ The build's version string ends in `-selkie<N>`, the number of them applied.
 | `0006-link2symlink-statx.patch` | Requests a statx exit stop for `--link2symlink` and copies the corrected link count back to the guest. The backing file provides the shared device and inode identity (Selkie #72). Preserves kernel errors and handles empty descriptor paths; the stat-based fallback also fills in the device ID. |
 | `0007-hostname.patch` | Replaces just the node name in `uname(2)` results (also used by libc `gethostname`) with `PROOT_HOSTNAME`. The host node name is preserved if the variable is unset, empty, or longer than 64 bytes. |
 | `0008-x86-new-mount-api.patch` | Adds `open_tree`, `move_mount`, `fspick` and `mount_setattr` (428, 429, 433, 442) to the x86_64 and i386 syscall tables. DroidDeck's `0010-new-mount-api-enosys.patch` answers them with `ENOSYS`, so callers fall back (libglnx in Flatpak falls back from `open_tree` to `openat`), but it only added the numbers for ARM and arm64. On x86_64 (the Android emulator, x86_64 devices) the calls reached the kernel with untranslated guest paths, and every `flatpak run` failed with `open_tree: Permission denied` (Selkie #323). `fsopen`, `fsconfig` and `fsmount` are left alone: they need `CAP_SYS_ADMIN` and take no path to a host directory. |
+| `0009-statx-seccomp-trap-dirfd.patch` | Leaves the first argument of a `statx(2)` that the app's seccomp filter answered with `SIGSYS` for proot's SIGSYS handler. On ARM the result register is the first argument's register, and on kernels that report the syscall-enter stop before seccomp (4.9) proot ran its syscall-exit handling on the trapped call and wrote 0 over `dirfd`, so `statx(fd, "", AT_EMPTY_PATH)` described file descriptor 0 and succeeded (musl's loader then took every library for one file; Selkie #340). |
 
 ## Tests
 
@@ -91,6 +92,7 @@ iproute2 are installed. The `host-test` job in `.github/workflows/proot.yml`
 runs it, and the app's emulator tests run the same tar and `openat2` checks in
 the CentOS guest and in Pinniped OS Monk 45 (`GlibcGuestE2ETest`).
 For 0008, `new-mount-api.c` calls the four syscalls by number and expects `ENOSYS` in each proot mode and with `PROOT_NO_SECCOMP=1`; without the patch, `open_tree(AT_FDCWD, "/")` returns a descriptor for the host root.
+For 0009, `statx-fd.c` compares `statx` on file descriptors, directory descriptors and paths with `fstat`/`stat`, natively, under proot, and under proot with `android-seccomp --statx-trap` (the filter answers `statx` with `SIGSYS`). The register aliasing is ARM-only, so the test cannot fail on an x86_64 host with or without the patch; it covers proot's SIGSYS path for `statx` and fails on an ARM host without the patch.
 For 0007, `hostname.c` checks raw `uname` and libc `gethostname` in a static binary
 with and without the override, and compares the remaining UTS fields to the host.
 `DesktopE2ETest.gnomeHeadless` also checks the portal's appearance setting from a

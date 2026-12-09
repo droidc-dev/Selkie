@@ -31,6 +31,8 @@
 #     configured name. Other uname fields must match the host.
 #  8. new-mount-api: open_tree, move_mount, fspick and mount_setattr give ENOSYS
 #     in each proot mode, and with PROOT_NO_SECCOMP=1 (the ptrace-only path).
+#  9. statx-fd: statx on file descriptors, natively, under proot, and under
+#     proot with statx answered by SIGSYS (android-seccomp --statx-trap).
 set -euo pipefail
 OUT=$(cd "${1:?usage: $0 <outdir> [rootfs]}" && pwd)
 ROOTFS=${2:-}
@@ -71,6 +73,10 @@ host_name=$(uname -n)
 
 echo "== new-mount-api (built; it has no native run: the kernel answers these calls itself)"
 "$CC" -static -O2 -Wall -Wextra -Werror -o "$WORK/new-mount-api" "$HERE/new-mount-api.c"
+echo "== statx-fd (native)"
+"$CC" -static -O2 -Wall -Wextra -Werror -o "$WORK/statx-fd" "$HERE/statx-fd.c"
+mkdir "$WORK/statx-native"
+"$WORK/statx-fd" "$WORK/statx-native" || rc=1
 
 echo "== link2symlink stat (native)"
 "$CC" -static -O2 -Wall -Wextra -Werror -o "$WORK/link2symlink-stat" "$HERE/link2symlink-stat.c"
@@ -146,6 +152,19 @@ echo "== link2symlink stat (statx ENOSYS fallback)"
 mkdir "$R/tmp/stat-fallback"
 PROOT_NO_SECCOMP=1 "$WORK/android-seccomp" --statx-enosys "$PROOT" --link2symlink \
   -w / -r "$R" -b /proc /link2symlink-stat /tmp/stat-fallback || rc=1
+
+cp "$WORK/statx-fd" "$R/"
+mkdir -p "$R/tmp/statx"
+echo "== statx-fd (proot)"
+"$PROOT" -w / -r "$R" -b /proc /statx-fd /tmp/statx || rc=1
+echo "== statx-fd (proot --link2symlink)"
+"$PROOT" --link2symlink -w / -r "$R" -b /proc /statx-fd /tmp/statx || rc=1
+echo "== statx-fd (proot, statx answered with SIGSYS, Selkie #340)"
+"$WORK/android-seccomp" --statx-trap "$PROOT" -w / -r "$R" -b /proc /statx-fd /tmp/statx || rc=1
+echo "== statx-fd (proot --link2symlink, statx answered with SIGSYS)"
+"$WORK/android-seccomp" --statx-trap "$PROOT" --link2symlink -w / -r "$R" -b /proc /statx-fd /tmp/statx || rc=1
+echo "== statx-fd (proot, statx answered with SIGSYS, PROOT_NO_SECCOMP=1)"
+PROOT_NO_SECCOMP=1 "$WORK/android-seccomp" --statx-trap "$PROOT" -w / -r "$R" -b /proc /statx-fd /tmp/statx || rc=1
 
 echo "== link2symlink tar roundtrip"
 mkdir "$WORK/tar" "$WORK/tar-l2s"
