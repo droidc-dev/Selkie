@@ -2,6 +2,7 @@ package io.github.keplersj.selkie.display
 
 import android.graphics.Rect
 import android.text.InputType
+import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import io.github.keplersj.selkie.display.GuestTextInput.State
@@ -124,5 +125,48 @@ class GuestTextInputTest {
         assertEquals("Done. ", c.getTextBeforeCursor(100, 0))
         assertEquals("", c.getTextAfterCursor(100, 0))
         assertTrue(c.getCursorCapsMode(InputType.TYPE_TEXT_FLAG_CAP_SENTENCES) != 0)
+    }
+
+    @Test fun enablingAgainCommitsTheComposingText() {
+        session.state = State(text = "", enables = 1)
+        session.setComposing("hel")
+        val again = State(text = "", enables = 2)
+        session.restart(again)
+        assertEquals(listOf(Update(preedit = "hel"), Update(commit = "hel")), sent)
+        assertNull(session.composing)
+        assertEquals(again, session.state)
+        session.restart(State(text = "hel", cursor = 3, anchor = 3, enables = 3))
+        assertEquals("nothing more to commit", 2, sent.size)
+    }
+
+    @Test fun enterAndEditorActionsAreKeyEvents() {
+        val keys = mutableListOf<KeyEvent>()
+        // Key events go on to the view through the window (not run here), which sends them as keys.
+        val c = object : GuestTextInput.Connection(View(RuntimeEnvironment.getApplication()), session) {
+            override fun sendKeyEvent(event: KeyEvent): Boolean {
+                keys += event
+                return true
+            }
+        }
+        fun pressed() = keys.map { it.action to it.keyCode }.also { keys.clear() }
+        val enter = listOf(KeyEvent.ACTION_DOWN to KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_UP to KeyEvent.KEYCODE_ENTER)
+        session.state = State(text = "", cursor = 0, anchor = 0)
+
+        // A committed line break is the Enter key, after the composing text is committed.
+        assertTrue(c.setComposingText("hi", 1))
+        assertTrue(c.commitText("\n", 1))
+        assertTrue("as a soft keyboard's key, which keeps touch mode",
+            keys.all { (it.flags and KeyEvent.FLAG_KEEP_TOUCH_MODE) != 0 })
+        assertEquals(enter, pressed())
+        assertEquals(listOf(Update(preedit = "hi"), Update(commit = "hi")), sent)
+
+        // An editor action (Done, Go, Search) is Enter too.
+        assertTrue(c.performEditorAction(EditorInfo.IME_ACTION_DONE))
+        assertEquals(enter, pressed())
+
+        // Other text with a line break in it is text.
+        assertTrue(c.commitText("a\nb", 1))
+        assertEquals(Update(commit = "a\nb"), sent.last())
+        assertTrue(pressed().isEmpty())
     }
 }

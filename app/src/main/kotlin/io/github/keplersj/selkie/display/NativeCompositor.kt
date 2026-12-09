@@ -56,9 +56,13 @@ class NativeCompositor private constructor(@Volatile private var handle: Long) {
      * Called with the focused guest text field's state (over JNI, on the compositor thread): [active]
      * false when no guest field wants input. [text] is null when the guest sent none; [cursor] and
      * [anchor] are UTF-16 offsets into it; [rect] is the cursor in view pixels (x, y, width, height).
+     * [enables] counts the guest's requests to enable the field: a new count asks for the keyboard.
      */
     fun interface TextInputListener {
-        fun changed(active: Boolean, text: String?, cursor: Int, anchor: Int, hint: Int, purpose: Int, rect: IntArray?)
+        fun changed(
+            active: Boolean, text: String?, cursor: Int, anchor: Int, hint: Int, purpose: Int, rect: IntArray?,
+            enables: Int,
+        )
     }
 
     /** JSON: clients, toplevels, commits, presented, output, frame {width, height, hash, sampled_colors}. */

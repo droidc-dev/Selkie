@@ -285,6 +285,7 @@ fn a_focused_field_talks_to_the_input_method() {
             purpose: 6,
             // The 16x16 frame is stretched over the 64x48 view.
             cursor_rect: Some([16, 15, 4, 30]),
+            enables: 1,
         }),
     );
 
@@ -347,7 +348,13 @@ fn losing_focus_ends_the_field() {
     ti.enable();
     ti.commit();
     q.roundtrip(&mut c).unwrap();
-    wait_state(&sink, &Some(TextInputState::default()));
+    wait_state(
+        &sink,
+        &Some(TextInputState {
+            enables: 1,
+            ..Default::default()
+        }),
+    );
 
     surface.destroy();
     q.roundtrip(&mut c).unwrap();
@@ -383,6 +390,7 @@ fn app_mode_reports_the_cursor_in_view_pixels() {
         &sink,
         &Some(TextInputState {
             cursor_rect: Some([20, 40, 4, 30]),
+            enables: 1,
             ..Default::default()
         }),
     );
@@ -409,6 +417,7 @@ fn extreme_window_geometry_and_cursor_do_not_overflow() {
         &sink,
         &Some(TextInputState {
             cursor_rect: Some([i32::MAX, i32::MIN, 2, 15]),
+            enables: 1,
             ..Default::default()
         }),
     );
@@ -422,6 +431,7 @@ fn surrounding(text: &str, cursor: usize) -> TextInputState {
             cursor,
             anchor: cursor,
         }),
+        enables: 1,
         ..Default::default()
     }
 }
@@ -491,5 +501,55 @@ fn updates_count_against_the_text_they_leave() {
             ..surrounding("xyz", 1)
         }),
     );
+    h.stop();
+}
+
+#[test]
+fn enabling_again_asks_for_the_keyboard_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("wayland-0");
+    let h = server::start(&socket, 64, 48, None).unwrap();
+    let sink = MemoryTextInput::default();
+    h.send(server::Command::TextInputSink(Some(Box::new(sink.clone()))));
+
+    let (_conn, mut q, mut c) = connect(&socket);
+    let _surface = map(&mut q, &mut c);
+    let ti = text_input(&mut q, &mut c);
+    until(&mut q, &mut c, "enter", |c| c.events == ["enter"]);
+    let enabled = |n| {
+        Some(TextInputState {
+            enables: n,
+            ..Default::default()
+        })
+    };
+    ti.enable();
+    ti.commit();
+    q.roundtrip(&mut c).unwrap();
+    wait_state(&sink, &enabled(1));
+
+    // GTK sends enable again when the user taps the field that has focus (after hiding the
+    // keyboard): the same state, but a new request.
+    ti.enable();
+    ti.commit();
+    q.roundtrip(&mut c).unwrap();
+    wait_state(&sink, &enabled(2));
+
+    // Other commits don't ask again, nor does an enable that a disable takes back.
+    ti.set_content_type(
+        zwp_text_input_v3::ContentHint::None,
+        zwp_text_input_v3::ContentPurpose::Normal,
+    );
+    ti.commit();
+    ti.enable();
+    ti.disable();
+    ti.commit();
+    q.roundtrip(&mut c).unwrap();
+    wait_state(&sink, &None);
+    ti.enable();
+    ti.commit();
+    q.roundtrip(&mut c).unwrap();
+    wait_state(&sink, &enabled(3));
+    let seen: Vec<_> = sink.0.lock().unwrap().clone();
+    assert_eq!(seen, [None, enabled(1), enabled(2), None, enabled(3)]);
     h.stop();
 }

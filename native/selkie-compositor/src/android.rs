@@ -403,7 +403,7 @@ impl TextInputSink for JavaTextInput {
         let r = env.call_method(
             self.listener.as_obj(),
             "changed",
-            "(ZLjava/lang/String;IIII[I)V",
+            "(ZLjava/lang/String;IIII[II)V",
             &[
                 JValue::Bool(st.is_some() as jboolean),
                 JValue::Object(&text),
@@ -412,6 +412,7 @@ impl TextInputSink for JavaTextInput {
                 JValue::Int(st.map_or(0, |s| s.hint as jint)),
                 JValue::Int(st.map_or(0, |s| s.purpose as jint)),
                 JValue::Object(&rect),
+                JValue::Int(st.map_or(0, |s| s.enables as jint)),
             ],
         );
         if r.is_err() && env.exception_check().unwrap_or(false) {

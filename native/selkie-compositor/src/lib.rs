@@ -108,6 +108,10 @@ pub struct TextInputState {
     pub purpose: u32,
     /// The cursor's rectangle in view pixels (x, y, width, height), when the client set one.
     pub cursor_rect: Option<[i32; 4]>,
+    /// How many times the client has enabled this text input. Each new count asks for the keyboard
+    /// and starts a new editing session: GTK sends `enable` again when the user taps a field that
+    /// already has focus, after they hid the keyboard.
+    pub enables: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
