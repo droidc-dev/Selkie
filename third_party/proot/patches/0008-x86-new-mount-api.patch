@@ -1,0 +1,46 @@
+Map the new mount API's syscall numbers on x86_64 and i386.
+
+DroidDeck's 0010-new-mount-api-enosys.patch makes open_tree, move_mount, fspick
+and mount_setattr fail with ENOSYS, because proot never translates the paths
+they take: open_tree(AT_FDCWD, "/") gave a Flatpak (libglnx chase_open_tree)
+a descriptor for the host's root. That patch adds the syscall numbers only to
+sysnums-arm.h and sysnums-arm64.h, so on x86_64 the calls matched no case and
+reached the kernel untranslated ("error: open_tree: Permission denied").
+The numbers (428, 429, 433, 442) are the same on every architecture, so
+this adds them to the x86_64 and i386 tables (32-bit tracees of an x86_64
+proot use the i386 table).
+
+fsopen, fsconfig and fsmount are not mapped: they need CAP_SYS_ADMIN to make a
+filesystem context, so the kernel refuses them, and they take no path that
+leads to a descriptor for a host directory.
+
+--- a/src/syscall/sysnums-x86_64.h
++++ b/src/syscall/sysnums-x86_64.h
+@@ -334,8 +334,12 @@
+ 	[ 330 ] = PR_pkey_alloc,
+ 	[ 331 ] = PR_pkey_free,
+ 	[ 332 ] = PR_statx,
++	[ 428 ] = PR_open_tree,
++	[ 429 ] = PR_move_mount,
++	[ 433 ] = PR_fspick,
+         [ 435 ] = PR_clone3,
+ 	[ 437 ] = PR_openat2,
+ 	[ 439 ] = PR_faccessat2,
++	[ 442 ] = PR_mount_setattr,
+ 	[ 452 ] = PR_fchmodat2,
+ };
+--- a/src/syscall/sysnums-i386.h
++++ b/src/syscall/sysnums-i386.h
+@@ -381,8 +381,12 @@
+ 	[ 381 ] = PR_pkey_alloc,
+ 	[ 382 ] = PR_pkey_free,
+ 	[ 383 ] = PR_statx,
++	[ 428 ] = PR_open_tree,
++	[ 429 ] = PR_move_mount,
++	[ 433 ] = PR_fspick,
+ 	[ 435 ] = PR_clone3,
+ 	[ 437 ] = PR_openat2,
+ 	[ 439 ] = PR_faccessat2,
++	[ 442 ] = PR_mount_setattr,
+ 	[ 452 ] = PR_fchmodat2,
+ };

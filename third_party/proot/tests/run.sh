@@ -29,6 +29,8 @@
 #     and a tar roundtrip.
 #  7. Hostname from raw uname and libc gethostname, with and without a
 #     configured name. Other uname fields must match the host.
+#  8. new-mount-api: open_tree, move_mount, fspick and mount_setattr give ENOSYS
+#     in each proot mode, and with PROOT_NO_SECCOMP=1 (the ptrace-only path).
 set -euo pipefail
 OUT=$(cd "${1:?usage: $0 <outdir> [rootfs]}" && pwd)
 ROOTFS=${2:-}
@@ -66,6 +68,9 @@ echo "== hostname (native)"
 "$CC" -static -O2 -Wall -Wextra -Werror -o "$WORK/hostname" "$HERE/hostname.c"
 host_name=$(uname -n)
 "$WORK/hostname" "$host_name" > "$WORK/uts.native" || rc=1
+
+echo "== new-mount-api (built; it has no native run: the kernel answers these calls itself)"
+"$CC" -static -O2 -Wall -Wextra -Werror -o "$WORK/new-mount-api" "$HERE/new-mount-api.c"
 
 echo "== link2symlink stat (native)"
 "$CC" -static -O2 -Wall -Wextra -Werror -o "$WORK/link2symlink-stat" "$HERE/link2symlink-stat.c"
@@ -109,6 +114,10 @@ for mode in plain l2s l2s-dir android; do
   echo "== link2symlink stat (proot, $mode)"
   PROOT_L2S_DIR=$([[ $mode == l2s-dir ]] && echo "$WORK/l2s") \
     "${run[@]}" "${args[@]}" /link2symlink-stat /tmp/stat || rc=1
+  cp "$WORK/new-mount-api" "$R/"
+  echo "== new-mount-api (proot, $mode)"
+  PROOT_L2S_DIR=$([[ $mode == l2s-dir ]] && echo "$WORK/l2s") \
+    "${run[@]}" "${args[@]}" /new-mount-api || rc=1
   cp "$WORK/netlink" "$R/"
   echo "== netlink (proot, $mode, PROOT_NETLINK=emulate)"
   PROOT_NETLINK=emulate PROOT_L2S_DIR=$([[ $mode == l2s-dir ]] && echo "$WORK/l2s") \
@@ -124,6 +133,9 @@ PROOT_HOSTNAME=selkie "$PROOT" -i 1000:1000 -w / -r "$R" /hostname selkie \
   | diff -u "$WORK/uts.native" - || rc=1
 PROOT_NO_SECCOMP=1 PROOT_HOSTNAME=work "$PROOT" -0 -w / -r "$R" /hostname work \
   | diff -u "$WORK/uts.native" - || rc=1
+
+echo "== new-mount-api (proot, PROOT_NO_SECCOMP=1)"
+PROOT_NO_SECCOMP=1 "$PROOT" -w / -r "$R" /new-mount-api || rc=1
 
 echo "== link2symlink stat (proot -i 1000:1000)"
 mkdir "$R/tmp/stat-id"
