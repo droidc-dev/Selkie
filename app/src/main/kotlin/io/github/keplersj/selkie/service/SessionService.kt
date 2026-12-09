@@ -971,7 +971,8 @@ class SessionService : Service() {
             updateForeground(force = true)
             keepUptimeCurrent()
             val code = withContext(Dispatchers.IO) { p.waitFor() }
-            android.util.Log.i(TAG, "desktop session exited with $code")
+            android.util.Log.i(TAG, "desktop session exited with $code; app ${if (onScreen()) "on screen" else "in the background"}, " +
+                "container services ${synchronized(services) { services[env.container]?.alive }?.let { if (it) "running" else "not running" } ?: "none"}")
             if (desktop === p) {
                 desktop = null
                 stopAudio()
@@ -1374,11 +1375,23 @@ class SessionService : Service() {
     private fun startService(inv: Invocation, log: File): Process? = try {
         val pb = ProcessBuilder(inv.argv).redirectErrorStream(true).redirectOutput(log)
         pb.environment().apply { clear(); putAll(inv.env) }
-        pb.start()
+        pb.start().also { watchExit(inv.argv.getOrNull(inv.argv.indexOf("--") + 1)?.substringAfterLast('/') ?: "service", it) }
     } catch (e: Exception) {
         // Sessions still work: supervise starts its own keeper after the wait, and sudo says why it can't.
         android.util.Log.w(TAG, "cannot start ${inv.argv.getOrNull(inv.argv.indexOf("--") + 1)}", e)
         null
+    }
+
+    /**
+     * Logs when [p], a helper the desktop depends on, ends and how (137 is SIGKILL). A session bus that
+     * goes away makes GNOME and the rest of the session exit with status 1, so without this line the
+     * desktop's own "exited with 1" can't say whether Android closed a helper first (#328).
+     */
+    private fun watchExit(name: String, p: Process) {
+        Thread({
+            val code = try { p.waitFor() } catch (_: InterruptedException) { return@Thread }
+            if (!destroying) android.util.Log.i(TAG, "$name exited with $code (app ${if (onScreen()) "on screen" else "in the background"})")
+        }, "selkie-watch-$name").apply { isDaemon = true; start() }
     }
 
     private fun takeServices(container: String): ContainerServices? = synchronized(services) { services.remove(container) }
