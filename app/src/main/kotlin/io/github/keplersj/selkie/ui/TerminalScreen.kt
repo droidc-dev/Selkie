@@ -6,6 +6,7 @@ import android.content.Context
 import android.graphics.Typeface
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.ViewOutlineProvider
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
@@ -170,6 +171,9 @@ fun TerminalScreen(service: SessionService, onBack: () -> Unit, initialSession: 
             modifier = m,
             factory = { c ->
                 TerminalView(c, null).also { v ->
+                    // Termux fills the canvas before a session starts. Keep that fill inside the terminal.
+                    v.outlineProvider = ViewOutlineProvider.BOUNDS
+                    v.clipToOutline = true
                     client.view = v
                     v.setTerminalViewClient(client)
                     v.setTextSize(client.initialSize())
