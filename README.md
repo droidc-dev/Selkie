@@ -22,6 +22,15 @@ License: MIT (see `LICENSE`). Bundled proot is GPL-2.0-or-later; see About in th
 
 See [docs/architecture.md](docs/architecture.md).
 
+## Requirements
+
+- Android 10 (API 29) or newer.
+- A 64-bit Android system: `arm64-v8a` or `x86_64`.
+
+Devices whose Android is 32-bit only are not supported, even where the processor is 64-bit. Many TVs and TV
+boxes are like this. To check one, run `adb shell getprop ro.product.cpu.abilist64`: if it prints nothing,
+Selkie can't be installed.
+
 ## Download
 
 - **Latest `main`:** the [`latest` prerelease](https://github.com/droidc-dev/Selkie/releases/tag/latest) is replaced on every push to `main` that passes CI (unit tests and the emulator E2E). Grab `selkie-latest.apk` from it, and `selkie-watch-latest.apk` for a paired Wear OS watch; no GitHub login needed. It is signed with the public MVP test key, for testing only.
