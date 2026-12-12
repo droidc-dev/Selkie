@@ -2,8 +2,11 @@ package io.github.keplersj.selkie.display
 
 import android.graphics.Rect
 import android.os.Build
+import android.os.SystemClock
 import android.text.InputType
 import android.text.TextUtils
+import android.view.KeyCharacterMap
+import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
@@ -38,7 +41,10 @@ object GuestTextInput {
     const val PURPOSE_DATETIME = 12
     const val PURPOSE_TERMINAL = 13
 
-    /** The focused guest field: its text around the cursor (null: not sent), content type and cursor. */
+    /**
+     * The focused guest field: its text around the cursor (null: not sent), content type and cursor.
+     * [enables] counts the guest's requests to enable it; each new one asks for the keyboard.
+     */
     data class State(
         val text: String? = null,
         val cursor: Int = 0,
@@ -46,6 +52,7 @@ object GuestTextInput {
         val hint: Int = 0,
         val purpose: Int = 0,
         val cursorRect: Rect? = null,
+        val enables: Int = 0,
     ) {
         val selStart get() = minOf(cursor, anchor).coerceIn(0, text?.length ?: 0)
         val selEnd get() = maxOf(cursor, anchor).coerceIn(0, text?.length ?: 0)
@@ -175,6 +182,16 @@ object GuestTextInput {
             delete(b, a)
         }
 
+        /**
+         * The guest enabled the field again (a tap on it): a new editing session with [s]. The
+         * composing text is committed first, as an Android text field does when its cursor moves;
+         * the guest keeps showing it until told otherwise, and the keyboard forgets it on restart.
+         */
+        fun restart(s: State) {
+            finishComposing()
+            state = s
+        }
+
         /** Ends the session (the guest field went away). */
         fun reset() {
             state = null
@@ -191,16 +208,35 @@ object GuestTextInput {
         }
     }
 
-    /** The keyboard's connection to the guest field. Key events (Enter, editor actions) go to the view. */
-    class Connection(view: View, private val session: Session) : BaseInputConnection(view, false) {
+    /**
+     * The keyboard's connection to the guest field. Key events (Enter, Backspace with nothing before
+     * the cursor) and editor actions, which [BaseInputConnection] sends as Enter, go to the view, which
+     * sends them as key presses.
+     */
+    open class Connection(view: View, private val session: Session) : BaseInputConnection(view, false) {
         override fun setComposingText(text: CharSequence, newCursorPosition: Int): Boolean {
             session.setComposing(text)
             return true
         }
 
         override fun commitText(text: CharSequence, newCursorPosition: Int): Boolean {
+            // Some keyboards commit a line break for Enter: send the key, so a single-line field
+            // activates (as it does for Gboard's key event) and a terminal gets Return.
+            if (text.toString() == "\n") {
+                session.finishComposing()
+                enter(KeyEvent.ACTION_DOWN)
+                enter(KeyEvent.ACTION_UP)
+                return true
+            }
             session.commit(text)
             return true
+        }
+
+        /** An Enter key event as a soft keyboard sends it (one that doesn't leave touch mode). */
+        private fun enter(action: Int) {
+            val now = SystemClock.uptimeMillis()
+            sendKeyEvent(KeyEvent(now, now, action, KeyEvent.KEYCODE_ENTER, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0,
+                KeyEvent.FLAG_SOFT_KEYBOARD or KeyEvent.FLAG_KEEP_TOUCH_MODE))
         }
 
         override fun finishComposingText(): Boolean {

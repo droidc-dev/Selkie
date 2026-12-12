@@ -315,6 +315,14 @@ and `deleteSurroundingText` as `delete_surrounding_text`. Each update ends with 
 is the number of commits the client has sent. `getTextBeforeCursor` and `getTextAfterCursor` answer
 from the guest's surrounding text, with the composing text placed at the cursor.
 
+The keyboard shows when a field is enabled and hides when none is. Every committed `enable` counts in
+`TextInputState.enables`, including one for a field that is already enabled. GTK sends that when the
+user taps a focused field, so a new count restarts input and shows the keyboard again after the user
+hid it. Enter, Backspace with nothing before the cursor, and editor actions (which
+`BaseInputConnection` sends as Enter) arrive as key events and go to the guest as key presses. A
+committed lone line break is sent as Enter as well. Version 2 of the protocol (`show_input_panel`,
+`hide_input_panel`, the submit action) is not served yet.
+
 Android counts UTF-16 code units, and the protocol counts UTF-8 bytes. The compositor converts
 delete lengths and cursor offsets using the surrounding text. After each update it applies the update
 to its copy of that text (`apply_update`): deletes around the selection, then the commit in place of

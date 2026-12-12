@@ -7,7 +7,9 @@
 //! and enabled (the most recently enabled one, if a client enables several) is the active one, and
 //! the sink hears its state whenever that changes, or `None` once none is active. Platform updates
 //! go to the active text input as `delete_surrounding_text`, `commit_string` and `preedit_string`,
-//! then `done` with the count of commits the client has sent.
+//! then `done` with the count of commits the client has sent. Every committed `enable`, including
+//! one for a text input that is already enabled, counts in [`TextInputState::enables`], so the
+//! platform can show its keyboard again.
 //!
 //! The protocol counts bytes of UTF-8 and the platform counts UTF-16 code units (Android); the
 //! conversion uses the surrounding text the client last committed, with the updates sent since
@@ -40,9 +42,14 @@ struct Ti {
     pending: Fields,
     current: Fields,
     commits: u32,
+    /// An `enable` came since the last `commit`.
+    enable_pending: bool,
     /// `set_surrounding_text` (or `enable`, which clears it) came since the last `commit`; without
     /// it, a commit keeps the current surrounding text, which may be [`apply_update`]'s prediction.
     surrounding_pending: bool,
+    /// Enables committed while entered. Each one asks for the keyboard: GTK enables again when an
+    /// already focused field is tapped.
+    enables: u32,
     /// The surface it was sent `enter` for.
     entered: Option<ObjectId>,
 }
@@ -195,6 +202,7 @@ impl State {
             hint: f.hint,
             purpose: f.purpose,
             cursor_rect,
+            enables: t.enables,
         }
     }
 
@@ -324,7 +332,9 @@ impl Dispatch<zwp_text_input_manager_v3::ZwpTextInputManagerV3, ()> for State {
                 pending: Fields::default(),
                 current: Fields::default(),
                 commits: 0,
+                enable_pending: false,
                 surrounding_pending: false,
+                enables: 0,
                 entered: None,
             });
             st.text_input_focus();
@@ -353,9 +363,13 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for State {
                     enabled: true,
                     ..Fields::default()
                 };
+                t.enable_pending = true;
                 t.surrounding_pending = true;
             }
-            Request::Disable => t.pending.enabled = false,
+            Request::Disable => {
+                t.pending.enabled = false;
+                t.enable_pending = false;
+            }
             Request::SetSurroundingText {
                 text,
                 cursor,
@@ -376,6 +390,7 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for State {
             } => t.pending.rect = Some([x, y, width, height]),
             Request::Commit => {
                 t.commits = t.commits.wrapping_add(1);
+                let enabling = std::mem::take(&mut t.enable_pending) && t.pending.enabled;
                 if !std::mem::take(&mut t.surrounding_pending) {
                     t.pending.surrounding = t.current.surrounding.clone();
                 }
@@ -383,7 +398,9 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for State {
                 if t.entered.is_none() {
                     return;
                 }
-                let enabling = t.pending.enabled && !t.current.enabled;
+                if enabling {
+                    t.enables = t.enables.wrapping_add(1);
+                }
                 t.current = t.pending.clone();
                 if enabling {
                     let t = st.text_inputs.inputs.remove(i);

@@ -19,5 +19,5 @@
 # The compositor calls TextInputListener.changed over JNI, by name.
 -keep interface io.github.keplersj.selkie.display.NativeCompositor$TextInputListener { *; }
 -keepclassmembers class * implements io.github.keplersj.selkie.display.NativeCompositor$TextInputListener {
-    void changed(boolean, java.lang.String, int, int, int, int, int[]);
+    void changed(boolean, java.lang.String, int, int, int, int, int[], int);
 }

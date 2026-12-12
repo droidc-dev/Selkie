@@ -44,9 +44,10 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
     private val imm = context.getSystemService(InputMethodManager::class.java)
     private val textSession = GuestTextInput.Session { u -> compositor()?.textInput(u) }
     private var listening: NativeCompositor? = null
-    private val textListener = NativeCompositor.TextInputListener { active, text, cursor, anchor, hint, purpose, rect ->
+    private val textListener = NativeCompositor.TextInputListener { active, text, cursor, anchor, hint, purpose, rect,
+            enables ->
         val s = if (!active) null else GuestTextInput.State(text, cursor, anchor, hint, purpose,
-            rect?.takeIf { it.size == 4 }?.let { Rect(it[0], it[1], it[0] + it[2], it[1] + it[3]) })
+            rect?.takeIf { it.size == 4 }?.let { Rect(it[0], it[1], it[0] + it[2], it[1] + it[3]) }, enables)
         post { textInputChanged(s) }
     }
 
@@ -101,9 +102,10 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
     }
 
     /**
-     * The focused guest field changed (null: none wants input). Shows the keyboard for a new field,
-     * unless the field is [GuestTextInput.State.blind] (the session bridge's, which stays enabled the
-     * whole session): that one waits for the keyboard button.
+     * The focused guest field changed (null: none wants input). Shows the keyboard for a new field and
+     * each time the guest enables it again (GTK does when a focused field is tapped, so the keyboard
+     * comes back after the user hid it), unless the field is [GuestTextInput.State.blind] (the session
+     * bridge's, which stays enabled the whole session): that one waits for the keyboard button.
      */
     internal fun textInputChanged(s: GuestTextInput.State?) {
         val prev = textSession.state
@@ -115,10 +117,12 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
             }
             return
         }
-        textSession.state = s
-        if (prev == null || GuestTextInput.inputType(prev) != GuestTextInput.inputType(s)) {
+        // A new enable starts a new editing session.
+        val enabled = prev == null || prev.enables != s.enables
+        if (prev != null && enabled) textSession.restart(s) else textSession.state = s
+        if (enabled || GuestTextInput.inputType(prev!!) != GuestTextInput.inputType(s)) {
             imm?.restartInput(this)
-            if (prev == null && !s.blind) {
+            if (enabled && !s.blind) {
                 requestFocus()
                 imm?.showSoftInput(this, 0)
             }
