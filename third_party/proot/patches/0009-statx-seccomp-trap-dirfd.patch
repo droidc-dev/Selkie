@@ -1,0 +1,33 @@
+Leave the dirfd of a statx(2) that seccomp trapped for the SIGSYS handler.
+
+On kernels that report the syscall-enter stop before running seccomp (4.9 on
+ARM), a statx that the app's filter answers with SIGSYS gets proot's
+syscall-exit handling, because no exit stop follows. On ARM the result
+register is the first argument's register, so it still held dirfd, and the
+exit handler wrote its own result (0) over it; the SIGSYS handler then read 0
+as dirfd, and statx(fd, "", AT_EMPTY_PATH) described file descriptor 0 and
+succeeded (Selkie #340). A positive value in the result register can only be
+that dirfd, as statx never returns one: skip the exit handling then.
+
+--- a/src/syscall/exit.c
++++ b/src/syscall/exit.c
+@@ -557,6 +557,19 @@
+ 	}
+ 
+ 	case PR_statx:
++		/* statx(2) returns 0 or -errno, never a positive value.  This is also
++		 * where a statx that a seccomp filter answered with SIGSYS ends up
++		 * on kernels that report the syscall-enter stop first (see
++		 * handle_seccomp_event): the call never ran, so there is no result,
++		 * and on ARM the result register is the first argument's register
++		 * and still holds dirfd.  Writing the result there would replace the
++		 * dirfd the SIGSYS handler is about to read with 0, and statx(fd,
++		 * "", AT_EMPTY_PATH) would then describe file descriptor 0.  A
++		 * positive value can only be that dirfd; leave the register alone
++		 * (a dirfd of 0 or a negative one, AT_FDCWD, is written back as it
++		 * was).  */
++		if ((int) syscall_result > 0)
++			goto end;
+ 		status = handle_statx_syscall(tracee, false);
+ 		break;
+ 

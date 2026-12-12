@@ -4,6 +4,8 @@
  * Android's seccomp policy for apps does on x86_64 (seen on the API 34
  * emulator), so proot's SIGSYS handling of them is tested on a host.
  * --statx-enosys also makes statx return ENOSYS to exercise its fallback.
+ * --statx-trap makes statx raise SIGSYS too, as the app policy does on some
+ * Android versions (Selkie #340), so proot's handler for it is tested.
  */
 #include <linux/audit.h>
 #include <linux/filter.h>
@@ -34,6 +36,10 @@ int main(int argc, char **argv)
 	struct sock_fprog prog = { sizeof(filter) / sizeof(filter[0]), filter };
 
 	if (argc > 1 && strcmp(argv[1], "--statx-enosys") == 0) {
+		argc--;
+		argv++;
+	} else if (argc > 1 && strcmp(argv[1], "--statx-trap") == 0) {
+		filter[2].k = SECCOMP_RET_TRAP;
 		argc--;
 		argv++;
 	} else {
