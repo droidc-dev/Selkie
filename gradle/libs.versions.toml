@@ -33,7 +33,7 @@ wearTiles = "1.5.0"
 protolayout = "1.3.0"
 wearRemoteInteractions = "1.1.0"
 concurrentFutures = "1.2.0"
-guava = "33.3.1-android"
+guava = "33.7.1-android"
 # Play services brings an old androidx.fragment; the Activity Result API in MainActivity needs 1.3 or later.
 fragment = "1.8.6"
 
