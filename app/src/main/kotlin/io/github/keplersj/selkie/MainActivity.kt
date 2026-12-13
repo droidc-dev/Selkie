@@ -50,6 +50,8 @@ import io.github.keplersj.selkie.service.SessionService
 import io.github.keplersj.selkie.ui.*
 import io.github.keplersj.selkie.usb.UsbBridge
 import io.github.keplersj.selkie.watch.WatchProtocol
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private val serviceState = mutableStateOf<SessionService?>(null)
@@ -146,6 +148,16 @@ class MainActivity : ComponentActivity() {
         var phantom by remember { mutableStateOf(check.check()) }
         var acknowledged by remember { mutableStateOf(prefs.getBoolean("phantom_ack", false)) }
         var screen by rememberSaveable { mutableStateOf("auto") }
+        var catalog by remember { mutableStateOf<List<TunedVariant>?>(null) }
+        val pickingImage = screen == "new" || screen == "change"
+        LaunchedEffect(pickingImage) {
+            if (pickingImage) {
+                val arch = Arch.of(Build.SUPPORTED_ABIS.toList())
+                val fresh = withContext(Dispatchers.IO) { PinnipedCatalog.fetch(arch) }
+                if (fresh != null) catalog = fresh
+            }
+        }
+        val tunedVariants = catalog ?: ImageCatalog.tuned
         // After a failed create, choosing another image keeps the name that was typed.
         var retryName by rememberSaveable { mutableStateOf<String?>(null) }
         var section by rememberSaveable { mutableStateOf(Section.Containers) }
@@ -352,20 +364,21 @@ class MainActivity : ComponentActivity() {
                         service.createContainer(name, ref, insecure)
                     }
                     if (tv) TvNewContainerScreen(existing, create, initialName = retryName, initialRef = newRef,
-                        inputs = inputs)
+                        inputs = inputs, variants = tunedVariants)
                     else NewContainerScreen(
                         existing = existing,
                         // The first container takes droidc's default name, which the user can still change.
                         initialName = retryName ?: if (existing.isEmpty()) EngineEnv.DEFAULT_CONTAINER else "",
                         initialRef = newRef,
                         onCreate = create,
-                        onClose = { screen = "auto"; retryName = null; newRef = null })
+                        onClose = { screen = "auto"; retryName = null; newRef = null },
+                        variants = tunedVariants)
                 }
                 screen == "change" -> {
                     BackHandler { screen = "auto" }
                     ChangeImageScreen(state.container, state.status?.current?.imageRef,
                         onChange = { ref, insecure -> screen = "auto"; service.switchTo(ref, insecure) },
-                        onBack = { screen = "auto" })
+                        onBack = { screen = "auto" }, variants = tunedVariants)
                 }
                 // Only the first read waits here; later container switches load inside Home, which keeps its place.
                 !state.statusLoaded && summaries(state).isEmpty() ->

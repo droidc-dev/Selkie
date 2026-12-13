@@ -3,6 +3,7 @@ package io.github.keplersj.selkie.ui
 import android.content.res.Configuration
 import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -14,12 +15,19 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -80,10 +88,11 @@ fun ImagePicker(
         }
         val ordered = ImageCatalog.orderedFor(device, variants)
         Grid(cols, ordered) { v ->
-            val selected = selection == ImageSelection.Tuned(v.name)
+            val tuned = selection as? ImageSelection.Tuned
+            val selected = tuned?.name == v.name
             PickerCard(
                 title = v.name, subtitle = v.summary, mono = false, selected = selected, enabled = v.ready,
-                onClick = { onSelect(ImageSelection.Tuned(v.name)) },
+                onClick = { if (!selected) onSelect(ImageSelection.Tuned(v.name)) },
                 chips = {
                     if (device in v.fits) StatusChip("Fits this device", tone = ChipTone.Ok)
                     StatusChip(v.forText)
@@ -91,6 +100,11 @@ fun ImagePicker(
                     else if (!v.signed) StatusChip("Unsigned", tone = ChipTone.Bad)
                 },
             )
+            if (selected) {
+                val existingTag = tuned.tag?.takeIf { v.refForTag(it) != null }
+                val choices = (v.tagChoices + listOfNotNull(existingTag)).distinct()
+                if (choices.size > 1) ImageTagPicker(choices, existingTag) { onSelect(ImageSelection.Tuned(v.name, it)) }
+            }
         }
 
         val featured = ImageCatalog.featuredFor(device, arch)
@@ -131,6 +145,26 @@ fun ImagePicker(
                         else "Any bootc image. Its signature is checked before anything is downloaded.")
                 },
             )
+        }
+    }
+}
+
+@Composable
+private fun ImageTagPicker(tags: List<String>, selectedTag: String?, onSelect: (String?) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val recommended = tags.first()
+    Box {
+        TextButton(onClick = { open = true }) { Text("Tag: ${selectedTag ?: recommended}") }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            for (tag in tags) {
+                DropdownMenuItem(
+                    text = { Text(if (tag == recommended) "$tag (recommended)" else tag, style = MonoStyle) },
+                    onClick = {
+                        open = false
+                        onSelect(tag.takeUnless { it == recommended })
+                    },
+                )
+            }
         }
     }
 }

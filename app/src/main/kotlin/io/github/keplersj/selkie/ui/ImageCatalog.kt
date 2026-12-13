@@ -33,8 +33,24 @@ data class TunedVariant(
     val signed: Boolean = false,
     /** No graphical session: it is used from a terminal. */
     val terminalOnly: Boolean = false,
+    /** Additional tags from the same verified catalog entry. */
+    val alternateTags: List<String> = emptyList(),
 ) {
     val ready: Boolean get() = ref != null
+
+    /** The recommended tag first, then the other verified choices. */
+    val tagChoices: List<String>
+        get() = ref?.let { listOf(it.substringAfterLast(':')) + alternateTags }.orEmpty()
+
+    fun refForTag(tag: String?): String? {
+        val recommended = ref ?: return null
+        if (tag == null) return recommended
+        val repo = recommended.substringBeforeLast(':')
+        val historical = tag == "45-${PinnipedOs.PLATFORM}" && alternateTags.isEmpty() &&
+            recommended.startsWith("${PinnipedOs.REGISTRY}/") &&
+            recommended.endsWith(":${PinnipedOs.BASE}-${PinnipedOs.PLATFORM}")
+        return if (tag in tagChoices || historical) "$repo:$tag" else null
+    }
 }
 
 /** The CPU architectures droidc runs on, by their OCI-ish names in droidc's `platform` output. */
@@ -83,7 +99,7 @@ object TunaOs {
 
 /** What the picker has chosen. */
 sealed interface ImageSelection {
-    data class Tuned(val name: String) : ImageSelection
+    data class Tuned(val name: String, val tag: String? = null) : ImageSelection
     data class Known(val id: String) : ImageSelection
     data object Custom : ImageSelection
 }
@@ -176,17 +192,15 @@ object ImageCatalog {
 
     /** Finds the catalog entry for the current alias or a previously offered release tag. */
     fun tunedForRef(ref: String, variants: List<TunedVariant> = tuned): TunedVariant? =
-        variants.firstOrNull { it.ref == ref } ?: variants.firstOrNull {
-            val current = it.ref
-            current != null && current.startsWith("${PinnipedOs.REGISTRY}/") &&
-                current.endsWith(":${PinnipedOs.BASE}-${PinnipedOs.PLATFORM}") &&
-                ref == current.substringBeforeLast(':') + ":45-${PinnipedOs.PLATFORM}"
-        }
+        variants.firstOrNull { it.ref == ref || it.refForTag(ref.substringAfterLast(':')) == ref }
 
     /** The selection that matches an image already in use, or a custom address. */
     fun selectionFor(ref: String?, device: DeviceClass, variants: List<TunedVariant> = tuned): ImageSelection {
         if (ref.isNullOrBlank()) return defaultSelection(device, variants)
-        tunedForRef(ref, variants)?.let { return ImageSelection.Tuned(it.name) }
+        tunedForRef(ref, variants)?.let { variant ->
+            val tag = if (variant.ref == ref) null else ref.substringAfterLast(':')
+            return ImageSelection.Tuned(variant.name, tag)
+        }
         listed.firstOrNull { it.ref == ref }?.let { return ImageSelection.Known(it.id) }
         return ImageSelection.Custom
     }
@@ -209,8 +223,9 @@ object ImageCatalog {
     data class Resolved(val title: String, val ref: String, val signed: Boolean)
 
     fun resolve(selection: ImageSelection, customRef: String, variants: List<TunedVariant> = tuned): Resolved? = when (selection) {
-        is ImageSelection.Tuned -> variants.firstOrNull { it.name == selection.name && it.ready }
-            ?.let { Resolved(it.name, it.ref!!, it.signed) }
+        is ImageSelection.Tuned -> variants.firstOrNull { it.name == selection.name }?.let { variant ->
+            variant.refForTag(selection.tag)?.let { Resolved(variant.name, it, variant.signed) }
+        }
         is ImageSelection.Known -> listed.firstOrNull { it.id == selection.id }
             ?.let { Resolved(it.title, it.ref, it.signed) }
         ImageSelection.Custom -> customRef.trim().takeIf { isPlausibleRef(it) }

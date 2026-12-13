@@ -69,7 +69,9 @@ class ImageCatalogTest {
             val image = name.lowercase()
             for (tag in listOf("fedora-droidc", "45-droidc")) {
                 val ref = "ghcr.io/pinniped-os/$image:$tag"
-                assertEquals(ImageSelection.Tuned(name), ImageCatalog.selectionFor(ref, DeviceClass.Phone))
+                val choice = ImageCatalog.selectionFor(ref, DeviceClass.Phone)
+                assertEquals(ImageSelection.Tuned(name, tag.takeIf { it == "45-droidc" }), choice)
+                assertEquals(ref, ImageCatalog.resolve(choice, "")?.ref)
                 assertEquals(name, imageTitle(ref))
                 assertEquals(name, imageTitle(ref, ImageCatalog.tuned))
             }

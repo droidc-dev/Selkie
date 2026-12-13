@@ -98,6 +98,7 @@ fun TvNewContainerScreen(
 ) {
     var chosenRef by rememberSaveable { mutableStateOf(initialRef) }
     var family by rememberSaveable { mutableStateOf<String?>(null) }
+    var chooseTagFor by rememberSaveable { mutableStateOf<String?>(null) }
     var typing by rememberSaveable { mutableStateOf(false) }
     val (tuned, other) = tvTunedRows(variants)
     val families = tvFamilies(ImageCatalog.featuredFor(DeviceClass.Tv, arch))
@@ -117,7 +118,7 @@ fun TvNewContainerScreen(
             for (v in tuned) {
                 TvImage(v.name, v.summary, Modifier.weight(1f).then(focus(v.name == start)),
                     enabled = v.ready, outlined = !v.ready,
-                    onClick = { v.ref?.let { chosenRef = it } }) {
+                    onClick = { if (v.alternateTags.isEmpty()) chosenRef = v.ref else chooseTagFor = v.name }) {
                     if (DeviceClass.Tv in v.fits) StatusChip("Fits this TV", tone = ChipTone.Ok)
                     if (!v.ready) PlannedChip("Coming later")
                     else {
@@ -155,6 +156,17 @@ fun TvNewContainerScreen(
         MutedText("Left and right move along a row, up and down between rows, Back closes.")
     }
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+
+    variants.firstOrNull { it.name == chooseTagFor }?.let { variant ->
+        TvDialog(title = "${variant.name} image tag", onDismiss = { chooseTagFor = null }) { focused ->
+            variant.tagChoices.forEachIndexed { i, tag ->
+                TvButton(if (i == 0) "$tag (recommended)" else tag, onClick = {
+                    chooseTagFor = null
+                    chosenRef = variant.refForTag(tag)
+                }, modifier = if (i == 0) Modifier.focusRequester(focused) else Modifier)
+            }
+        }
+    }
 
     families[family]?.let { images ->
         TvDialog(title = "$family variants", onDismiss = { family = null }) { focused ->
