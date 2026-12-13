@@ -87,12 +87,21 @@ fun ImagePicker(
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         val ordered = ImageCatalog.orderedFor(device, variants)
+        val tuned = selection as? ImageSelection.Tuned
+        val selectedVariant = ordered.firstOrNull { it.name == tuned?.name }
+        val unavailable = tuned != null && selectedVariant?.availableRef(tuned.ref) == null
+        if (unavailable) {
+            val tag = tuned.ref?.substringAfterLast(':')
+            val label = if (tag == null) tuned.name else "${tuned.name}: $tag"
+            val action = if (selectedVariant?.ready == true) "Select ${tuned.name} again to use its recommended tag."
+                else "Choose another image."
+            MutedText("$label is unavailable in this catalog. $action")
+        }
         Grid(cols, ordered) { v ->
-            val tuned = selection as? ImageSelection.Tuned
             val selected = tuned?.name == v.name
             PickerCard(
                 title = v.name, subtitle = v.summary, mono = false, selected = selected, enabled = v.ready,
-                onClick = { if (!selected) onSelect(ImageSelection.Tuned(v.name)) },
+                onClick = { if (!selected || unavailable || tuned.ref == null) onSelect(ImageSelection.Tuned(v.name, v.ref)) },
                 chips = {
                     if (device in v.fits) StatusChip("Fits this device", tone = ChipTone.Ok)
                     StatusChip(v.forText)
@@ -100,10 +109,14 @@ fun ImagePicker(
                     else if (!v.signed) StatusChip("Unsigned", tone = ChipTone.Bad)
                 },
             )
-            if (selected) {
-                val existingTag = tuned.tag?.takeIf { v.refForTag(it) != null }
+            if (selected && !unavailable) {
+                val existingTag = tuned.ref?.substringAfterLast(':')
                 val choices = (v.tagChoices + listOfNotNull(existingTag)).distinct()
-                if (choices.size > 1) ImageTagPicker(choices, existingTag) { onSelect(ImageSelection.Tuned(v.name, it)) }
+                if (choices.size > 1) {
+                    ImageTagPicker(choices, existingTag) { tag ->
+                        v.refForTag(tag)?.let { onSelect(ImageSelection.Tuned(v.name, it)) }
+                    }
+                }
             }
         }
 
@@ -150,7 +163,7 @@ fun ImagePicker(
 }
 
 @Composable
-private fun ImageTagPicker(tags: List<String>, selectedTag: String?, onSelect: (String?) -> Unit) {
+private fun ImageTagPicker(tags: List<String>, selectedTag: String?, onSelect: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val recommended = tags.first()
     Box {
@@ -161,7 +174,7 @@ private fun ImageTagPicker(tags: List<String>, selectedTag: String?, onSelect: (
                     text = { Text(if (tag == recommended) "$tag (recommended)" else tag, style = MonoStyle) },
                     onClick = {
                         open = false
-                        onSelect(tag.takeUnless { it == recommended })
+                        onSelect(tag)
                     },
                 )
             }

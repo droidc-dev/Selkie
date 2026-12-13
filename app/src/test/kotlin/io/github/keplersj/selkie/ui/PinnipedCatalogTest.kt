@@ -64,6 +64,7 @@ class PinnipedCatalogTest {
         assertEquals(listOf("Monk", "New TV"), verify(published, Arch.X86_64).filter { it.ready }.map { it.name })
         assertFalse(phone.first { it.name == "Harbor" }.ready)
         assertTrue(phone.first { it.name == "Monk" }.terminalOnly)
+        assertEquals("Pinniped OS Monk", phone.first { it.name == "Monk" }.summary)
     }
 
     @Test fun recommendedAliasAndExplicitTagsResolveWithoutChangingSignaturePolicy() {
@@ -75,10 +76,10 @@ class PinnipedCatalogTest {
         for (tag in monk.alternateTags) {
             val ref = "ghcr.io/pinniped-os/monk:$tag"
             val choice = ImageCatalog.selectionFor(ref, DeviceClass.Phone, variants)
-            assertEquals(ImageSelection.Tuned("Monk", tag), choice)
+            assertEquals(ImageSelection.Tuned("Monk", ref), choice)
             assertEquals(ImageCatalog.Resolved("Monk", ref, true), ImageCatalog.resolve(choice, "", variants))
         }
-        assertNull(ImageCatalog.resolve(ImageSelection.Tuned("Monk", "latest"), "", variants))
+        assertNull(ImageCatalog.resolve(ImageSelection.Tuned("Monk", "ghcr.io/pinniped-os/monk:latest"), "", variants))
         assertFalse(ImageCatalog.resolve(ImageSelection.Known("centos"), "", variants)!!.signed)
     }
 

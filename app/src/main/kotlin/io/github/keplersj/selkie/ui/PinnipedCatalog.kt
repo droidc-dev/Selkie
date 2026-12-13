@@ -94,7 +94,7 @@ internal object PinnipedCatalog {
 
     private fun toVariant(entries: List<Entry>, known: Map<String, TunedVariant>): TunedVariant {
         for (entry in entries) {
-            require(repository.matches(entry.repo) && tag.matches(entry.tag))
+            require(entry.repo.length <= 128 && repository.matches(entry.repo) && tag.matches(entry.tag))
             require(entry.ref == "${PinnipedOs.REGISTRY}/${entry.repo}:${entry.tag}")
             require(entry.digest?.let(digest::matches) == true)
             require(entry.aliases.size <= 32 && entry.aliases.all(tag::matches))
@@ -121,7 +121,7 @@ internal object PinnipedCatalog {
             ?: if (recommended.anyDevice) "Any device" else devices.joinToString { it.name }.ifBlank { "Other devices" }
         return TunedVariant(
             name = recommended.name,
-            summary = knownVariant?.summary ?: recommended.description,
+            summary = recommended.description,
             forText = forText,
             fits = devices,
             ref = "${PinnipedOs.REGISTRY}/${recommended.repo}:${tags.first()}",

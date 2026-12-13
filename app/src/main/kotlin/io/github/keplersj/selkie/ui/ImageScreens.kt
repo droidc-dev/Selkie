@@ -53,7 +53,7 @@ fun SelkieTopBar(title: String?, navIcon: ImageVector, navLabel: String, onNav: 
 private val SelectionSaver: Saver<ImageSelection?, String> = Saver(
     save = {
         when (it) {
-            is ImageSelection.Tuned -> "t:${it.name}" + (it.tag?.let { tag -> "\n$tag" } ?: "")
+            is ImageSelection.Tuned -> "t:${it.name}" + (it.ref?.let { ref -> "\n$ref" } ?: "")
             is ImageSelection.Known -> "k:${it.id}"
             ImageSelection.Custom -> "c"
             null -> null
@@ -62,8 +62,8 @@ private val SelectionSaver: Saver<ImageSelection?, String> = Saver(
     restore = {
         when {
             it.startsWith("t:") -> {
-                val nameAndTag = it.removePrefix("t:")
-                ImageSelection.Tuned(nameAndTag.substringBefore('\n'), nameAndTag.substringAfter('\n', "").ifEmpty { null })
+                val nameAndRef = it.removePrefix("t:")
+                ImageSelection.Tuned(nameAndRef.substringBefore('\n'), nameAndRef.substringAfter('\n', "").ifEmpty { null })
             }
             it.startsWith("k:") -> ImageSelection.Known(it.removePrefix("k:"))
             else -> ImageSelection.Custom
