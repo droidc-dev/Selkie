@@ -50,21 +50,31 @@ fun SelkieTopBar(title: String?, navIcon: ImageVector, navLabel: String, onNav: 
     }
 }
 
-private val SelectionSaver: Saver<ImageSelection, String> = Saver(
+private val SelectionSaver: Saver<ImageSelection?, String> = Saver(
     save = {
         when (it) {
-            is ImageSelection.Tuned -> "t:${it.name}"
+            is ImageSelection.Tuned -> "t:${it.name}" + (it.ref?.let { ref -> "\n$ref" } ?: "")
             is ImageSelection.Known -> "k:${it.id}"
             ImageSelection.Custom -> "c"
+            null -> null
         }
     },
     restore = {
         when {
-            it.startsWith("t:") -> ImageSelection.Tuned(it.removePrefix("t:"))
+            it.startsWith("t:") -> {
+                val nameAndRef = it.removePrefix("t:")
+                ImageSelection.Tuned(nameAndRef.substringBefore('\n'), nameAndRef.substringAfter('\n', "").ifEmpty { null })
+            }
             it.startsWith("k:") -> ImageSelection.Known(it.removePrefix("k:"))
             else -> ImageSelection.Custom
         }
     },
+)
+
+// Keep the exact reference the user confirmed, even if the catalog finishes loading while the dialog is open.
+private val ImageConfirmationSaver = Saver<ImageCatalog.Resolved?, List<String>>(
+    save = { image -> image?.let { listOf(it.title, it.ref, it.signed.toString()) } },
+    restore = { ImageCatalog.Resolved(it[0], it[1], it[2].toBoolean()) },
 )
 
 /** A centred column no wider than a readable line, on every width. */
@@ -124,9 +134,11 @@ fun NewContainerScreen(
     var name by rememberSaveable { mutableStateOf(fixedName ?: initialName) }
     val preselected = ImageCatalog.defaultSelection(device, variants)
     val initial = if (initialRef != null) ImageCatalog.selectionFor(initialRef, device, variants) else preselected
-    var selection by rememberSaveable(stateSaver = SelectionSaver) { mutableStateOf(initial) }
-    var custom by rememberSaveable { mutableStateOf(if (initial == ImageSelection.Custom) initialRef.orEmpty() else "") }
-    var confirmUnsigned by rememberSaveable { mutableStateOf(false) }
+    var selected by rememberSaveable(stateSaver = SelectionSaver) { mutableStateOf<ImageSelection?>(null) }
+    val selection = selected ?: initial
+    var editedCustom by rememberSaveable { mutableStateOf<String?>(null) }
+    val custom = editedCustom ?: if (initial == ImageSelection.Custom) initialRef.orEmpty() else ""
+    var pending by rememberSaveable(stateSaver = ImageConfirmationSaver) { mutableStateOf<ImageCatalog.Resolved?>(null) }
     val trimmed = name.trim()
     val problem = if (fixedName != null) null else containerNameProblem(trimmed, existing)
     val resolved = ImageCatalog.resolve(selection, custom, variants)
@@ -158,7 +170,7 @@ fun NewContainerScreen(
                     "own home folder. You can add more later.", style = MaterialTheme.typography.bodyLarge)
             }
 
-            ImagePicker(selection, { selection = it }, custom, { custom = it }, device = device, variants = variants)
+            ImagePicker(selection, { selected = it }, custom, { editedCustom = it }, device = device, variants = variants)
 
             if (initialRef == null && selection == preselected) PreselectNote(preselected, variants)
 
@@ -171,7 +183,9 @@ fun NewContainerScreen(
             }
 
             Button(
-                onClick = { if (resolved?.signed == false) confirmUnsigned = true else resolved?.let { onCreate(trimmed, it.ref, false) } },
+                onClick = {
+                    resolved?.let { if (!it.signed) pending = it else onCreate(trimmed, it.ref, false) }
+                },
                 enabled = canCreate,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp),
                 shape = MaterialTheme.shapes.extraLarge,
@@ -180,10 +194,10 @@ fun NewContainerScreen(
             }
         }
     }
-    if (confirmUnsigned && resolved != null) {
-        UnsignedDialog(resolved.title,
-            onConfirm = { confirmUnsigned = false; onCreate(trimmed, resolved.ref, true) },
-            onDismiss = { confirmUnsigned = false })
+    pending?.let { image ->
+        UnsignedDialog(image.title,
+            onConfirm = { pending = null; onCreate(trimmed, image.ref, true) },
+            onDismiss = { pending = null })
     }
 }
 
@@ -235,9 +249,11 @@ fun ChangeImageScreen(
     variants: List<TunedVariant> = ImageCatalog.tuned,
 ) {
     val initial = ImageCatalog.selectionFor(currentRef, device, variants)
-    var selection by rememberSaveable(stateSaver = SelectionSaver) { mutableStateOf(initial) }
-    var custom by rememberSaveable { mutableStateOf(if (initial == ImageSelection.Custom) currentRef.orEmpty() else "") }
-    var confirm by rememberSaveable { mutableStateOf(false) }
+    var selected by rememberSaveable(stateSaver = SelectionSaver) { mutableStateOf<ImageSelection?>(null) }
+    val selection = selected ?: initial
+    var editedCustom by rememberSaveable { mutableStateOf<String?>(null) }
+    val custom = editedCustom ?: if (initial == ImageSelection.Custom) currentRef.orEmpty() else ""
+    var pending by rememberSaveable(stateSaver = ImageConfirmationSaver) { mutableStateOf<ImageCatalog.Resolved?>(null) }
     val resolved = ImageCatalog.resolve(selection, custom, variants)
     val same = resolved?.ref == currentRef
 
@@ -260,10 +276,10 @@ fun ChangeImageScreen(
                 }
             }
 
-            ImagePicker(selection, { selection = it }, custom, { custom = it }, device = device, variants = variants)
+            ImagePicker(selection, { selected = it }, custom, { editedCustom = it }, device = device, variants = variants)
 
             Button(
-                onClick = { confirm = true },
+                onClick = { pending = resolved },
                 enabled = resolved != null && !same,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp),
                 shape = MaterialTheme.shapes.extraLarge,
@@ -275,18 +291,18 @@ fun ChangeImageScreen(
                 Modifier.padding(horizontal = 4.dp))
         }
     }
-    if (confirm && resolved != null) {
-        if (!resolved.signed) {
-            UnsignedDialog(resolved.title, onConfirm = { confirm = false; onChange(resolved.ref, true) },
-                onDismiss = { confirm = false })
+    pending?.let { image ->
+        if (!image.signed) {
+            UnsignedDialog(image.title, onConfirm = { pending = null; onChange(image.ref, true) },
+                onDismiss = { pending = null })
         } else {
             AlertDialog(
-                onDismissRequest = { confirm = false },
-                title = { Text("Change $container to ${resolved.title}?") },
+                onDismissRequest = { pending = null },
+                title = { Text("Change $container to ${image.title}?") },
                 text = { Text("Your files in /home and /var stay. Close open terminals first. You can go back to " +
                     "the version you have now.") },
-                confirmButton = { TextButton(onClick = { confirm = false; onChange(resolved.ref, false) }) { Text("Change image") } },
-                dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
+                confirmButton = { TextButton(onClick = { pending = null; onChange(image.ref, false) }) { Text("Change image") } },
+                dismissButton = { TextButton(onClick = { pending = null }) { Text("Cancel") } },
             )
         }
     }

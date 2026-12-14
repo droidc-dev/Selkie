@@ -69,7 +69,9 @@ class ImageCatalogTest {
             val image = name.lowercase()
             for (tag in listOf("fedora-droidc", "45-droidc")) {
                 val ref = "ghcr.io/pinniped-os/$image:$tag"
-                assertEquals(ImageSelection.Tuned(name), ImageCatalog.selectionFor(ref, DeviceClass.Phone))
+                val choice = ImageCatalog.selectionFor(ref, DeviceClass.Phone)
+                assertEquals(ImageSelection.Tuned(name, ref), choice)
+                assertEquals(ref, ImageCatalog.resolve(choice, "")?.ref)
                 assertEquals(name, imageTitle(ref))
                 assertEquals(name, imageTitle(ref, ImageCatalog.tuned))
             }
@@ -80,6 +82,20 @@ class ImageCatalogTest {
         }
         assertEquals(ImageSelection.Custom, ImageCatalog.selectionFor(
             "ghcr.io/pinniped-os/monk:45-droidc", DeviceClass.Phone, emptyList()))
+    }
+
+    @Test fun anUnavailableExplicitRefNeverResolvesToTheCurrentRecommendation() {
+        val formerlyOffered = ImageSelection.Tuned("Harbor", "ghcr.io/pinniped-os/harbor:47-droidc")
+        assertNull(ImageCatalog.resolve(formerlyOffered, ""))
+
+        val republished = ImageCatalog.tuned.first { it.name == "Harbor" }.copy(
+            ref = "ghcr.io/pinniped-os/renamed:fedora-droidc",
+            alternateTags = listOf("47-droidc"),
+        )
+        assertNull(ImageCatalog.resolve(formerlyOffered, "", listOf(republished)))
+
+        val recommended = ImageSelection.Tuned("Harbor", republished.ref)
+        assertEquals(republished.ref, ImageCatalog.resolve(recommended, "", listOf(republished))?.ref)
     }
 
     @Test fun centosIsMarkedUnsigned() {

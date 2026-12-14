@@ -22,6 +22,11 @@ License: MIT (see `LICENSE`). Bundled proot is GPL-2.0-or-later; see About in th
 
 See [docs/architecture.md](docs/architecture.md).
 
+The New Container and Change Image pickers use Pinniped OS's signed catalog for droidc-tuned
+images, with a built-in list when the catalog is unavailable or fails verification. For catalog
+images, choose the recommended floating tag or a listed release tag. droidc checks the selected
+image's signature separately before installing it.
+
 ## Download
 
 - **Latest `main`:** the [`latest` prerelease](https://github.com/droidc-dev/Selkie/releases/tag/latest) is replaced on every push to `main` that passes CI (unit tests and the emulator E2E). Grab `selkie-latest.apk` from it, and `selkie-watch-latest.apk` for a paired Wear OS watch; no GitHub login needed. It is signed with the public MVP test key, for testing only.

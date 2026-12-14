@@ -69,6 +69,10 @@ echo "== HomeDetailTest"
 timeout 300 adb shell am instrument -w -e class $PKG.HomeDetailTest $RUNNER | tee "$OUT/home-detail.txt"
 grep -q '^OK (' "$OUT/home-detail.txt" || { echo "home detail test failed"; rc=1; diag; }
 
+echo "== ImagePickerTest"
+timeout 300 adb shell am instrument -w -e class $PKG.ui.ImagePickerTest $RUNNER | tee "$OUT/image-picker.txt"
+grep -q '^OK (' "$OUT/image-picker.txt" || { echo "image picker test failed"; rc=1; diag; }
+
 echo "== DesktopControlsPhoneTest"
 timeout 300 adb shell am instrument -w -e class $PKG.DesktopControlsPhoneTest $RUNNER | tee "$OUT/desktop-controls.txt"
 grep -q '^OK (' "$OUT/desktop-controls.txt" || { echo "desktop controls test failed"; rc=1; diag; }
