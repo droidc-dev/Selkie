@@ -457,6 +457,11 @@ Every other `droidc adb ARGS` asks Selkie for Wireless debugging's current port 
 app shares. host-link runs with each container's services, for terminals as well as the desktop, so
 `droidc adb` works from a terminal alone. Selkie doesn't turn Wireless debugging on by itself.
 
+A host-link request (a message with an `id`) of a kind Selkie has no handler for gets one
+`{"kind":"reply","id":N,"ok":false,"error":"unsupported","message":"This Selkie can't answer KIND yet; update Selkie"}`,
+so a newer droidc's command fails at once with something the person can act on instead of waiting out its
+timeout. A message without an `id` is logged and dropped.
+
 ## USB devices (fastboot, adb)
 
 `usb/UsbBridge` hands the guest the USB devices the person allowed (droidc #100, its `docs/design/usb.md`), so

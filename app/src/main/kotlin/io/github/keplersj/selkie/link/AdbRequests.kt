@@ -30,8 +30,17 @@ object AdbRequests {
         when (m.kind) {
             "adb-pair" -> pair(context, container, id, send)
             "adb-port" -> port(context, id, send)
-            else -> android.util.Log.i(TAG, "host-link: skipped '${m.kind}'")
+            else -> unhandled(m)?.let(send) ?: android.util.Log.i(TAG, "host-link: skipped '${m.kind}'")
         }
+    }
+
+    /**
+     * The one `reply` for a request of a kind Selkie has no handler for, so the guest's command fails
+     * at once instead of waiting out its timeout; null for a message without an `id`, which isn't a request.
+     */
+    fun unhandled(m: GuestLinkMessage): String? {
+        val id = m.body["id"]?.jsonPrimitive?.longOrNull ?: return null
+        return refuse(id, "unsupported", "This Selkie can't answer ${m.kind} yet; update Selkie")
     }
 
     fun reply(id: Long, port: Int, code: String? = null): String = buildJsonObject {
@@ -39,8 +48,9 @@ object AdbRequests {
         code?.let { put("code", it) }
     }.toString()
 
-    fun refuse(id: Long, error: String): String = buildJsonObject {
+    fun refuse(id: Long, error: String, message: String? = null): String = buildJsonObject {
         put("kind", "reply"); put("id", id); put("ok", false); put("error", error)
+        message?.let { put("message", it) }
     }.toString()
 
     fun progress(id: Long, message: String): String = buildJsonObject {
