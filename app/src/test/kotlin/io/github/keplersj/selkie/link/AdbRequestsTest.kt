@@ -15,6 +15,18 @@ class AdbRequestsTest {
         assertEquals("""{"kind":"progress","id":9,"message":"tap"}""", AdbRequests.progress(9, "tap"))
     }
 
+    @Test fun aRequestWithoutAHandlerGetsOneUnsupportedReply() {
+        val m = GuestLinkMessage.parse("""{"kind":"usb-list","id":7}""")!!
+        assertEquals(
+            """{"kind":"reply","id":7,"ok":false,"error":"unsupported","message":"This Selkie can't answer usb-list yet; update Selkie"}""",
+            AdbRequests.unhandled(m))
+    }
+
+    @Test fun aMessageWithoutAnIdIsNotAnsweredOrReplied() {
+        assertNull(AdbRequests.unhandled(GuestLinkMessage.parse("""{"kind":"usb-list"}""")!!))
+        assertNull(AdbRequests.unhandled(GuestLinkMessage.parse("""{"kind":"usb-list","id":"x"}""")!!))
+    }
+
     @Test fun requestsParseWithTheirId() {
         val m = GuestLinkMessage.parse("""{"kind":"adb-pair","id":3}""")!!
         assertEquals("adb-pair", m.kind)
