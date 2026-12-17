@@ -117,10 +117,11 @@ data class EngineEnv(
 
     /**
      * Where Selkie's proot lists the system calls that fail (`PROOT_FAIL_LOG`, patch 0014), once this file is
-     * there: `adb shell run-as <package> touch files/proot-fail.log`, then start the container again. A debugging
-     * aid; nothing creates the file.
+     * there. It is in [gpuDir] so that a guest can turn the log on where the render server exists:
+     * `touch /run/selkie-gpu/proot-fail.log`, then start the container again. A debugging aid; nothing creates
+     * the file, and it grows until it is removed.
      */
-    val prootFailLog: File get() = File(filesDir, "proot-fail.log")
+    val prootFailLog: File get() = File(gpuDir, "proot-fail.log")
     val prootBin: File get() = File(nativeLibDir, "libproot.so")
     val prootLoader: File get() = File(nativeLibDir, "libproot-loader.so")
 
