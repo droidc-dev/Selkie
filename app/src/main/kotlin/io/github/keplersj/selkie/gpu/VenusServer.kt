@@ -2,6 +2,7 @@ package io.github.keplersj.selkie.gpu
 
 import android.util.Log
 import io.github.keplersj.selkie.engine.EngineEnv
+import java.io.File
 
 /**
  * Runs virglrenderer's vtest server, which carries the guest's Vulkan calls to the device's GPU driver:
@@ -75,6 +76,8 @@ class VenusServer(private val env: EngineEnv) {
             env.gpuDir.setReadable(true, true); env.gpuDir.setWritable(true, true); env.gpuDir.setExecutable(true, true)
             env.venusSocket.delete()
             if (env.venusLog.length() > MAX_LOG_BYTES) env.venusLog.delete()
+            // Says where this server's lines begin: the log is kept across starts.
+            env.venusLog.appendText("--- render server started ---\n")
         }
 
         /**
@@ -91,6 +94,9 @@ class VenusServer(private val env: EngineEnv) {
         fun environment(env: EngineEnv): Map<String, String> = mapOf(
             // Its build-time path is a Linux install prefix; this is where Android unpacked it.
             "RENDER_SERVER_EXEC_PATH" to env.venusRenderServer.path,
+            // An experiment's knob, read by patch 0003: a number in this file replaces the AHardwareBuffer usage
+            // flags that memory the guest maps is allocated with. The guest can write it (/run/selkie-gpu/ahb-usage).
+            "SELKIE_AHB_USAGE_FILE" to File(env.gpuDir, "ahb-usage").path,
             "PATH" to "/system/bin",
             "TMPDIR" to env.cacheDir.path,
             "HOME" to env.filesDir.path,
