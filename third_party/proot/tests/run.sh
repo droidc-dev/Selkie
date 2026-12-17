@@ -37,6 +37,9 @@
 #     Selkie does, is an input device to a program under proot in each mode
 #     (stat, ioctls, events, rumble, a forked child), and is no device without
 #     PROOT_EVDEV.
+# 11. tracer-pid: /proc/<pid>/status says "TracerPid: 0" for the processes of a
+#     proot, by every name of the file, in each mode, and --sysvipc gives a
+#     semaphore and a shared memory segment a parent and child both use.
 set -euo pipefail
 OUT=$(cd "${1:?usage: $0 <outdir> [rootfs]}" && pwd)
 ROOTFS=${2:-}
@@ -66,6 +69,9 @@ mkdir "$WORK/native"
 "$WORK/openat2-resolve" "$WORK/native" || rc=1
 "$CC" -O2 -Wall -Wextra -Werror -o "$WORK/android-seccomp" "$HERE/android-seccomp.c"
 
+echo "== tracer-pid (native)"
+"$CC" -static -O2 -Wall -Wextra -Werror -o "$WORK/tracer-pid" "$HERE/tracer-pid.c"
+"$WORK/tracer-pid" --sysvipc || rc=1
 echo "== proc-root (native)"
 "$CC" -static -O2 -Wall -Wextra -Werror -o "$WORK/proc-root" "$HERE/proc-root.c"
 "$WORK/proc-root" || rc=1
@@ -124,6 +130,10 @@ for mode in plain l2s l2s-dir android; do
   echo "== link2symlink stat (proot, $mode)"
   PROOT_L2S_DIR=$([[ $mode == l2s-dir ]] && echo "$WORK/l2s") \
     "${run[@]}" "${args[@]}" /link2symlink-stat /tmp/stat || rc=1
+  cp "$WORK/tracer-pid" "$R/"
+  echo "== tracer-pid (proot, $mode, --sysvipc)"
+  PROOT_L2S_DIR=$([[ $mode == l2s-dir ]] && echo "$WORK/l2s") \
+    "${run[@]}" "${args[@]}" --sysvipc /tracer-pid --proot --sysvipc || rc=1
   cp "$WORK/new-mount-api" "$R/"
   echo "== new-mount-api (proot, $mode)"
   PROOT_L2S_DIR=$([[ $mode == l2s-dir ]] && echo "$WORK/l2s") \
