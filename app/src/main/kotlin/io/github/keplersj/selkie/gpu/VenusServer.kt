@@ -65,7 +65,7 @@ class VenusServer(private val env: EngineEnv) {
         private const val QUICK_EXIT_NS = 10_000_000_000L
         private const val MAX_QUICK_EXITS = 3
         private const val RESTART_DELAY_MS = 1_000L
-        /** The log starts again past this, so a session that logs every frame cannot fill the cache. */
+        /** The log starts again past this, so a session that logs every frame cannot fill the storage. */
         const val MAX_LOG_BYTES = 1L shl 20
 
         /** What has to be there before the server starts: its directory, no socket of a server that died. */

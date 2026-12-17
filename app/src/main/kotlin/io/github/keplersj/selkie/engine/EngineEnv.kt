@@ -105,12 +105,15 @@ data class EngineEnv(
     /** The process the vtest server starts for each guest Vulkan client; it is the one that calls the GPU driver. */
     val venusRenderServer: File get() = File(nativeLibDir, "libvirgl_render_server.so")
     val hasVenus: Boolean get() = venusTestServer.isFile && venusRenderServer.isFile
-    /** Holds [venusSocket]; bound at the guest's [VENUS_GUEST_DIR] (every container). */
+    /** Holds [venusSocket] and [venusLog]; bound at the guest's [VENUS_GUEST_DIR] (every container). */
     val gpuDir: File get() = File(filesDir, "gpu")
     /** Where the vtest server listens. A file, as the guest's Mesa takes a path (`VTEST_SOCKET_NAME`). */
     val venusSocket: File get() = File(gpuDir, VENUS_SOCKET_NAME)
-    /** Output of the vtest server and its render processes. */
-    val venusLog: File get() = File(cacheDir, "venus.log")
+    /**
+     * Output of the vtest server and its render processes. Next to the socket, so the guest can read why
+     * its Vulkan failed (`/run/selkie-gpu/venus.log`): what it says is about the guest's own calls.
+     */
+    val venusLog: File get() = File(gpuDir, "venus.log")
     val prootBin: File get() = File(nativeLibDir, "libproot.so")
     val prootLoader: File get() = File(nativeLibDir, "libproot-loader.so")
 

@@ -1,4 +1,4 @@
-From e38e79fc08a726e9085e80d3dd02ddf86d09f710 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: selkie <selkie@invalid>
 Date: Thu, 17 Dec 2026 05:07:10 +0000
 Subject: [PATCH] venus: back host-visible memory with AHardwareBuffers on
@@ -20,11 +20,11 @@ Android emulator's) are left without mappable memory, with a log line.
  meson.build                     |   7 +-
  src/venus/vkr_device.c          |  19 +++
  src/venus/vkr_device.h          |   5 +
- src/venus/vkr_device_memory.c   | 225 +++++++++++++++++++++++++++++++-
+ src/venus/vkr_device_memory.c   | 247 +++++++++++++++++++++++++++++++-
  src/venus/vkr_device_memory.h   |   3 +
- src/venus/vkr_physical_device.c |  29 ++++
+ src/venus/vkr_physical_device.c |  30 ++++
  src/venus/vkr_physical_device.h |   6 +
- 7 files changed, 292 insertions(+), 2 deletions(-)
+ 7 files changed, 315 insertions(+), 2 deletions(-)
 
 diff --git a/meson.build b/meson.build
 index 69c1bb8..9d73713 100644
@@ -105,10 +105,10 @@ index 189df6f..2d1e870 100644
  
     mtx_t free_sync_mutex;
 diff --git a/src/venus/vkr_device_memory.c b/src/venus/vkr_device_memory.c
-index ffe621b..b32933e 100644
+index ffe621b..7a5e7fa 100644
 --- a/src/venus/vkr_device_memory.c
 +++ b/src/venus/vkr_device_memory.c
-@@ -227,6 +227,191 @@ vkr_gbm_get_fd_info_from_allocation_info(UNUSED struct vkr_physical_device *phys
+@@ -227,6 +227,213 @@ vkr_gbm_get_fd_info_from_allocation_info(UNUSED struct vkr_physical_device *phys
  
  #endif /* ENABLE_GBM_ALLOCATION */
  
@@ -179,6 +179,8 @@ index ffe621b..b32933e 100644
 +      goto out;
 +   }
 +
++   int first = -1;
++   unsigned total = 0;
 +   for (struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg); cmsg; cmsg = CMSG_NXTHDR(&msg, cmsg)) {
 +      if (cmsg->cmsg_level != SOL_SOCKET || cmsg->cmsg_type != SCM_RIGHTS)
 +         continue;
@@ -186,18 +188,31 @@ index ffe621b..b32933e 100644
 +      for (size_t i = 0; i < count; i++) {
 +         int candidate;
 +         memcpy(&candidate, CMSG_DATA(cmsg) + i * sizeof(int), sizeof(int));
++         total++;
 +         /* the buffer itself is the first fd big enough; some allocators
 +          * send a small metadata fd as well
 +          */
 +         const off_t size = lseek(candidate, 0, SEEK_END);
-+         if (fd < 0 && size >= 0 && (uint64_t)size >= min_size)
++         if (fd < 0 && size >= 0 && (uint64_t)size >= min_size) {
 +            fd = candidate;
-+         else
++         } else if (first < 0 && fd < 0) {
++            /* kept in case no fd says how big it is */
++            first = candidate;
++         } else {
 +            close(candidate);
++         }
 +      }
 +   }
++   if (fd < 0 && first >= 0 && total == 1) {
++      /* a handle with one fd: that is the buffer, whatever lseek says */
++      fd = first;
++      first = -1;
++   }
++   if (first >= 0)
++      close(first);
 +   if (fd < 0)
-+      vkr_log("AHardwareBuffer handle has no fd of %" PRIu64 " bytes", min_size);
++      vkr_log("AHardwareBuffer handle has no fd of %" PRIu64 " bytes among its %u%s", min_size,
++              total, (msg.msg_flags & MSG_CTRUNC) ? " (more were cut off)" : "");
 +
 +out:
 +   close(socks[0]);
@@ -259,6 +274,13 @@ index ffe621b..b32933e 100644
 +   /* an import's size is the buffer's, not the caller's */
 +   alloc_info->allocationSize = props.allocationSize;
 +
++   if (props.allocationSize < alloc_info->allocationSize) {
++      vkr_log("a %u byte AHardwareBuffer imports as only %" PRIu64 " bytes", desc.width,
++              (uint64_t)props.allocationSize);
++      AHardwareBuffer_release(ahb);
++      return VK_ERROR_OUT_OF_DEVICE_MEMORY;
++   }
++
 +   *out_ahb = ahb;
 +   *out_import_info = (struct vkr_import_ahb_info){
 +      .sType = VKR_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO,
@@ -300,7 +322,7 @@ index ffe621b..b32933e 100644
  static void
  vkr_dispatch_vkAllocateMemory(struct vn_dispatch_context *dispatch,
                                struct vn_command_vkAllocateMemory *args)
-@@ -280,8 +465,32 @@ vkr_dispatch_vkAllocateMemory(struct vn_dispatch_context *dispatch,
+@@ -280,8 +487,32 @@ vkr_dispatch_vkAllocateMemory(struct vn_dispatch_context *dispatch,
     uint32_t valid_fd_types = 0;
     int udmabuf_fd = -1;
     void *gbm_bo = NULL;
@@ -334,7 +356,7 @@ index ffe621b..b32933e 100644
        /* An implementation can support dma_buf import along with opaque fd export/import.
         * If the client driver is using external memory and requesting dma_buf, without
         * dma_buf fd export support, we must use gbm bo import path instead of forcing
-@@ -371,6 +580,11 @@ vkr_dispatch_vkAllocateMemory(struct vn_dispatch_context *dispatch,
+@@ -371,6 +602,11 @@ vkr_dispatch_vkAllocateMemory(struct vn_dispatch_context *dispatch,
           close(local_import_info.fd);
        if (gbm_bo)
           vkr_gbm_bo_destroy(gbm_bo);
@@ -346,7 +368,7 @@ index ffe621b..b32933e 100644
        return;
     }
  
-@@ -380,6 +594,7 @@ vkr_dispatch_vkAllocateMemory(struct vn_dispatch_context *dispatch,
+@@ -380,6 +616,7 @@ vkr_dispatch_vkAllocateMemory(struct vn_dispatch_context *dispatch,
     mem->valid_fd_types = valid_fd_types;
     mem->udmabuf_fd = udmabuf_fd;
     mem->gbm_bo = gbm_bo;
@@ -354,7 +376,7 @@ index ffe621b..b32933e 100644
     mem->allocation_size = alloc_info->allocationSize;
     mem->memory_type_index = mem_type_index;
  }
-@@ -492,6 +707,8 @@ vkr_device_memory_release(struct vkr_device_memory *mem)
+@@ -492,6 +729,8 @@ vkr_device_memory_release(struct vkr_device_memory *mem)
        vkr_gbm_bo_destroy(mem->gbm_bo);
     if (mem->udmabuf_fd >= 0)
        close(mem->udmabuf_fd);
@@ -363,7 +385,7 @@ index ffe621b..b32933e 100644
  }
  
  bool
-@@ -568,6 +785,12 @@ vkr_device_memory_export_blob(struct vkr_device_memory *mem,
+@@ -568,6 +807,12 @@ vkr_device_memory_export_blob(struct vkr_device_memory *mem,
           vkr_log("mem udmabuf fd dup failed (%s)", strerror(errno));
           return false;
        }
@@ -391,10 +413,10 @@ index 6e4e12e..b63c488 100644
     uint32_t memory_type_index;
  
 diff --git a/src/venus/vkr_physical_device.c b/src/venus/vkr_physical_device.c
-index e2c3baa..40d68be 100644
+index e2c3baa..408618f 100644
 --- a/src/venus/vkr_physical_device.c
 +++ b/src/venus/vkr_physical_device.c
-@@ -240,6 +240,30 @@ vkr_physical_device_init_memory_properties(struct vkr_physical_device *physical_
+@@ -240,6 +240,31 @@ vkr_physical_device_init_memory_properties(struct vkr_physical_device *physical_
        else
           vkr_log("missing VK_EXT_external_memory_dma_buf for udmabuf import!");
     }
@@ -413,6 +435,7 @@ index e2c3baa..40d68be 100644
 +      if (props.externalMemoryProperties.externalMemoryFeatures &
 +          VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT) {
 +         physical_dev->use_ahb_import = true;
++         vkr_log("host-visible memory is backed by AHardwareBuffers");
 +         physical_dev->is_dma_buf_fd_export_supported = false;
 +         physical_dev->is_opaque_fd_export_supported = false;
 +      } else {
@@ -425,7 +448,7 @@ index e2c3baa..40d68be 100644
  }
  
  static void
-@@ -275,6 +299,11 @@ vkr_physical_device_init_extensions(struct vkr_physical_device *physical_dev)
+@@ -275,6 +300,11 @@ vkr_physical_device_init_extensions(struct vkr_physical_device *physical_dev)
           physical_dev->EXT_external_memory_dma_buf = true;
        else if (!strcmp(props->extensionName, "VK_KHR_external_fence_fd"))
           physical_dev->KHR_external_fence_fd = true;

@@ -523,7 +523,7 @@ and Selkie runs the other end, virglrenderer's vtest server (`third_party/virglr
 
 - The server listens on `files/gpu/vtest.sock`, bound at every container's `/run/selkie-gpu`; the guest gets the
   path as `SELKIE_VENUS_SOCKET` and nothing else. Each guest Vulkan client gets its own render process. Its output
-  is `cache/venus.log`.
+  is `files/gpu/venus.log`, which the guest reads as `/run/selkie-gpu/venus.log`.
 - A program uses it when started with `VN_DEBUG=vtest`, `VTEST_SOCKET_NAME=$SELKIE_VENUS_SOCKET` and Mesa's virtio
   driver as its only Vulkan driver (`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/virtio_icd.<arch>.json`). The image
   needs a Mesa built with Venus (Fedora's and Ubuntu's are).
