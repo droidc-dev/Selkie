@@ -22,7 +22,7 @@ class ProotCommandBuilderTest {
         val inv = b.interactiveShell()
         assertEquals(listOf(
             "/system/bin/sh", "-c", "umask 022; exec \"\$@\"", "sh",
-            "/lib/libproot.so", "--kill-on-exit", "--link2symlink", "-i", "10234:10234",
+            "/lib/libproot.so", "--kill-on-exit", "--link2symlink", "--sysvipc", "-i", "10234:10234",
             "-r", "/files/droidc/current/rootfs", "-w", "/root",
             "-b", "/files/guest/dev:/dev",
             "-b", "/dev/null:/dev/null", "-b", "/dev/zero:/dev/zero",

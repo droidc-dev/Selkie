@@ -42,6 +42,9 @@ class ProotCommandBuilder(
         add(env.prootBin.path)
         add("--kill-on-exit")
         add("--link2symlink")
+        // Android's kernel has no System V IPC (semget, shmget, msgget give ENOSYS); proot plays it for the
+        // processes of one proot. Steam's client stops on an assertion without it.
+        add("--sysvipc")
         if (rootMode) add("-0") else { add("-i"); add("${env.uid}:${env.gid}") }
         add("-r"); add(spec.rootfs)
         add("-w"); add(spec.cwd)
