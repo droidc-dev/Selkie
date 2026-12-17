@@ -41,8 +41,7 @@ execute files from; they are executables. Built with `-Dvenus=true -Dvulkan-dloa
 |-------|-----|
 | `0001` | Builds with the NDK outside an Android source tree (`<android/log.h>` and the system-property calls the NDK has; links `liblog`), and the render server's log also goes to stderr, which is where Selkie collects it. |
 | `0002` | Destroying a device locked a mutex it had just destroyed. glibc lets that pass; Android's libc aborts the process ("pthread_mutex_lock called on a destroyed mutex"), so every guest program that destroyed a `VkDevice` took its render process down. A bug upstream too. |
-| `0003` | Memory the guest maps. Venus gives the guest a file descriptor for each host-visible `VkDeviceMemory` and the guest maps it; on Linux the descriptor comes from `VK_KHR_external_memory_fd` (a dma-buf or an opaque fd the driver exports). Android's drivers do not have that extension. They have `VK_ANDROID_external_memory_android_hardware_buffer`, so the patch allocates a `BLOB` AHardwareBuffer of the size asked, imports it as the memory, and exports the buffer's own dma-buf (taken from the handle AHardwareBuffer sends over a socket, the one public way to it). Used only when the driver says it imports AHardwareBuffers as buffer memory. The import uses the memory type the driver names for the buffer, which need not be the one the client asked for: Mali has one type for AHardwareBuffers and does not call it host-visible, and the client maps the buffer's fd, never through Vulkan. |
-| `0004` | An experiment, off unless turned on. On the Tab S11 the guest's mapping of such a buffer is CPU-cached and nothing syncs it with the GPU: a GPU write to memory the CPU has touched is seen only in part. With a `1` in the file `SELKIE_VENUS_SYNC_FILE` names (the guest's `/run/selkie-gpu/cache-sync`), the renderer cleans and invalidates the cache lines of every exported buffer before each submit and after each successful wait. Patch `0003` has the other knob for the same problem: a number in `SELKIE_AHB_USAGE_FILE` (`/run/selkie-gpu/ahb-usage`) replaces the buffers' usage flags, since some allocators map a buffer uncached when it is not asked for CPU reads. Whichever works becomes the default and the knobs go. |
+| `0003` | Memory the guest maps. Venus gives the guest a file descriptor for each host-visible `VkDeviceMemory` and the guest maps it; on Linux the descriptor comes from `VK_KHR_external_memory_fd` (a dma-buf or an opaque fd the driver exports). Android's drivers do not have that extension. They have `VK_ANDROID_external_memory_android_hardware_buffer`, so the patch allocates a `BLOB` AHardwareBuffer of the size asked, imports it as the memory, and exports the buffer's own dma-buf (taken from the handle AHardwareBuffer sends over a socket, the one public way to it). Used only when the driver says it imports AHardwareBuffers as buffer memory. The import uses the memory type the driver names for the buffer, which need not be the one the client asked for: Mali has one type for AHardwareBuffers and does not call it host-visible, and the client maps the buffer's fd, never through Vulkan. The buffers are asked for without frequent CPU reads: asked with them, that tablet's allocator maps them CPU-cached and the guest sees GPU writes only in part; without, the mapping is uncached, reads cost several times more (0.6 to 1.4 ms per MiB against 0.15), and CPU and GPU always agree. A number in the file `SELKIE_AHB_USAGE_FILE` names (the guest's `/run/selkie-gpu/ahb-usage`) replaces the flags, for a device that decides differently. |
 
 ## What has run
 
@@ -56,11 +55,11 @@ execute files from; they are executables. Built with `-Dvenus=true -Dvulkan-dloa
   `Virtio-GPU Venus (SwiftShader ...)`, and `vkmem --no-map` passes, so the server, its worker processes and
   the command stream work inside an app's sandbox. The emulator's Vulkan driver does not import AHardwareBuffers
   as buffer memory, so patch 0003's path cannot run there.
-- On a Galaxy Tab S11 (Mali-G925, Android 16), from a guest under Selkie: the device is listed as
-  `Virtio-GPU Venus (Mali-G925-Immortalis MC12)` and created. Mapping memory failed in the first build that
-  ran there, because Mali imports an AHardwareBuffer only as its memory type 1 and the guest asks for type 0;
-  the patch now imports under the driver's type. Whether a map then works on that tablet is recorded in
-  `docs/architecture.md` once someone has seen it.
+- On a Galaxy Tab S11 (Mali-G925, Android 16), from a guest under Selkie with a probe written for it: the device is
+  listed as `Virtio-GPU Venus (Mali-G925-Immortalis MC12)` and created; host-visible memory is allocated, mapped,
+  written and read back; a buffer is bound to it; and GPU fills and copies between two mapped buffers read back
+  whole, in both directions and repeatedly. Two defects were found and fixed on the way (the memory type, and
+  the cached mapping; see patch `0003`). No program that draws has run there yet.
 
 ## Not there
 

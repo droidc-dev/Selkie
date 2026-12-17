@@ -18,13 +18,13 @@ unmappable. Drivers that only import AHardwareBuffers for images (the
 Android emulator's) are left without mappable memory, with a log line.
 ---
  meson.build                     |   7 +-
- src/venus/vkr_device.c          |  19 +++
+ src/venus/vkr_device.c          |  19 ++
  src/venus/vkr_device.h          |   5 +
- src/venus/vkr_device_memory.c   | 292 +++++++++++++++++++++++++++++++-
+ src/venus/vkr_device_memory.c   | 297 +++++++++++++++++++++++++++++++-
  src/venus/vkr_device_memory.h   |   3 +
  src/venus/vkr_physical_device.c |  30 ++++
  src/venus/vkr_physical_device.h |   6 +
- 7 files changed, 360 insertions(+), 2 deletions(-)
+ 7 files changed, 365 insertions(+), 2 deletions(-)
 
 diff --git a/meson.build b/meson.build
 index 69c1bb8..9d73713 100644
@@ -105,10 +105,10 @@ index 189df6f..2d1e870 100644
  
     mtx_t free_sync_mutex;
 diff --git a/src/venus/vkr_device_memory.c b/src/venus/vkr_device_memory.c
-index ffe621b..ee9d525 100644
+index ffe621b..f9ceffa 100644
 --- a/src/venus/vkr_device_memory.c
 +++ b/src/venus/vkr_device_memory.c
-@@ -227,6 +227,258 @@ vkr_gbm_get_fd_info_from_allocation_info(UNUSED struct vkr_physical_device *phys
+@@ -227,6 +227,263 @@ vkr_gbm_get_fd_info_from_allocation_info(UNUSED struct vkr_physical_device *phys
  
  #endif /* ENABLE_GBM_ALLOCATION */
  
@@ -220,16 +220,21 @@ index ffe621b..ee9d525 100644
 +   return fd;
 +}
 +
-+/* What the buffer is asked for decides how the allocator lets a CPU map it,
-+ * and so whether the client's mapping and the GPU agree about its bytes. The
-+ * file named by SELKIE_AHB_USAGE_FILE, when it holds a number, replaces the
-+ * default: read at every allocation, so the flags can be tried on a device
-+ * without a new build.
++/* What the buffer is asked for decides how the allocator lets a CPU map it.
++ * Asked for frequent CPU reads, a Mali/MediaTek tablet's allocator gives a
++ * cached mapping that nothing keeps in step with the GPU: a GPU write to a
++ * line the CPU has touched is not seen. Without CPU_READ_OFTEN the mapping is
++ * uncached, which is what a desktop driver gives Vulkan too: reads cost
++ * several times more, and the client and the GPU always agree.
++ *
++ * The file named by SELKIE_AHB_USAGE_FILE, when it holds a number, replaces
++ * the flags (read at every allocation), for a device whose allocator decides
++ * differently.
 + */
 +static uint64_t
 +vkr_ahb_usage(void)
 +{
-+   uint64_t usage = AHARDWAREBUFFER_USAGE_GPU_DATA_BUFFER | AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN |
++   uint64_t usage = AHARDWAREBUFFER_USAGE_GPU_DATA_BUFFER | AHARDWAREBUFFER_USAGE_CPU_READ_RARELY |
 +                    AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN;
 +   static uint64_t logged = UINT64_MAX;
 +
@@ -367,7 +372,7 @@ index ffe621b..ee9d525 100644
  static void
  vkr_dispatch_vkAllocateMemory(struct vn_dispatch_context *dispatch,
                                struct vn_command_vkAllocateMemory *args)
-@@ -280,8 +532,32 @@ vkr_dispatch_vkAllocateMemory(struct vn_dispatch_context *dispatch,
+@@ -280,8 +537,32 @@ vkr_dispatch_vkAllocateMemory(struct vn_dispatch_context *dispatch,
     uint32_t valid_fd_types = 0;
     int udmabuf_fd = -1;
     void *gbm_bo = NULL;
@@ -401,7 +406,7 @@ index ffe621b..ee9d525 100644
        /* An implementation can support dma_buf import along with opaque fd export/import.
         * If the client driver is using external memory and requesting dma_buf, without
         * dma_buf fd export support, we must use gbm bo import path instead of forcing
-@@ -371,6 +647,11 @@ vkr_dispatch_vkAllocateMemory(struct vn_dispatch_context *dispatch,
+@@ -371,6 +652,11 @@ vkr_dispatch_vkAllocateMemory(struct vn_dispatch_context *dispatch,
           close(local_import_info.fd);
        if (gbm_bo)
           vkr_gbm_bo_destroy(gbm_bo);
@@ -413,7 +418,7 @@ index ffe621b..ee9d525 100644
        return;
     }
  
-@@ -380,6 +661,7 @@ vkr_dispatch_vkAllocateMemory(struct vn_dispatch_context *dispatch,
+@@ -380,6 +666,7 @@ vkr_dispatch_vkAllocateMemory(struct vn_dispatch_context *dispatch,
     mem->valid_fd_types = valid_fd_types;
     mem->udmabuf_fd = udmabuf_fd;
     mem->gbm_bo = gbm_bo;
@@ -421,7 +426,7 @@ index ffe621b..ee9d525 100644
     mem->allocation_size = alloc_info->allocationSize;
     mem->memory_type_index = mem_type_index;
  }
-@@ -492,6 +774,8 @@ vkr_device_memory_release(struct vkr_device_memory *mem)
+@@ -492,6 +779,8 @@ vkr_device_memory_release(struct vkr_device_memory *mem)
        vkr_gbm_bo_destroy(mem->gbm_bo);
     if (mem->udmabuf_fd >= 0)
        close(mem->udmabuf_fd);
@@ -430,7 +435,7 @@ index ffe621b..ee9d525 100644
  }
  
  bool
-@@ -568,6 +852,12 @@ vkr_device_memory_export_blob(struct vkr_device_memory *mem,
+@@ -568,6 +857,12 @@ vkr_device_memory_export_blob(struct vkr_device_memory *mem,
           vkr_log("mem udmabuf fd dup failed (%s)", strerror(errno));
           return false;
        }

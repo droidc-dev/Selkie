@@ -94,12 +94,10 @@ class VenusServer(private val env: EngineEnv) {
         fun environment(env: EngineEnv): Map<String, String> = mapOf(
             // Its build-time path is a Linux install prefix; this is where Android unpacked it.
             "RENDER_SERVER_EXEC_PATH" to env.venusRenderServer.path,
-            // An experiment's knob, read by patch 0003: a number in this file replaces the AHardwareBuffer usage
-            // flags that memory the guest maps is allocated with. The guest can write it (/run/selkie-gpu/ahb-usage).
+            // For a device whose allocator maps buffers differently from the one this was found on (patch 0003): a
+            // number in this file replaces the AHardwareBuffer usage flags of memory the guest maps. The guest can
+            // write it (/run/selkie-gpu/ahb-usage).
             "SELKIE_AHB_USAGE_FILE" to File(env.gpuDir, "ahb-usage").path,
-            // The other knob, patch 0004: a "1" in this file has the renderer sync CPU caches with the GPU around
-            // each submit and wait (/run/selkie-gpu/cache-sync in the guest).
-            "SELKIE_VENUS_SYNC_FILE" to File(env.gpuDir, "cache-sync").path,
             "PATH" to "/system/bin",
             "TMPDIR" to env.cacheDir.path,
             "HOME" to env.filesDir.path,

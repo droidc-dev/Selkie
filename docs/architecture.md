@@ -543,9 +543,10 @@ What has run, and what has not:
   `vkcube` through gamescope into Selkie's compositor (headless build), about 55 frames a second at 1280x800.
 - On the Android emulator (SELinux enforcing): the server the app starts serves a guest program run under the
   app's proot as the app's user (device listed, GPU work submitted and waited for).
-- Not on any device, and not at all: the path that lets the guest map GPU memory on Android (AHardwareBuffers, patch
-  `0003`), which every real program needs and the emulator's driver cannot exercise; FEX with x86 games; Steam.
-  Treat a session that uses it as an experiment until someone has seen it draw on a phone or tablet.
+- On a Galaxy Tab S11 (Mali-G925): the guest's Venus device is the tablet's GPU, memory the guest maps works
+  (allocate, map, bind, GPU fill and copy read back whole), after two fixes found there.
+- Not yet anywhere: a program that draws on a device's GPU; FEX with x86 games; Steam. Treat a session that uses
+  it as an experiment until someone has seen it draw on a phone or tablet.
 
 ## Testing limits
 
