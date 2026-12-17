@@ -18,12 +18,23 @@ private data class Example(val label: String, val name: String, val renderer: St
 /**
  * `sh -c` because the Vulkan driver files are named for the machine (`lvp_icd.aarch64.json`) and the socket
  * comes from the environment.
+ *
+ * Steam's client is an x86 program. On arm64 it starts under FEX, as in Pinniped Leopard's own session script
+ * (`FEXBash -c "steam ..."`), and then loads the x86 Vulkan drivers of FEX's root file system. FEX mounts
+ * that file system through FUSE, which an Android app doesn't have, so the first start unpacks it into the
+ * home directory (a few gigabytes) and points FEX at the copy. The empty `etc/ld.so.preload` in it keeps the
+ * x86 loader from reading the guest's list of arm64 shims.
  */
 internal val GAME_MODE_EXEC = "[\"sh\",\"-c\",\"" +
-    "m=\$(uname -m); d=/usr/share/vulkan/icd.d; " +
-    "VK_DRIVER_FILES=\$d/lvp_icd.\$m.json exec gamescope --backend wayland -W {width} -H {height} -f -- " +
+    "m=\$(uname -m); d=/usr/share/vulkan/icd.d; v=\$d/virtio_icd.\$m.json; set -- steam -gamepadui -steamos3; " +
+    "if [ \$m = aarch64 ]; then f=\$HOME/.fex-emu; r=\$f/RootFS/Fedora; " +
+    "[ -e \$f/Config.json ] || { mkdir -p \$f/RootFS && " +
+    "fsck.erofs --extract=\$r /usr/share/fex-emu/RootFS/default.erofs && : > \$r/etc/ld.so.preload && " +
+    "echo '{\\\"Config\\\":{\\\"RootFS\\\":\\\"Fedora\\\"}}' > \$f/Config.json; }; " +
+    "v=\$d/virtio_icd.x86_64.json:\$d/virtio_icd.i686.json; set -- FEXBash -c 'steam -gamepadui -steamos3'; fi; " +
+    "VK_DRIVER_FILES=\$d/lvp_icd.\$m.json exec gamescope --backend wayland -W {width} -H {height} -f --steam -- " +
     "env DISABLE_GAMESCOPE_WSI=1 MESA_VK_WSI_DEBUG=sw VN_DEBUG=vtest VTEST_SOCKET_NAME=\$SELKIE_VENUS_SOCKET " +
-    "VK_DRIVER_FILES=\$d/virtio_icd.\$m.json steam -gamepadui" +
+    "VK_DRIVER_FILES=\$v \\\"\$@\\\"" +
     "\"]"
 
 private val EXAMPLES = listOf(

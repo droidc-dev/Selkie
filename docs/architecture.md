@@ -544,9 +544,14 @@ What has run, and what has not:
 - On the Android emulator (SELinux enforcing): the server the app starts serves a guest program run under the
   app's proot as the app's user (device listed, GPU work submitted and waited for).
 - On a Galaxy Tab S11 (Mali-G925): the guest's Venus device is the tablet's GPU, memory the guest maps works
-  (allocate, map, bind, GPU fill and copy read back whole), after two fixes found there.
-- Not yet anywhere: a program that draws on a device's GPU; FEX with x86 games; Steam. Treat a session that uses
-  it as an experiment until someone has seen it draw on a phone or tablet.
+  (allocate, map, bind, GPU fill and copy read back whole), after two fixes found there. `vkcube` under gamescope
+  in that layout draws on the Mali and shows on the tablet's screen (no frame rate was measured).
+- Not yet anywhere: Steam, and x86 games under FEX. On arm64 the example starts Steam the way Leopard's own
+  session script does, `FEXBash -c "steam ..."`, after unpacking FEX's x86 root file system into the home
+  directory once (FEX mounts it through FUSE, which an Android app doesn't have). On the tablet, FEX started but
+  found no file of that root until proot learned `openat2` with `RESOLVE_IN_ROOT`
+  (`third_party/proot/patches/0011-openat2-resolve-in-root.patch`); nobody has run FEX or Steam since. Treat
+  game mode as an experiment.
 
 ## Testing limits
 

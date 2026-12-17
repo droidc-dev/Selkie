@@ -86,10 +86,14 @@ class ProotCommandBuilderTest {
     @Test fun gameModeExampleIsAJsonCommandThatKeepsGamescopeOnSoftwareAndItsGameOnTheGpu() {
         val exec = kotlinx.serialization.json.Json.decodeFromString<List<String>>(io.github.keplersj.selkie.ui.GAME_MODE_EXEC)
         assertEquals(listOf("sh", "-c"), exec.take(2))
-        val (gamescope, game) = exec[2].split(" -- ").also { assertEquals(2, it.size) }
-        assertTrue(gamescope.contains("lvp_icd") && !gamescope.contains("VN_DEBUG"))
+        val (gamescope, game) = exec[2].split(" --steam -- ").also { assertEquals(2, it.size) }
+        assertTrue(gamescope.contains("VK_DRIVER_FILES=\$d/lvp_icd.\$m.json exec gamescope") && !gamescope.contains("VN_DEBUG"))
         assertTrue(game.contains("VN_DEBUG=vtest") && game.contains("VTEST_SOCKET_NAME=\$SELKIE_VENUS_SOCKET") &&
-            game.contains("virtio_icd") && game.contains("MESA_VK_WSI_DEBUG=sw") && game.contains("DISABLE_GAMESCOPE_WSI=1"))
+            game.contains("VK_DRIVER_FILES=\$v") && game.contains("MESA_VK_WSI_DEBUG=sw") && game.contains("DISABLE_GAMESCOPE_WSI=1"))
+        // Steam is an x86 program: on arm64 it starts under FEX with the x86 Venus driver files.
+        assertTrue(gamescope.contains("set -- FEXBash -c 'steam -gamepadui -steamos3'") &&
+            gamescope.contains("v=\$d/virtio_icd.x86_64.json:\$d/virtio_icd.i686.json") &&
+            gamescope.contains("v=\$d/virtio_icd.\$m.json"))
     }
 
     @Test fun hardLinkStoreIsReachableAtItsRecordedPathInEveryLauncher() {
