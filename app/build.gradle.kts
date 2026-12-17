@@ -37,6 +37,10 @@ val nativeLibs = listOf(
     "libselkie_compositor.so",
 )
 
+// Staged when the engine build has them and left out otherwise: droidc's udmabuf shim (crates/bufshim) is
+// newer than some pinned engines, and Selkie uses it only when it is there.
+val optionalNativeLibs = listOf("libbufshim.so")
+
 // Native binaries are not committed. They are copied into src/main/jniLibs/<abi>/ from
 //   -Pselkie.nativeBinDir=<dir>   (layout <dir>/<abi>/lib*.so)   or   third_party/bin/<abi>/
 // -Pselkie.allowMissingNative=true lets a local compile check proceed without them.
@@ -64,7 +68,7 @@ val stageNativeLibs by tasks.registering {
     group = "selkie"
     description = "Copies libdroidc.so/libproot.so/libproot-loader.so into jniLibs (fails if missing)."
     inputs.property("dir", nativeBinDir.path)
-    inputs.files(abis.flatMap { abi -> nativeLibs.map { lib -> File(nativeBinDir, "$abi/$lib") } })
+    inputs.files(abis.flatMap { abi -> (nativeLibs + optionalNativeLibs).map { lib -> File(nativeBinDir, "$abi/$lib") } })
     inputs.property("allowMissing", allowMissingNative)
     outputs.dir(jniLibsOut)
     doLast {
@@ -77,6 +81,17 @@ val stageNativeLibs by tasks.registering {
                 src.copyTo(dst, overwrite = true)
             } else if (!dst.isFile) {
                 missing += src.path
+            }
+        }
+        for (abi in abis) for (lib in optionalNativeLibs) {
+            val src = File(nativeBinDir, "$abi/$lib")
+            val dst = jniLibsOut.file("$abi/$lib").asFile
+            if (src.isFile) {
+                dst.parentFile.mkdirs()
+                src.copyTo(dst, overwrite = true)
+            } else {
+                // Not one from an earlier build with another engine.
+                dst.delete()
             }
         }
         if (missing.isNotEmpty()) {

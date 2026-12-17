@@ -95,7 +95,9 @@ jobs:
             for lib in droidc droidc-guest cgshim ifshim usbshim; do
               test -s "out/$abi/lib$lib.so"
             done
-            for shim in cgshim ifshim usbshim; do
+            # bufshim is in engines from droidc's crates/bufshim on; older ones do not have it.
+            for shim in cgshim ifshim usbshim bufshim; do
+              test -e "out/$abi/lib$shim.so" || continue
               "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objdump" -T \
                 "out/$abi/lib$shim.so" > "$RUNNER_TEMP/shim-symbols"
               if grep -E 'GLIBC_2\.(29|[3-9][0-9])' "$RUNNER_TEMP/shim-symbols"; then

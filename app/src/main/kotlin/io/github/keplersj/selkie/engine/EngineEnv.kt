@@ -67,6 +67,12 @@ data class EngineEnv(
      * Android gave Selkie for that device ([io.github.keplersj.selkie.usb.UsbBridge]). Preloaded by supervise.
      */
     val usbshimLib: File get() = File(engineLibDir, "libusbshim.so")
+    /**
+     * glibc LD_PRELOAD shim that stands in for `/dev/udmabuf`, so a nested compositor (gamescope) starts on
+     * software Vulkan and hands its frames to Selkie's compositor as files it can map. Preloaded by
+     * supervise. Engines older than droidc's `crates/bufshim` do not have it, so it is used only when present.
+     */
+    val bufshimLib: File get() = File(engineLibDir, "libbufshim.so")
 
     /** Android cannot exec files from app storage directly. */
     val droidcCommand: List<String>

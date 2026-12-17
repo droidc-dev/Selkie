@@ -54,6 +54,7 @@ class ProotCommandBuilder(
         bind(env.cgshimLib.path, CGSHIM_GUEST_PATH)
         bind(env.ifshimLib.path, IFSHIM_GUEST_PATH)
         bind(env.usbshimLib.path, USBSHIM_GUEST_PATH)
+        if (env.bufshimLib.isFile) bind(env.bufshimLib.path, BUFSHIM_GUEST_PATH)
         bind(env.guestCgroup.path, "/sys/fs/cgroup")
         bind(env.guestTmp.path, "/tmp")
         bind(env.guestRun.path, "/run")
@@ -269,6 +270,8 @@ class ProotCommandBuilder(
         const val IFSHIM_GUEST_PATH = "/usr/lib/droidc/ifshim.so"
         /** Where `droidc supervise` looks for the USB shim (DROIDC_USBSHIM's default). */
         const val USBSHIM_GUEST_PATH = "/usr/lib/droidc/usbshim.so"
+        /** Where `droidc supervise` looks for the udmabuf shim (DROIDC_BUFSHIM's default). */
+        const val BUFSHIM_GUEST_PATH = "/usr/lib/droidc/bufshim.so"
         /** Makes `droidc spawn-server` ask the host before each root command (droidc's `spawn::ASK_ENV`). */
         const val SPAWNER_ASK_ENV = "DROIDC_SPAWNER_ASK"
     }
