@@ -1,0 +1,259 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 17 Dec 2026 14:58:38 +0000
+Subject: [PATCH] venus: optional cache sync of AHardwareBuffer memory the
+ client maps
+
+Experimental; see the comment in vkr_device_memory.c.
+---
+ src/venus/vkr_device_memory.c | 109 ++++++++++++++++++++++++++++++++++
+ src/venus/vkr_device_memory.h |  10 ++++
+ src/venus/vkr_queue.c         |  14 +++++
+ 3 files changed, 133 insertions(+)
+
+diff --git a/src/venus/vkr_device_memory.c b/src/venus/vkr_device_memory.c
+index ee9d525..945260e 100644
+--- a/src/venus/vkr_device_memory.c
++++ b/src/venus/vkr_device_memory.c
+@@ -10,6 +10,9 @@
+ #include "vkr_device_memory_gen.h"
+ #include "vkr_physical_device.h"
+ 
++#include <sys/mman.h>
++#include <time.h>
++
+ static bool
+ vkr_get_fd_info_from_resource_info(struct vkr_context *ctx,
+                                    const VkImportMemoryResourceInfoMESA *res_info,
+@@ -662,6 +665,7 @@ vkr_dispatch_vkAllocateMemory(struct vn_dispatch_context *dispatch,
+    mem->udmabuf_fd = udmabuf_fd;
+    mem->gbm_bo = gbm_bo;
+    mem->ahb = ahb;
++   mem->ahb_map = NULL;
+    mem->allocation_size = alloc_info->allocationSize;
+    mem->memory_type_index = mem_type_index;
+ }
+@@ -767,9 +771,113 @@ vkr_context_init_device_memory_dispatch(struct vkr_context *ctx)
+       vkr_dispatch_vkGetMemoryResourcePropertiesMESA;
+ }
+ 
++/* An AHardwareBuffer's dma-buf is mapped cacheable by the client, and on at
++ * least one driver (Mali on a MediaTek SoC) nothing keeps that mapping and the
++ * GPU in step: a GPU write to a line the CPU holds is not seen, a CPU write
++ * the cache still holds is not seen by the GPU. The renderer can do what a
++ * native driver's userspace does. It maps the same pages, and cache
++ * maintenance by address acts on the line whoever mapped it: clean and
++ * invalidate every exported buffer before a submit (the GPU sees CPU writes)
++ * and when a wait for the GPU succeeds (the CPU reads GPU writes).
++ *
++ * Whole buffers, every time, so it costs time in proportion to what is
++ * mapped. On only when the file named by SELKIE_VENUS_SYNC_FILE starts with
++ * a "1"; looked at once a second.
++ */
++static mtx_t vkr_ahb_sync_mutex = _MTX_INITIALIZER_NP;
++static struct list_head vkr_ahb_sync_list = { &vkr_ahb_sync_list, &vkr_ahb_sync_list };
++static bool vkr_ahb_sync_pending;
++
++static bool
++vkr_ahb_sync_enabled(void)
++{
++   static bool enabled;
++   static time_t checked;
++   static int logged = -1;
++
++   const time_t now = time(NULL);
++   if (now != checked) {
++      checked = now;
++      enabled = false;
++      const char *path = getenv("SELKIE_VENUS_SYNC_FILE");
++      FILE *file = path ? fopen(path, "re") : NULL;
++      if (file) {
++         enabled = fgetc(file) == '1';
++         fclose(file);
++      }
++      if (logged != (int)enabled) {
++         vkr_log("cache sync of mapped memory is %s", enabled ? "on" : "off");
++         logged = enabled;
++      }
++   }
++   return enabled;
++}
++
++static void
++vkr_ahb_sync_range(void *start, size_t size)
++{
++#if defined(__aarch64__)
++   uint64_t ctr;
++   __asm__("mrs %0, ctr_el0" : "=r"(ctr));
++   const uintptr_t line = (uintptr_t)4 << ((ctr >> 16) & 0xf);
++   const uintptr_t end = (uintptr_t)start + size;
++   for (uintptr_t addr = (uintptr_t)start & ~(line - 1); addr < end; addr += line)
++      __asm__ volatile("dc civac, %0" : : "r"(addr) : "memory");
++   __asm__ volatile("dsb ish" : : : "memory");
++#else
++   (void)start;
++   (void)size;
++#endif
++}
++
++void
++vkr_device_memory_cache_sync(bool submitting)
++{
++   if (!vkr_ahb_sync_enabled())
++      return;
++
++   mtx_lock(&vkr_ahb_sync_mutex);
++   if (submitting)
++      vkr_ahb_sync_pending = true;
++   if (vkr_ahb_sync_pending) {
++      list_for_each_entry (struct vkr_device_memory, mem, &vkr_ahb_sync_list, ahb_sync_head)
++         vkr_ahb_sync_range(mem->ahb_map, mem->ahb_map_size);
++   }
++   mtx_unlock(&vkr_ahb_sync_mutex);
++}
++
++static void
++vkr_ahb_sync_track(struct vkr_device_memory *mem, int fd, uint64_t size)
++{
++   void *map = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++   if (map == MAP_FAILED) {
++      vkr_log("the renderer can't map an AHardwareBuffer itself (%s): no cache sync for it",
++              strerror(errno));
++      return;
++   }
++   mtx_lock(&vkr_ahb_sync_mutex);
++   mem->ahb_map = map;
++   mem->ahb_map_size = size;
++   list_addtail(&mem->ahb_sync_head, &vkr_ahb_sync_list);
++   mtx_unlock(&vkr_ahb_sync_mutex);
++}
++
++static void
++vkr_ahb_sync_untrack(struct vkr_device_memory *mem)
++{
++   if (!mem->ahb_map)
++      return;
++   mtx_lock(&vkr_ahb_sync_mutex);
++   list_del(&mem->ahb_sync_head);
++   mtx_unlock(&vkr_ahb_sync_mutex);
++   munmap(mem->ahb_map, mem->ahb_map_size);
++   mem->ahb_map = NULL;
++}
++
+ void
+ vkr_device_memory_release(struct vkr_device_memory *mem)
+ {
++   vkr_ahb_sync_untrack(mem);
+    if (mem->gbm_bo)
+       vkr_gbm_bo_destroy(mem->gbm_bo);
+    if (mem->udmabuf_fd >= 0)
+@@ -858,6 +966,7 @@ vkr_device_memory_export_blob(struct vkr_device_memory *mem,
+          vkr_log("mem AHardwareBuffer export failed (ret %d)", fd);
+          return false;
+       }
++      vkr_ahb_sync_track(mem, fd, blob_size);
+    } else if (mem->gbm_bo) {
+       assert(handle_type == VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT);
+       assert(can_export_dma_buf && !can_export_opaque);
+diff --git a/src/venus/vkr_device_memory.h b/src/venus/vkr_device_memory.h
+index b63c488..c420f98 100644
+--- a/src/venus/vkr_device_memory.h
++++ b/src/venus/vkr_device_memory.h
+@@ -28,6 +28,10 @@ struct vkr_device_memory {
+ 
+    /* AHardwareBuffer backing non-external mappable memory (Android) */
+    void *ahb;
++   /* the renderer's own mapping of it, for vkr_device_memory_cache_sync */
++   void *ahb_map;
++   size_t ahb_map_size;
++   struct list_head ahb_sync_head;
+ 
+    uint64_t allocation_size;
+    uint32_t memory_type_index;
+@@ -42,6 +46,12 @@ vkr_context_init_device_memory_dispatch(struct vkr_context *ctx);
+ void
+ vkr_device_memory_release(struct vkr_device_memory *mem);
+ 
++/* Makes the CPU's and the GPU's view of exported AHardwareBuffer memory agree
++ * (see vkr_device_memory.c). Does nothing unless it is turned on.
++ */
++void
++vkr_device_memory_cache_sync(bool submitting);
++
+ bool
+ vkr_device_memory_export_blob(struct vkr_device_memory *mem,
+                               uint64_t blob_size,
+diff --git a/src/venus/vkr_queue.c b/src/venus/vkr_queue.c
+index 61b94be..2024ba7 100644
+--- a/src/venus/vkr_queue.c
++++ b/src/venus/vkr_queue.c
+@@ -8,6 +8,7 @@
+ #include "venus-protocol/vn_protocol_renderer_queue.h"
+ 
+ #include "vkr_context.h"
++#include "vkr_device_memory.h"
+ #include "vkr_physical_device.h"
+ #include "vkr_queue_gen.h"
+ 
+@@ -71,6 +72,7 @@ static inline void
+ vkr_queue_sync_retire(struct vkr_queue *queue, struct vkr_queue_sync *sync)
+ {
+    TRACE_FUNC();
++   vkr_device_memory_cache_sync(false);
+    queue->context->retire_fence(queue->context->ctx_id, sync->ring_idx, sync->fence_id);
+    vkr_device_free_queue_sync(queue->device, sync);
+ }
+@@ -375,6 +377,8 @@ vkr_dispatch_vkQueueSubmit(UNUSED struct vn_dispatch_context *dispatch,
+ 
+    vn_replace_vkQueueSubmit_args_handle(args);
+ 
++   vkr_device_memory_cache_sync(true);
++
+    mtx_lock(&queue->vk_mutex);
+    args->ret =
+       vk->QueueSubmit(args->queue, args->submitCount, args->pSubmits, args->fence);
+@@ -416,6 +420,8 @@ vkr_dispatch_vkQueueSubmit2(UNUSED struct vn_dispatch_context *dispatch,
+ 
+    vn_replace_vkQueueSubmit2_args_handle(args);
+ 
++   vkr_device_memory_cache_sync(true);
++
+    mtx_lock(&queue->vk_mutex);
+    args->ret =
+       vk->QueueSubmit2(args->queue, args->submitCount, args->pSubmits, args->fence);
+@@ -456,6 +462,8 @@ vkr_dispatch_vkGetFenceStatus(UNUSED struct vn_dispatch_context *dispatch,
+ 
+    vn_replace_vkGetFenceStatus_args_handle(args);
+    args->ret = vk->GetFenceStatus(args->device, args->fence);
++   if (args->ret == VK_SUCCESS)
++      vkr_device_memory_cache_sync(false);
+ }
+ 
+ static void
+@@ -468,6 +476,8 @@ vkr_dispatch_vkWaitForFences(UNUSED struct vn_dispatch_context *dispatch,
+    vn_replace_vkWaitForFences_args_handle(args);
+    args->ret = vk->WaitForFences(args->device, args->fenceCount, args->pFences,
+                                  args->waitAll, args->timeout);
++   if (args->ret == VK_SUCCESS)
++      vkr_device_memory_cache_sync(false);
+ }
+ 
+ static void
+@@ -519,6 +529,8 @@ vkr_dispatch_vkGetSemaphoreCounterValue(UNUSED struct vn_dispatch_context *dispa
+ 
+    vn_replace_vkGetSemaphoreCounterValue_args_handle(args);
+    args->ret = vk->GetSemaphoreCounterValue(args->device, args->semaphore, args->pValue);
++   if (args->ret == VK_SUCCESS)
++      vkr_device_memory_cache_sync(false);
+ }
+ 
+ static void
+@@ -530,6 +542,8 @@ vkr_dispatch_vkWaitSemaphores(UNUSED struct vn_dispatch_context *dispatch,
+ 
+    vn_replace_vkWaitSemaphores_args_handle(args);
+    args->ret = vk->WaitSemaphores(args->device, args->pWaitInfo, args->timeout);
++   if (args->ret == VK_SUCCESS)
++      vkr_device_memory_cache_sync(false);
+ }
+ 
+ static void

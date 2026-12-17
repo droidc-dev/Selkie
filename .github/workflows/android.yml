@@ -95,6 +95,35 @@ jobs:
             for lib in droidc droidc-guest cgshim ifshim usbshim; do
               test -s "out/$abi/lib$lib.so"
             done
+          done
+      - name: Build bufshim where the pinned engine has none
+        # gamescope needs it to present on software Vulkan. It is in droidc from crates/bufshim on; until the
+        # engine pinned in droidc.digest is that new, build it here from the commit that adds it, the way
+        # droidc's CI does (glibc 2.28, so any image's libc is newer).
+        env:
+          BUFSHIM_COMMIT: fea7f8cdeee10e90f7f1b15e93d9604f7d2572b7
+        run: |
+          if [ -s out/arm64-v8a/libbufshim.so ] && [ -s out/x86_64/libbufshim.so ]; then
+            echo "The engine has bufshim."; exit 0
+          fi
+          pip install --break-system-packages ziglang==0.13.0 cargo-zigbuild
+          git init -q "$RUNNER_TEMP/droidc-bufshim"
+          cd "$RUNNER_TEMP/droidc-bufshim"
+          git fetch -q --depth 1 https://github.com/droidc-dev/droidc "$BUFSHIM_COMMIT"
+          git -c advice.detachedHead=false checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$BUFSHIM_COMMIT"
+          for pair in aarch64:arm64-v8a x86_64:x86_64; do
+            arch=${pair%%:*}; abi=${pair##*:}
+            rustup target add "$arch-unknown-linux-gnu"
+            cargo zigbuild --release --locked --target "$arch-unknown-linux-gnu.2.28" -p bufshim
+            cp "target/$arch-unknown-linux-gnu/release/libbufshim.so" "$GITHUB_WORKSPACE/out/$abi/libbufshim.so"
+          done
+      - name: Check the shims' glibc floor
+        run: |
+          for abi in arm64-v8a x86_64; do
+            for lib in droidc droidc-guest cgshim ifshim usbshim; do
+              test -s "out/$abi/lib$lib.so"
+            done
             # bufshim is in engines from droidc's crates/bufshim on; older ones do not have it.
             for shim in cgshim ifshim usbshim bufshim; do
               test -e "out/$abi/lib$shim.so" || continue
