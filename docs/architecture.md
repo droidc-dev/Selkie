@@ -546,12 +546,20 @@ What has run, and what has not:
 - On a Galaxy Tab S11 (Mali-G925): the guest's Venus device is the tablet's GPU, memory the guest maps works
   (allocate, map, bind, GPU fill and copy read back whole), after two fixes found there. `vkcube` under gamescope
   in that layout draws on the Mali and shows on the tablet's screen (no frame rate was measured).
-- Not yet anywhere: Steam, and x86 games under FEX. On arm64 the example starts Steam the way Leopard's own
-  session script does, `FEXBash -c "steam ..."`, after unpacking FEX's x86 root file system into the home
-  directory once (FEX mounts it through FUSE, which an Android app doesn't have). On the tablet, FEX started but
-  found no file of that root until proot learned `openat2` with `RESOLVE_IN_ROOT`
-  (`third_party/proot/patches/0011-openat2-resolve-in-root.patch`); nobody has run FEX or Steam since. Treat
-  game mode as an experiment.
+- Steam under FEX, on the same tablet: partly. On arm64 the example starts Steam the way Leopard's own session
+  script does, `FEXBash -c "steam ..."`, after unpacking FEX's x86 root file system into the home directory once
+  (FEX mounts it through FUSE, which an Android app doesn't have). Seen working there: FEX runs x86 programs
+  (after proot patch 0011), Steam's 32-bit client downloads and installs its updates and shows its updater
+  window in the session, and Steam's x86 Vulkan drivers reach the Mali through Venus. What it took in proot is
+  patches 0011 to 0013 and `--sysvipc` (Android's kernel has no System V IPC); in Selkie, an empty
+  `/sys/bus/pci/devices` (see `EngineEnv.pciSysDir`).
+- Not yet: Steam's interface. Its web helper (Chromium) has not stayed up on the tablet: its calls to the client
+  failed ("IPC call ... failure code 12"), which patches 0015 and 0016 are aimed at and have not been tried there.
+  The tablet runs also needed things Selkie doesn't supply: Steam's bootstrap lacks the fonts its updater opens
+  (`clientui/fonts/GoNotoKurrent-*.ttf`), the helper is started through pressure-vessel, whose set-up takes
+  longer than Steam waits for it (the runs started it without), and they used the plain client
+  (`STEAM_FORCE_CLIENT=ubuntu12_32`, gamescope without `--steam`), not the example's `-steamos3` one. No game
+  has been started and no controller tried on the tablet. Treat game mode as an experiment.
 
 ## Testing limits
 
