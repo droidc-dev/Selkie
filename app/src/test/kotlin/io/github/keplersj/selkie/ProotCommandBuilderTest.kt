@@ -39,6 +39,7 @@ class ProotCommandBuilderTest {
             "-b", "/files/guest/generated/resolv.conf:/etc/resolv.conf",
             "-b", "/files/usb/dev:/dev/bus/usb", "-b", "/files/usb/sys:/sys/bus/usb/devices",
             "-b", "/files/gamepad:/dev/input",
+            "-b", "/files/pci-sys:/sys/bus/pci/devices",
             "-b", "/files/guest/generated/proc_stat:/proc/stat",
             "-b", "/files/droidc/var:/var", "-b", "/files/droidc:/run/droidc/root",
             "/usr/bin/droidc", "supervise", "--", "/bin/bash", "-l"), inv.argv)

@@ -180,7 +180,7 @@ object GuestFiles {
         extraBinds: List<Bind> = emptyList(),
     ): Map<String, File> {
         listOf(env.guestTmp, env.guestRun, env.guestShm, env.guestCgroup, env.guestGenerated, env.prootTmp,
-            env.prootL2s, env.usbDevDir, env.usbSysDir, env.gamepadDir)
+            env.prootL2s, env.usbDevDir, env.usbSysDir, env.gamepadDir, env.pciSysDir)
             .forEach { directory(it) }
         if (env.hasVenus) {
             directory(env.gpuDir, "rwx------")

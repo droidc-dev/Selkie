@@ -96,6 +96,13 @@ data class EngineEnv(
      * [io.github.keplersj.selkie.gamepad.GamepadBridge]); bound at the guest's `/dev/input` (every container).
      */
     val gamepadDir: File get() = File(filesDir, "gamepad")
+
+    /**
+     * An empty directory bound over the guest's `/sys/bus/pci/devices`. Android lets an app see that the directory
+     * is there but not list it, and libpci (in Chromium's GPU process, so in Steam's web helper) then falls back to
+     * /proc/bus/pci and exits the process when that fails too. A phone has no PCI devices an app can use anyway.
+     */
+    val pciSysDir: File get() = File(filesDir, "pci-sys")
     /**
      * virglrenderer's vtest server, which gives guest Vulkan (Mesa's Venus driver) the device's own GPU
      * ([io.github.keplersj.selkie.gpu.VenusServer], third_party/virglrenderer). Ships with the app, not the

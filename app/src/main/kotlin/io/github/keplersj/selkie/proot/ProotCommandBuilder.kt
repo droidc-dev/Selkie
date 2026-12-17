@@ -75,6 +75,8 @@ class ProotCommandBuilder(
         }
         // The game controllers Android has (GamepadBridge); proot plays the devices, see PROOT_EVDEV.
         bind(env.gamepadDir.path, "/dev/input")
+        // No PCI devices rather than a directory that can't be listed, which libpci takes for a fatal error.
+        bind(env.pciSysDir.path, "/sys/bus/pci/devices")
         // The GPU, for sessions that ask for it (VenusServer); only in builds that have the render server.
         if (env.hasVenus) bind(env.gpuDir.path, EngineEnv.VENUS_GUEST_DIR)
         for ((guest, host) in (fakeProc + overlays).toSortedMap()) {

@@ -23,6 +23,7 @@
 #include <sys/shm.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 static int failures, proot;
@@ -119,11 +120,42 @@ int main(int argc, char **argv)
 			ok = semop(sem, &down, 1) == 0 && strcmp(mem, "child") == 0;
 			wait(NULL);
 			shmctl(shm, IPC_RMID, NULL);
-			semctl(sem, 0, IPC_RMID);
 		}
 		printf("%s System V semaphore and shared memory%s%s\n", ok ? "ok  " : "FAIL",
 		       ok ? "" : ": ", ok ? "" : strerror(errno));
 		failures += !ok;
+
+		/* A wait with a limit: EAGAIN when the time runs out (EINTR
+		 * there made Steam's client wait for its web helper for
+		 * ever), and success when the semaphore comes in time.  */
+		if (sem >= 0) {
+			struct sembuf up = { 0, 1, 0 }, down = { 0, -1, 0 };
+			struct timespec brief = { 0, 50 * 1000 * 1000 }, ample = { 5, 0 };
+			int r, e;
+
+			errno = 0;
+			r = semtimedop(sem, &down, 1, &brief);
+			e = errno;
+			ok = r == -1 && e == EAGAIN;
+			printf("%s semtimedop when the time runs out: %d %s\n", ok ? "ok  " : "FAIL",
+			       r, strerror(e));
+			failures += !ok;
+
+			if (fork() == 0) {
+				usleep(100 * 1000);
+				semop(sem, &up, 1);
+				_exit(0);
+			}
+			errno = 0;
+			r = semtimedop(sem, &down, 1, &ample);
+			e = errno;
+			wait(NULL);
+			ok = r == 0;
+			printf("%s semtimedop when the semaphore comes in time: %d %s\n",
+			       ok ? "ok  " : "FAIL", r, strerror(e));
+			failures += !ok;
+			semctl(sem, 0, IPC_RMID);
+		}
 
 		/* shmat(2) at an address: where it was asked for (FEX gives
 		 * its 32-bit programs the address it passed), EINVAL off a

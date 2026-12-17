@@ -1,0 +1,24 @@
+semtimedop in the System V IPC emulation: EAGAIN when the time runs out.
+
+A wait that reached its limit returned EINTR, the answer for a signal. A
+caller that waits with a limit and treats EINTR as "start again", as
+Steam's client does for the events it shares with its web helper, then
+never sees the limit pass. The kernel says EAGAIN.
+
+diff --git a/src/extension/sysvipc/sysvipc.c b/src/extension/sysvipc/sysvipc.c
+index fcff131..c60175f 100644
+--- a/src/extension/sysvipc/sysvipc.c
++++ b/src/extension/sysvipc/sysvipc.c
+@@ -282,6 +282,12 @@ int sysvipc_callback(Extension *extension, ExtensionEvent event, intptr_t data1,
+ 			if (ppoll_status == -EFAULT || ppoll_status == -EINTR) {
+ 				return 1;
+ 			}
++			/* The time given to semtimedop ran out: EAGAIN, as the
++			 * kernel says.  (EINTR here made a caller that waits
++			 * with a limit start its wait again, for ever.)  */
++			if (ppoll_status == 0) {
++				return -EAGAIN;
++			}
+ 			return -EINTR;
+ 		case WSTATE_SIGNALED_PPOLL:
+ 		case WSTATE_ENTERED_GETPID:
