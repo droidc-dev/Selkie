@@ -18,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ipc.h>
+#include <sys/mman.h>
 #include <sys/sem.h>
 #include <sys/shm.h>
 #include <sys/syscall.h>
@@ -123,6 +124,42 @@ int main(int argc, char **argv)
 		printf("%s System V semaphore and shared memory%s%s\n", ok ? "ok  " : "FAIL",
 		       ok ? "" : ": ", ok ? "" : strerror(errno));
 		failures += !ok;
+
+		/* shmat(2) at an address: where it was asked for (FEX gives
+		 * its 32-bit programs the address it passed), EINVAL off a
+		 * page boundary without SHM_RND and on memory in use
+		 * without SHM_REMAP. */
+		shm = shmget(IPC_PRIVATE, 8192, 0600 | IPC_CREAT);
+		if (shm >= 0) {
+			long page = sysconf(_SC_PAGESIZE);
+			char *hole = mmap(NULL, 4 * page, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+			char *at, *again;
+			int e1, e2;
+
+			munmap(hole, 4 * page);
+			at = shmat(shm, hole, 0);
+			ok = at == hole;
+			if (ok) {
+				strcpy(at, "fixed");
+				again = shmat(shm, hole + 2 * page + 5, SHM_RND | SHM_RDONLY);
+				ok = again == hole + 2 * page && strcmp(again, "fixed") == 0;
+			}
+			errno = 0;
+			again = shmat(shm, hole + 1, 0);
+			e1 = errno;
+			errno = 0;
+			again = again == (char *) -1 ? shmat(shm, hole, 0) : again;
+			e2 = errno;
+			ok = ok && e1 == EINVAL && e2 == EINVAL && again == (char *) -1;
+			if (ok) {
+				again = shmat(shm, hole, SHM_REMAP);
+				ok = again == hole && strcmp(again, "fixed") == 0;
+			}
+			shmctl(shm, IPC_RMID, NULL);
+			printf("%s shmat at an address (unaligned: %s; in use: %s)\n", ok ? "ok  " : "FAIL",
+			       strerror(e1), strerror(e2));
+			failures += !ok;
+		}
 	}
 
 	printf("%d failure(s)\n", failures);
