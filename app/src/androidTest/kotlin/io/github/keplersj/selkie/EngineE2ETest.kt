@@ -171,13 +171,14 @@ class EngineE2ETest {
         try {
             val (devExit, devOutput) = inGuest(b.command(listOf("/bin/sh", "-ec", """
                 ls -l /dev
-                test "${'$'}(LC_ALL=C ls -A /dev | paste -sd ' ')" = 'bus fd null ptmx pts random shm stderr stdin stdout tty urandom zero'
+                test "${'$'}(LC_ALL=C ls -A /dev | paste -sd ' ')" = 'bus fd input null ptmx pts random shm stderr stdin stdout tty urandom zero'
                 for node in null zero random urandom tty ptmx; do
                     test -c "/dev/${'$'}node"
                 done
                 : > /dev/null
                 : <> /dev/ptmx
                 test -d /dev/pts
+                test -d /dev/input
                 test "${'$'}(cat /dev/bus/usb/selkie-e2e-probe)" = usb-bridge
                 test "${'$'}(stat -c %a /dev/shm)" = 1777
                 test "${'$'}(readlink /dev/fd)" = /proc/self/fd
