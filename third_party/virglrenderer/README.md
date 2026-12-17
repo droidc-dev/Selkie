@@ -50,9 +50,10 @@ execute files from; they are executables. Built with `-Dvenus=true -Dvulkan-dloa
   mapped memory.
 - Against stock virglrenderer on a Linux PC (the same guest, Mesa 25 Venus): all of it passes, and gamescope with
   a Vulkan client presents through Selkie's compositor (see the architecture notes).
-- On the Android emulator (API 34, x86_64) under Selkie's proot: the guest's `vulkaninfo` lists
+- On the Android emulator (API 34, x86_64, SELinux enforcing), with the server started by the app and the guest
+  run under the app's proot as the app's user: the guest's `vulkaninfo` lists
   `Virtio-GPU Venus (SwiftShader ...)`, and `vkmem --no-map` passes, so the server, its worker processes and
-  the command stream work on Android. The emulator's Vulkan driver does not import AHardwareBuffers as buffer
+  the command stream work inside an app's sandbox. The emulator's Vulkan driver does not import AHardwareBuffers as buffer
   memory, so **patch 0003's path has never run**: `vkmem` without `--no-map` fails there, as it does without
   the patch. Whether it works on a real GPU driver (Mali, Adreno) is not known.
 

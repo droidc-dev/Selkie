@@ -509,8 +509,10 @@ create a device with uinput either, so Selkie's proot plays the device (`third_p
 Not there: 32-bit guest programs (see the patch), gyro and touchpads, `/dev/input/js*`, hidraw (so Steam Input sees
 an Xbox pad, never a DualSense as itself), `/dev/uinput` (so Steam Input can't create its own virtual pad; games
 read the device directly), udev entries (SDL falls back to scanning and watching `/dev/input`), and root mode,
-which doesn't run proot. None of this has run on a device yet: the proot half is tested on x86_64 Linux with a
-stand-in for this end, and the Kotlin half only by its unit tests.
+which doesn't run proot. None of this has run on a phone or tablet yet. The proot half is tested on x86_64 Linux
+with a stand-in for this end. On the Android emulator, GamepadBridge described a virtual controller and a guest
+program under the app's proot opened it and read its identity, buttons and axis ranges; button and stick events
+from a session's window, and rumble, have only the unit tests.
 
 ## GPU (experimental)
 
@@ -539,8 +541,8 @@ What has run, and what has not:
 
 - On a Linux PC, with stock virglrenderer as the server and the Leopard image as the guest: that layout renders
   `vkcube` through gamescope into Selkie's compositor (headless build), about 55 frames a second at 1280x800.
-- On the Android emulator: the render server built for Android serves the guest's Vulkan under Selkie's proot
-  (device listed, GPU work submitted and waited for).
+- On the Android emulator (SELinux enforcing): the server the app starts serves a guest program run under the
+  app's proot as the app's user (device listed, GPU work submitted and waited for).
 - Not on any device, and not at all: the path that lets the guest map GPU memory on Android (AHardwareBuffers, patch
   `0003`), which every real program needs and the emulator's driver cannot exercise; FEX with x86 games; Steam.
   Treat a session that uses it as an experiment until someone has seen it draw on a phone or tablet.
