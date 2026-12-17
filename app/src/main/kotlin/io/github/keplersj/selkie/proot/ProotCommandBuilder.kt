@@ -70,6 +70,8 @@ class ProotCommandBuilder(
             bind(env.usbDevDir.path, "/dev/bus/usb")
             bind(env.usbSysDir.path, "/sys/bus/usb/devices")
         }
+        // The game controllers Android has (GamepadBridge); proot plays the devices, see PROOT_EVDEV.
+        bind(env.gamepadDir.path, "/dev/input")
         for ((guest, host) in (fakeProc + overlays).toSortedMap()) {
             bind(host.path, if (guest in listOf("/etc/ld.so.preload", "/etc/hosts", "/etc/hostname")) "$guest!" else guest)
         }
@@ -95,6 +97,7 @@ class ProotCommandBuilder(
         put("PROOT_TMP_DIR", env.prootTmp.path)
         put("PROOT_L2S_DIR", env.prootL2s.path)
         put("PROOT_HOSTNAME", env.hostname)
+        put("PROOT_EVDEV", env.gamepadDir.path)
     }
 
     /** Whether the guest's sudo/su/pkexec need [spawnServer] (droidc lists shims only under proot). */
@@ -190,6 +193,7 @@ class ProotCommandBuilder(
             // The launcher it starts is proot, which needs these as every other proot does.
             "PROOT_LOADER" to env.prootLoader.path, "PROOT_TMP_DIR" to env.prootTmp.path,
             "PROOT_L2S_DIR" to env.prootL2s.path, "PROOT_HOSTNAME" to env.hostname,
+            "PROOT_EVDEV" to env.gamepadDir.path,
         ).apply {
             putAll(env.droidcLaunchEnv)
             if (ask) put(SPAWNER_ASK_ENV, "1")

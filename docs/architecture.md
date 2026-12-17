@@ -14,6 +14,7 @@ MainActivity (Compose) --binds--> SessionService (foreground, specialUse)
 - `engine/` `EngineEnv` (paths, uid, DNS), `DroidcClient` (command line, process, ring buffer, `Flow<DroidcEvent>`), `Models.kt` (sealed events, `NdjsonParser`, status/shell-spec models).
 - `proot/` `ProotCommandBuilder` (pure argv/env, unit-tested) and `GuestFiles` (creates the host dirs/files that binds refer to: writable `/tmp`, `/run`, `/dev/shm` (`/tmp` and `/dev/shm` 1777), generated `resolv.conf`, `/etc/passwd`, `/etc/group`, `/etc/hostname`, `/etc/hosts`, and `/etc/timezone` (the device's zone id), fake `/proc/{stat,version,loadavg,uptime}` and selected `/proc/sys` values when unreadable, and a per-container `/proc/sys/kernel/hostname` even when the host file is readable; `/proc/version` uses the real `uname` release, and `SessionService` advances `/proc/uptime` every second while a container runs). Every guest process also gets `TZ` and `LANG` from the device unless the image sets them; `LANG` falls back to `C.UTF-8` when the image lacks the device's locale.
 - `usb/` `UsbBridge` (USB devices for the guest), `UsbTree` and `UsbProtocol` (pure, unit-tested).
+- `gamepad/` `GamepadBridge` (game controllers for the guest), `GamepadProtocol`, `GamepadMap`, `PadState` and `RumbleEffects` (pure, unit-tested).
 - `platform/PhantomProcessCheck` the one class that decides whether "Disable child process restrictions" is on.
 - `service/` `SessionService`, `ServiceState`/`Operation` state.
 - `display/` `NativeCompositor` (JNI to the Rust compositor), `CompositorView` (SurfaceView + touch/mouse/key input),
@@ -478,6 +479,37 @@ timeout. A message without an `id` is logged and dropped.
 - droidc's usbshim, preloaded by `supervise`, turns an open of a placeholder into a `usb.open` request on the
   abstract socket `selkie-<uid>-usb` (`DROIDC_USB_SOCKET`). UsbBridge checks the peer's uid, calls `openDevice()`
   again and sends that fd with `SCM_RIGHTS`, so every guest open gets its own usbfs file.
+
+## Game controllers
+
+`gamepad/GamepadBridge` gives the guest the controllers Android has (Selkie #110, droidc #74), as the Linux
+input devices that SDL, Steam and Proton games open themselves. An app can't open `/dev/input`, and can't
+create a device with uinput either, so Selkie's proot plays the device (`third_party/proot`, patch 0010):
+
+- for each `InputDevice` with gamepad or joystick sources, GamepadBridge writes a description to
+  `files/gamepad/event<N>` (bound at every container's `/dev/input`, with `PROOT_EVDEV` naming the directory) and
+  listens on the abstract socket `selkie-<uid>-pad-<N>`. The file goes when the controller does;
+- proot turns a guest's open of that file into a connection to the socket, reports it as a character device and
+  answers the `EVIOC*` ioctls from the description. GamepadBridge checks the peer's uid, sends what is held at
+  that moment, then every change as `struct input_event`s. A reader that doesn't keep up loses events, as with the
+  kernel, and is then sent everything as it stands;
+- every controller is described as a wired Xbox 360 pad with the kernel xpad driver's buttons and ranges, whatever
+  it is: Android has already normalised its buttons and axes (`KEYCODE_BUTTON_*`, `AXIS_*`), and that pad is the
+  layout SDL and Steam know without a mapping. `GamepadMap` handles the differences Android leaves: a d-pad sent as
+  keys, triggers that are only buttons, and controllers Android has no layout for (right stick on RX/RY, triggers
+  on Z/RZ);
+- the events come from `CompositorView` (`onKeyDown`/`onKeyUp`/`onGenericMotionEvent`), so a controller drives
+  the guest only while the session's window has focus, and everything is released when it loses it. Keys of a
+  device that isn't a controller, and a controller's keys that aren't pad buttons, go to the compositor as before;
+- rumble: the guest uploads an `FF_RUMBLE` effect and plays it; proot passes the upload on, `RumbleEffects`
+  keeps each reader's effects, and GamepadBridge drives the controller's vibrators (`InputDevice.getVibratorManager`
+  on Android 12+, two motors when it has them), or the device's own for built-in controls.
+
+Not there: 32-bit guest programs (see the patch), gyro and touchpads, `/dev/input/js*`, hidraw (so Steam Input sees
+an Xbox pad, never a DualSense as itself), `/dev/uinput` (so Steam Input can't create its own virtual pad; games
+read the device directly), udev entries (SDL falls back to scanning and watching `/dev/input`), and root mode,
+which doesn't run proot. None of this has run on a device yet: the proot half is tested on x86_64 Linux with a
+stand-in for this end, and the Kotlin half only by its unit tests.
 
 ## Testing limits
 

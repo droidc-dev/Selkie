@@ -37,6 +37,7 @@ class ProotCommandBuilderTest {
             "-b", "/files/proot-l2s:/files/proot-l2s",
             "-b", "/files/guest/generated/resolv.conf:/etc/resolv.conf",
             "-b", "/files/usb/dev:/dev/bus/usb", "-b", "/files/usb/sys:/sys/bus/usb/devices",
+            "-b", "/files/gamepad:/dev/input",
             "-b", "/files/guest/generated/proc_stat:/proc/stat",
             "-b", "/files/droidc/var:/var", "-b", "/files/droidc:/run/droidc/root",
             "/usr/bin/droidc", "supervise", "--", "/bin/bash", "-l"), inv.argv)
@@ -45,6 +46,7 @@ class ProotCommandBuilderTest {
         assertEquals("/files/proot-l2s", inv.env["PROOT_L2S_DIR"])
         assertEquals("/run/droidc/root", inv.env["DROIDC_ROOT"])
         assertEquals("selkie-10234-usb", inv.env["DROIDC_USB_SOCKET"])
+        assertEquals("/files/gamepad", inv.env["PROOT_EVDEV"])
     }
 
     @Test fun hardLinkStoreIsReachableAtItsRecordedPathInEveryLauncher() {
@@ -102,7 +104,7 @@ class ProotCommandBuilderTest {
                 GuestFiles.prepare(env, spec, readable = { true }, uptimeSeconds = 1.0, cpus = 1, chmod = { _, _ -> })
             }
             val nodes = setOf("null", "zero", "random", "urandom", "tty", "ptmx")
-            val dirs = setOf("pts", "shm", "bus")
+            val dirs = setOf("pts", "shm", "bus", "input")
             val links = mapOf("fd" to "/proc/self/fd", "stdin" to "/proc/self/fd/0",
                 "stdout" to "/proc/self/fd/1", "stderr" to "/proc/self/fd/2")
             assertEquals(nodes + dirs + links.keys, dev.list()!!.toSet())

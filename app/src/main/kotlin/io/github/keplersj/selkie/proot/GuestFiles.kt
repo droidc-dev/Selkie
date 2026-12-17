@@ -180,7 +180,7 @@ object GuestFiles {
         extraBinds: List<Bind> = emptyList(),
     ): Map<String, File> {
         listOf(env.guestTmp, env.guestRun, env.guestShm, env.guestCgroup, env.guestGenerated, env.prootTmp,
-            env.prootL2s, env.usbDevDir, env.usbSysDir)
+            env.prootL2s, env.usbDevDir, env.usbSysDir, env.gamepadDir)
             .forEach { directory(it) }
         if (!env.useRoot) prepareDev(env.guestDev)
         // Binds whose guest path is under /run need their mount point to exist in the writable dir.
@@ -223,7 +223,7 @@ object GuestFiles {
     private fun prepareDev(dev: File) {
         directory(dev)
         // PRoot redirects lookups, but reads directory entries from the backing directory.
-        listOf("pts", "shm", "bus", "bus/usb").forEach { directory(File(dev, it)) }
+        listOf("pts", "shm", "bus", "bus/usb", "input").forEach { directory(File(dev, it)) }
         for (node in deviceNodes) {
             try { Files.createFile(File(dev, node).toPath()) } catch (_: FileAlreadyExistsException) {}
         }

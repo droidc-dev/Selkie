@@ -15,6 +15,7 @@ import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import io.github.keplersj.selkie.gamepad.GamepadBridge
 
 /**
  * Shows the compositor's output and sends it touch, mouse and keyboard input (view pixels; the
@@ -133,7 +134,7 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
 
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
         super.onWindowFocusChanged(hasWindowFocus)
-        if (hasWindowFocus) offerClipboard()
+        if (hasWindowFocus) offerClipboard() else GamepadBridge.current?.releaseAll()
     }
 
     /** Offers Android's clip to guest apps, if it is new to this compositor. */
@@ -208,6 +209,8 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
     }
 
     override fun onGenericMotionEvent(e: MotionEvent): Boolean {
+        // Sticks, triggers and d-pads go to the guest as a controller, not through the compositor.
+        if (GamepadBridge.current?.motion(e) == true) return true
         if (!e.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) return super.onGenericMotionEvent(e)
         when (e.actionMasked) {
             MotionEvent.ACTION_HOVER_MOVE -> send(NativeCompositor.POINTER_MOTION, x = e.x, y = e.y)
@@ -220,6 +223,7 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
     }
 
     private fun key(e: KeyEvent, pressed: Boolean): Boolean {
+        if (GamepadBridge.current?.key(e) == true) return true
         if (e.keyCode == KeyEvent.KEYCODE_BACK) return false
         val code = KeyMap.evdev(e.keyCode, e.scanCode) ?: return false
         followLayout(e.device)

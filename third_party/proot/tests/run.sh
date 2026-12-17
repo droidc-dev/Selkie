@@ -33,6 +33,10 @@
 #     in each proot mode, and with PROOT_NO_SECCOMP=1 (the ptrace-only path).
 #  9. statx-fd: statx on file descriptors, natively, under proot, and under
 #     proot with statx answered by SIGSYS (android-seccomp --statx-trap).
+# 10. evdev: a controller described in a file and served on a socket, as
+#     Selkie does, is an input device to a program under proot in each mode
+#     (stat, ioctls, events, rumble, a forked child), and is no device without
+#     PROOT_EVDEV.
 set -euo pipefail
 OUT=$(cd "${1:?usage: $0 <outdir> [rootfs]}" && pwd)
 ROOTFS=${2:-}
@@ -165,6 +169,29 @@ echo "== statx-fd (proot --link2symlink, statx answered with SIGSYS)"
 "$WORK/android-seccomp" --statx-trap "$PROOT" --link2symlink -w / -r "$R" -b /proc /statx-fd /tmp/statx || rc=1
 echo "== statx-fd (proot, statx answered with SIGSYS, PROOT_NO_SECCOMP=1)"
 PROOT_NO_SECCOMP=1 "$WORK/android-seccomp" --statx-trap "$PROOT" -w / -r "$R" -b /proc /statx-fd /tmp/statx || rc=1
+
+"$CC" -static -O2 -Wall -Wextra -Werror -o "$WORK/evdev" "$HERE/evdev.c"
+cp "$WORK/evdev" "$R/"
+mkdir -p "$R/dev/input" "$WORK/input"
+# The test's own host plays Selkie; $1 names the mode and the rest is the launcher before proot's own arguments.
+evdev() {
+  local name=$1; shift
+  echo "== evdev ($name)"
+  "$WORK/evdev" host "$WORK/input" -- env PROOT_EVDEV="$WORK/input" "$@" \
+    -w / -r "$R" -b /proc -b "$WORK/input:/dev/input" /evdev client || rc=1
+}
+evdev "proot" "$PROOT"
+evdev "proot -i 1000:1000 --link2symlink, as Selkie runs it" "$PROOT" -i 1000:1000 --link2symlink
+evdev "proot -0" "$PROOT" -0
+evdev "proot, PROOT_NO_SECCOMP=1" env PROOT_NO_SECCOMP=1 "$PROOT"
+evdev "proot, creat and openat2 blocked by seccomp" "$WORK/android-seccomp" "$PROOT"
+evdev "proot, statx answered with SIGSYS" "$WORK/android-seccomp" --statx-trap "$PROOT"
+evdev "proot, statx answered with SIGSYS, PROOT_NO_SECCOMP=1" env PROOT_NO_SECCOMP=1 "$WORK/android-seccomp" --statx-trap "$PROOT"
+echo "== evdev (proot without PROOT_EVDEV: the description is a plain file, and the client must say so)"
+if "$WORK/evdev" host "$WORK/input" -- env -u PROOT_EVDEV "$PROOT" -w / -r "$R" -b /proc \
+    -b "$WORK/input:/dev/input" /evdev client > "$WORK/evdev.off" 2>&1; then
+  echo "FAIL: the client passed with the emulation off"; rc=1
+fi
 
 echo "== link2symlink tar roundtrip"
 mkdir "$WORK/tar" "$WORK/tar-l2s"

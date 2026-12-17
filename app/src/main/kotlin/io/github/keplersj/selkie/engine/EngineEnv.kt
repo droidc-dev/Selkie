@@ -91,6 +91,11 @@ data class EngineEnv(
     val usbDevDir: File get() = File(filesDir, "usb/dev")
     /** Their sysfs entries, bound at the guest's `/sys/bus/usb/devices`. */
     val usbSysDir: File get() = File(filesDir, "usb/sys")
+    /**
+     * The game controllers Android has, as `eventN` files Selkie's proot plays input devices from (`PROOT_EVDEV`,
+     * [io.github.keplersj.selkie.gamepad.GamepadBridge]); bound at the guest's `/dev/input` (every container).
+     */
+    val gamepadDir: File get() = File(filesDir, "gamepad")
     val prootBin: File get() = File(nativeLibDir, "libproot.so")
     val prootLoader: File get() = File(nativeLibDir, "libproot-loader.so")
 
@@ -163,6 +168,9 @@ data class EngineEnv(
 
     /** The abstract socket usbshim asks for USB devices on (the guest's `DROIDC_USB_SOCKET`); one per app. */
     val usbSocket: String get() = "selkie-$uid-usb"
+
+    /** The abstract socket that serves the controller in `/dev/input/event<slot>`; one per app, as for USB. */
+    fun gamepadSocket(slot: Int): String = "selkie-$uid-pad-$slot"
 
     /**
      * The guest's `/etc/hostname`. A named container is called by its name; the default one, which has
