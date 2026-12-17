@@ -14,6 +14,7 @@
  */
 #define _GNU_SOURCE
 #include <errno.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -154,6 +155,54 @@ int main(int argc, char **argv)
 			printf("%s semtimedop when the semaphore comes in time: %d %s\n",
 			       ok ? "ok  " : "FAIL", r, strerror(e));
 			failures += !ok;
+
+			/* SEM_UNDO: what a process took is given back when
+			 * it dies, and whoever waited for it goes on.  */
+			{
+				struct sembuf take = { 0, -1, SEM_UNDO };
+				struct semid_ds ds;
+				unsigned short all[1] = { 1 };
+				pid_t child;
+				int status;
+
+				r = semctl(sem, 0, SETALL, all);
+				ok = r == 0 && semctl(sem, 0, GETVAL) == 1;
+				printf("%s semctl SETALL: %d\n", ok ? "ok  " : "FAIL", r);
+				failures += !ok;
+
+				child = fork();
+				if (child == 0) {
+					semop(sem, &take, 1);
+					kill(getpid(), SIGKILL);
+					_exit(1);
+				}
+				errno = 0;
+				waitpid(child, &status, 0);
+				r = semtimedop(sem, &down, 1, &ample);
+				e = errno;
+				ok = r == 0;
+				printf("%s SEM_UNDO gives a dead process's semaphore back: %d %s\n",
+				       ok ? "ok  " : "FAIL", r, strerror(e));
+				failures += !ok;
+
+				memset(&ds, 0, sizeof(ds));
+				r = semctl(sem, 0, IPC_STAT, &ds);
+				ok = r == 0 && ds.sem_nsems == 1 && ds.sem_otime != 0;
+				printf("%s semctl IPC_STAT: %d, %lu semaphore(s), used %s\n", ok ? "ok  " : "FAIL",
+				       r, (unsigned long) ds.sem_nsems, ds.sem_otime ? "yes" : "no");
+				failures += !ok;
+
+				r = semctl(sem, 0, GETPID);
+				ok = r == getpid();
+				printf("%s semctl GETPID is the last to use it\n", ok ? "ok  " : "FAIL");
+				failures += !ok;
+
+				r = semctl(sem, 0, GETNCNT);
+				ok = r == 0 && semctl(sem, 0, GETZCNT) == 0;
+				printf("%s semctl GETNCNT and GETZCNT with nobody waiting: %d\n",
+				       ok ? "ok  " : "FAIL", r);
+				failures += !ok;
+			}
 			semctl(sem, 0, IPC_RMID);
 		}
 
