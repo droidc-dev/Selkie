@@ -41,7 +41,7 @@ execute files from; they are executables. Built with `-Dvenus=true -Dvulkan-dloa
 |-------|-----|
 | `0001` | Builds with the NDK outside an Android source tree (`<android/log.h>` and the system-property calls the NDK has; links `liblog`), and the render server's log also goes to stderr, which is where Selkie collects it. |
 | `0002` | Destroying a device locked a mutex it had just destroyed. glibc lets that pass; Android's libc aborts the process ("pthread_mutex_lock called on a destroyed mutex"), so every guest program that destroyed a `VkDevice` took its render process down. A bug upstream too. |
-| `0003` | Memory the guest maps. Venus gives the guest a file descriptor for each host-visible `VkDeviceMemory` and the guest maps it; on Linux the descriptor comes from `VK_KHR_external_memory_fd` (a dma-buf or an opaque fd the driver exports). Android's drivers do not have that extension. They have `VK_ANDROID_external_memory_android_hardware_buffer`, so the patch allocates a `BLOB` AHardwareBuffer of the size asked, imports it as the memory, and exports the buffer's own dma-buf (taken from the handle AHardwareBuffer sends over a socket, the one public way to it). Used only when the driver says it imports AHardwareBuffers as buffer memory. |
+| `0003` | Memory the guest maps. Venus gives the guest a file descriptor for each host-visible `VkDeviceMemory` and the guest maps it; on Linux the descriptor comes from `VK_KHR_external_memory_fd` (a dma-buf or an opaque fd the driver exports). Android's drivers do not have that extension. They have `VK_ANDROID_external_memory_android_hardware_buffer`, so the patch allocates a `BLOB` AHardwareBuffer of the size asked, imports it as the memory, and exports the buffer's own dma-buf (taken from the handle AHardwareBuffer sends over a socket, the one public way to it). Used only when the driver says it imports AHardwareBuffers as buffer memory. The import uses the memory type the driver names for the buffer, which need not be the one the client asked for: Mali has one type for AHardwareBuffers and does not call it host-visible, and the client maps the buffer's fd, never through Vulkan. |
 
 ## What has run
 
@@ -53,9 +53,13 @@ execute files from; they are executables. Built with `-Dvenus=true -Dvulkan-dloa
 - On the Android emulator (API 34, x86_64, SELinux enforcing), with the server started by the app and the guest
   run under the app's proot as the app's user: the guest's `vulkaninfo` lists
   `Virtio-GPU Venus (SwiftShader ...)`, and `vkmem --no-map` passes, so the server, its worker processes and
-  the command stream work inside an app's sandbox. The emulator's Vulkan driver does not import AHardwareBuffers as buffer
-  memory, so **patch 0003's path has never run**: `vkmem` without `--no-map` fails there, as it does without
-  the patch. Whether it works on a real GPU driver (Mali, Adreno) is not known.
+  the command stream work inside an app's sandbox. The emulator's Vulkan driver does not import AHardwareBuffers
+  as buffer memory, so patch 0003's path cannot run there.
+- On a Galaxy Tab S11 (Mali-G925, Android 16), from a guest under Selkie: the device is listed as
+  `Virtio-GPU Venus (Mali-G925-Immortalis MC12)` and created. Mapping memory failed in the first build that
+  ran there, because Mali imports an AHardwareBuffer only as its memory type 1 and the guest asks for type 0;
+  the patch now imports under the driver's type. Whether a map then works on that tablet is recorded in
+  `docs/architecture.md` once someone has seen it.
 
 ## Not there
 
