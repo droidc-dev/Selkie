@@ -70,6 +70,7 @@ or any other directory with that layout via `-Pselkie.nativeBinDir=<dir>`. Gradl
 - compositor: `cd native/selkie-compositor && cargo ndk --platform 29 -t arm64-v8a -t x86_64 build --release --lib`
   (pure Rust, no C dependencies; `cargo test` runs its protocol tests on Linux). See its README.
 - proot: `third_party/proot/build.sh <outdir> <abi>` (NDK; separate workflow `.github/workflows/proot.yml`, artifact `proot-android`).
+- GPU render server (optional, experimental): `third_party/virglrenderer/build.sh <outdir> <abi>` builds `libvirgl_test_server.so` and `libvirgl_render_server.so` (NDK, meson; workflow `.github/workflows/virglrenderer.yml`, artifact `virglrenderer-android`). With them in the APK, guest Vulkan programs can reach the device's GPU through Mesa's Venus driver (see "GPU" in `docs/architecture.md`).
 
 ```
 ./gradlew assembleRelease testReleaseUnitTest      # APK + JVM tests

@@ -132,9 +132,14 @@ jobs:
   proot:
     uses: ./.github/workflows/proot.yml
 
+  # The GPU render server (experimental). In this workflow's APKs; release.yml's signed APKs go without it
+  # until it has run on a device.
+  virglrenderer:
+    uses: ./.github/workflows/virglrenderer.yml
+
   apk:
     name: Build APK and unit tests
-    needs: [droidc, proot]
+    needs: [droidc, proot, virglrenderer]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -153,6 +158,10 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: proot-android
+          path: third_party/bin
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: virglrenderer-android
           path: third_party/bin
       - name: Show native binaries
         run: find third_party/bin -type f | sort

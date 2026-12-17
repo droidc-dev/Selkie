@@ -38,8 +38,9 @@ val nativeLibs = listOf(
 )
 
 // Staged when the engine build has them and left out otherwise: droidc's udmabuf shim (crates/bufshim) is
-// newer than some pinned engines, and Selkie uses it only when it is there.
-val optionalNativeLibs = listOf("libbufshim.so")
+// newer than some pinned engines, and Selkie uses it only when it is there. The same for the GPU render
+// server (third_party/virglrenderer), which a local build may not have built.
+val optionalNativeLibs = listOf("libbufshim.so", "libvirgl_test_server.so", "libvirgl_render_server.so")
 
 // Native binaries are not committed. They are copied into src/main/jniLibs/<abi>/ from
 //   -Pselkie.nativeBinDir=<dir>   (layout <dir>/<abi>/lib*.so)   or   third_party/bin/<abi>/

@@ -15,10 +15,25 @@ import io.github.keplersj.selkie.engine.PipeWireServices
 /** One filled-in example of the `containers.droidc.session.*` keys, as editable text. */
 private data class Example(val label: String, val name: String, val renderer: String, val exec: String, val services: String)
 
+/**
+ * `sh -c` because the Vulkan driver files are named for the machine (`lvp_icd.aarch64.json`) and the socket
+ * comes from the environment.
+ */
+internal val GAME_MODE_EXEC = "[\"sh\",\"-c\",\"" +
+    "m=\$(uname -m); d=/usr/share/vulkan/icd.d; " +
+    "VK_DRIVER_FILES=\$d/lvp_icd.\$m.json exec gamescope --backend wayland -W {width} -H {height} -f -- " +
+    "env DISABLE_GAMESCOPE_WSI=1 MESA_VK_WSI_DEBUG=sw VN_DEBUG=vtest VTEST_SOCKET_NAME=\$SELKIE_VENUS_SOCKET " +
+    "VK_DRIVER_FILES=\$d/virtio_icd.\$m.json steam -gamepadui" +
+    "\"]"
+
 private val EXAMPLES = listOf(
     Example("GNOME (headless)", "GNOME", "screencast",
         """["gnome-shell","--headless"]""", PipeWireServices.JSON),
     Example("Nested compositor", "", "wayland", """["weston","--backend=wayland","--fullscreen"]""", ""),
+    // gamescope draws its own output on software Vulkan (Venus has no way to hand it frames); what it runs
+    // draws on the device's GPU through Selkie's render server and presents to gamescope's Xwayland as pixels.
+    // See "GPU" in docs/architecture.md.
+    Example("Game mode (GPU, experimental)", "gamescope", "wayland", GAME_MODE_EXEC, ""),
 )
 
 /**

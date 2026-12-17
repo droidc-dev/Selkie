@@ -15,6 +15,7 @@ MainActivity (Compose) --binds--> SessionService (foreground, specialUse)
 - `proot/` `ProotCommandBuilder` (pure argv/env, unit-tested) and `GuestFiles` (creates the host dirs/files that binds refer to: writable `/tmp`, `/run`, `/dev/shm` (`/tmp` and `/dev/shm` 1777), generated `resolv.conf`, `/etc/passwd`, `/etc/group`, `/etc/hostname`, `/etc/hosts`, and `/etc/timezone` (the device's zone id), fake `/proc/{stat,version,loadavg,uptime}` and selected `/proc/sys` values when unreadable, and a per-container `/proc/sys/kernel/hostname` even when the host file is readable; `/proc/version` uses the real `uname` release, and `SessionService` advances `/proc/uptime` every second while a container runs). Every guest process also gets `TZ` and `LANG` from the device unless the image sets them; `LANG` falls back to `C.UTF-8` when the image lacks the device's locale.
 - `usb/` `UsbBridge` (USB devices for the guest), `UsbTree` and `UsbProtocol` (pure, unit-tested).
 - `gamepad/` `GamepadBridge` (game controllers for the guest), `GamepadProtocol`, `GamepadMap`, `PadState` and `RumbleEffects` (pure, unit-tested).
+- `gpu/` `VenusServer` (runs the GPU render server; experimental).
 - `platform/PhantomProcessCheck` the one class that decides whether "Disable child process restrictions" is on.
 - `service/` `SessionService`, `ServiceState`/`Operation` state.
 - `display/` `NativeCompositor` (JNI to the Rust compositor), `CompositorView` (SurfaceView + touch/mouse/key input),
@@ -510,6 +511,39 @@ an Xbox pad, never a DualSense as itself), `/dev/uinput` (so Steam Input can't c
 read the device directly), udev entries (SDL falls back to scanning and watching `/dev/input`), and root mode,
 which doesn't run proot. None of this has run on a device yet: the proot half is tested on x86_64 Linux with a
 stand-in for this end, and the Kotlin half only by its unit tests.
+
+## GPU (experimental)
+
+Guest programs draw with llvmpipe and lavapipe, on the CPU. `gpu/VenusServer` is a way to the device's GPU for
+Vulkan (Selkie #109, droidc #73): the guest's Mesa has a driver, Venus, that sends Vulkan calls over a socket,
+and Selkie runs the other end, virglrenderer's vtest server (`third_party/virglrenderer`, in builds that have
+`libvirgl_test_server.so` and `libvirgl_render_server.so`), which makes the same calls on Android's Vulkan driver.
+
+- The server listens on `files/gpu/vtest.sock`, bound at every container's `/run/selkie-gpu`; the guest gets the
+  path as `SELKIE_VENUS_SOCKET` and nothing else. Each guest Vulkan client gets its own render process. Its output
+  is `cache/venus.log`.
+- A program uses it when started with `VN_DEBUG=vtest`, `VTEST_SOCKET_NAME=$SELKIE_VENUS_SOCKET` and Mesa's virtio
+  driver as its only Vulkan driver (`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/virtio_icd.<arch>.json`). The image
+  needs a Mesa built with Venus (Fedora's and Ubuntu's are).
+- It is opt-in per program, never set for the whole guest, because of what Venus over vtest cannot do: it has no
+  DRM device and cannot share images or fences with another process. So a Wayland compositor's own Vulkan renderer
+  does not start on it (gamescope: no primary DRM node, no `VK_KHR_external_semaphore_fd`), and a client's swapchain
+  cannot hand images to a compositor. What works is a program that renders on the GPU and presents as pixels:
+  under X11 (Xwayland) with `MESA_VK_WSI_DEBUG=sw`, which reads each frame back and copies it.
+- For gamescope game mode that gives this layout, the "Game mode" example in the session settings: gamescope itself
+  on lavapipe (with droidc's bufshim, which lets it give its frames to Selkie's compositor), and what it runs on
+  Venus with `DISABLE_GAMESCOPE_WSI=1 MESA_VK_WSI_DEBUG=sw`. The game's rendering is on the GPU; scaling and
+  compositing its frames is still on the CPU, as is the readback.
+
+What has run, and what has not:
+
+- On a Linux PC, with stock virglrenderer as the server and the Leopard image as the guest: that layout renders
+  `vkcube` through gamescope into Selkie's compositor (headless build), about 55 frames a second at 1280x800.
+- On the Android emulator: the render server built for Android serves the guest's Vulkan under Selkie's proot
+  (device listed, GPU work submitted and waited for).
+- Not on any device, and not at all: the path that lets the guest map GPU memory on Android (AHardwareBuffers, patch
+  `0003`), which every real program needs and the emulator's driver cannot exercise; FEX with x86 games; Steam.
+  Treat a session that uses it as an experiment until someone has seen it draw on a phone or tablet.
 
 ## Testing limits
 

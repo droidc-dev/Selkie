@@ -182,6 +182,10 @@ object GuestFiles {
         listOf(env.guestTmp, env.guestRun, env.guestShm, env.guestCgroup, env.guestGenerated, env.prootTmp,
             env.prootL2s, env.usbDevDir, env.usbSysDir, env.gamepadDir)
             .forEach { directory(it) }
+        if (env.hasVenus) {
+            directory(env.gpuDir, "rwx------")
+            directory(File(env.guestRun, EngineEnv.VENUS_GUEST_DIR.removePrefix("/run/")))
+        }
         if (!env.useRoot) prepareDev(env.guestDev)
         // Binds whose guest path is under /run need their mount point to exist in the writable dir.
         for (b in spec.binds + extraBinds) if (b.guest.startsWith("/run/")) {

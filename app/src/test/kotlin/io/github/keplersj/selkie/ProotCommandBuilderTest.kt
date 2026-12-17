@@ -2,6 +2,7 @@ package io.github.keplersj.selkie
 
 import io.github.keplersj.selkie.engine.Bind
 import io.github.keplersj.selkie.engine.ShellSpec
+import io.github.keplersj.selkie.gpu.VenusServer
 import io.github.keplersj.selkie.platform.PhantomProcessCheck
 import io.github.keplersj.selkie.platform.PhantomProcessCheck.State
 import io.github.keplersj.selkie.proot.GuestFiles
@@ -47,6 +48,48 @@ class ProotCommandBuilderTest {
         assertEquals("/run/droidc/root", inv.env["DROIDC_ROOT"])
         assertEquals("selkie-10234-usb", inv.env["DROIDC_USB_SOCKET"])
         assertEquals("/files/gamepad", inv.env["PROOT_EVDEV"])
+    }
+
+    @Test fun theGpuIsOfferedOnlyByABuildThatHasTheRenderServer() {
+        val without = ProotCommandBuilder(TestEnv.env(), spec).interactiveShell()
+        assertFalse(without.argv.any { it.endsWith(":/run/selkie-gpu") })
+        assertNull(without.env["SELKIE_VENUS_SOCKET"])
+
+        val dir = Files.createTempDirectory("venus").toFile()
+        try {
+            val lib = File(dir, "lib").apply { mkdirs() }
+            File(lib, "libvirgl_test_server.so").writeText("")
+            val env = TestEnv.env().copy(nativeLibDir = lib, filesDir = File(dir, "files"), cacheDir = File(dir, "cache"))
+            // Half a render server is none.
+            assertFalse(env.hasVenus)
+            File(lib, "libvirgl_render_server.so").writeText("")
+            assertTrue(env.hasVenus)
+            val inv = ProotCommandBuilder(env, spec).interactiveShell()
+            assertTrue(inv.argv.windowed(2).contains(listOf("-b", "${env.gpuDir.path}:/run/selkie-gpu")))
+            assertEquals("/run/selkie-gpu/vtest.sock", inv.env["SELKIE_VENUS_SOCKET"])
+            // A session opts in; nothing makes Venus every program's Vulkan.
+            assertNull(inv.env["VN_DEBUG"]); assertNull(inv.env["VK_DRIVER_FILES"]); assertNull(inv.env["VTEST_SOCKET_NAME"])
+
+            assertEquals(listOf(File(lib, "libvirgl_test_server.so").path, "--venus", "--no-virgl", "--no-fork",
+                "--multi-clients", "--socket-path", File(dir, "files/gpu/vtest.sock").path), VenusServer.command(env))
+            assertEquals(File(lib, "libvirgl_render_server.so").path, VenusServer.environment(env)["RENDER_SERVER_EXEC_PATH"])
+            // A socket left by a server that died would refuse the next one's bind.
+            env.gpuDir.mkdirs(); env.venusSocket.writeText("")
+            VenusServer.prepare(env)
+            assertFalse(env.venusSocket.exists())
+            assertTrue(env.gpuDir.isDirectory)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun gameModeExampleIsAJsonCommandThatKeepsGamescopeOnSoftwareAndItsGameOnTheGpu() {
+        val exec = kotlinx.serialization.json.Json.decodeFromString<List<String>>(io.github.keplersj.selkie.ui.GAME_MODE_EXEC)
+        assertEquals(listOf("sh", "-c"), exec.take(2))
+        val (gamescope, game) = exec[2].split(" -- ").also { assertEquals(2, it.size) }
+        assertTrue(gamescope.contains("lvp_icd") && !gamescope.contains("VN_DEBUG"))
+        assertTrue(game.contains("VN_DEBUG=vtest") && game.contains("VTEST_SOCKET_NAME=\$SELKIE_VENUS_SOCKET") &&
+            game.contains("virtio_icd") && game.contains("MESA_VK_WSI_DEBUG=sw") && game.contains("DISABLE_GAMESCOPE_WSI=1"))
     }
 
     @Test fun hardLinkStoreIsReachableAtItsRecordedPathInEveryLauncher() {

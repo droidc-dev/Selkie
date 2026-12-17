@@ -72,6 +72,8 @@ class ProotCommandBuilder(
         }
         // The game controllers Android has (GamepadBridge); proot plays the devices, see PROOT_EVDEV.
         bind(env.gamepadDir.path, "/dev/input")
+        // The GPU, for sessions that ask for it (VenusServer); only in builds that have the render server.
+        if (env.hasVenus) bind(env.gpuDir.path, EngineEnv.VENUS_GUEST_DIR)
         for ((guest, host) in (fakeProc + overlays).toSortedMap()) {
             bind(host.path, if (guest in listOf("/etc/ld.so.preload", "/etc/hosts", "/etc/hostname")) "$guest!" else guest)
         }
@@ -98,6 +100,9 @@ class ProotCommandBuilder(
         put("PROOT_L2S_DIR", env.prootL2s.path)
         put("PROOT_HOSTNAME", env.hostname)
         put("PROOT_EVDEV", env.gamepadDir.path)
+        // Never VN_DEBUG or a driver choice here: Venus over vtest cannot present to a Wayland compositor by
+        // itself, so making it everyone's Vulkan would break what works on software. A session opts in.
+        if (env.hasVenus) put("SELKIE_VENUS_SOCKET", EngineEnv.VENUS_GUEST_SOCKET)
     }
 
     /** Whether the guest's sudo/su/pkexec need [spawnServer] (droidc lists shims only under proot). */

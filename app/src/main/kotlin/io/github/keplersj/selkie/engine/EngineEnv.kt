@@ -96,6 +96,21 @@ data class EngineEnv(
      * [io.github.keplersj.selkie.gamepad.GamepadBridge]); bound at the guest's `/dev/input` (every container).
      */
     val gamepadDir: File get() = File(filesDir, "gamepad")
+    /**
+     * virglrenderer's vtest server, which gives guest Vulkan (Mesa's Venus driver) the device's own GPU
+     * ([io.github.keplersj.selkie.gpu.VenusServer], third_party/virglrenderer). Ships with the app, not the
+     * engine; a build without it has no GPU and says so nowhere in the guest.
+     */
+    val venusTestServer: File get() = File(nativeLibDir, "libvirgl_test_server.so")
+    /** The process the vtest server starts for each guest Vulkan client; it is the one that calls the GPU driver. */
+    val venusRenderServer: File get() = File(nativeLibDir, "libvirgl_render_server.so")
+    val hasVenus: Boolean get() = venusTestServer.isFile && venusRenderServer.isFile
+    /** Holds [venusSocket]; bound at the guest's [VENUS_GUEST_DIR] (every container). */
+    val gpuDir: File get() = File(filesDir, "gpu")
+    /** Where the vtest server listens. A file, as the guest's Mesa takes a path (`VTEST_SOCKET_NAME`). */
+    val venusSocket: File get() = File(gpuDir, VENUS_SOCKET_NAME)
+    /** Output of the vtest server and its render processes. */
+    val venusLog: File get() = File(cacheDir, "venus.log")
     val prootBin: File get() = File(nativeLibDir, "libproot.so")
     val prootLoader: File get() = File(nativeLibDir, "libproot-loader.so")
 
@@ -184,6 +199,11 @@ data class EngineEnv(
         private const val LINKER64 = "/system/bin/linker64"
 
         const val WAYLAND_DISPLAY = "wayland-0"
+        const val VENUS_SOCKET_NAME = "vtest.sock"
+        /** Where the guest sees [gpuDir]. */
+        const val VENUS_GUEST_DIR = "/run/selkie-gpu"
+        /** The guest's `SELKIE_VENUS_SOCKET`: what a session gives Mesa as `VTEST_SOCKET_NAME` to render on the GPU. */
+        const val VENUS_GUEST_SOCKET = "$VENUS_GUEST_DIR/$VENUS_SOCKET_NAME"
         /** droidc's own default container: the top of the root. */
         const val DEFAULT_CONTAINER = "default"
         /**
