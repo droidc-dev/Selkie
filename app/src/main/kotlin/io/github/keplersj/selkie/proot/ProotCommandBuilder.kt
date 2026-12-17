@@ -103,6 +103,7 @@ class ProotCommandBuilder(
         put("PROOT_L2S_DIR", env.prootL2s.path)
         put("PROOT_HOSTNAME", env.hostname)
         put("PROOT_EVDEV", env.gamepadDir.path)
+        put("PROOT_FAIL_LOG", env.prootFailLog.path)
         // Never VN_DEBUG or a driver choice here: Venus over vtest cannot present to a Wayland compositor by
         // itself, so making it everyone's Vulkan would break what works on software. A session opts in.
         if (env.hasVenus) put("SELKIE_VENUS_SOCKET", EngineEnv.VENUS_GUEST_SOCKET)
@@ -202,6 +203,7 @@ class ProotCommandBuilder(
             "PROOT_LOADER" to env.prootLoader.path, "PROOT_TMP_DIR" to env.prootTmp.path,
             "PROOT_L2S_DIR" to env.prootL2s.path, "PROOT_HOSTNAME" to env.hostname,
             "PROOT_EVDEV" to env.gamepadDir.path,
+            "PROOT_FAIL_LOG" to env.prootFailLog.path,
         ).apply {
             putAll(env.droidcLaunchEnv)
             if (ask) put(SPAWNER_ASK_ENV, "1")

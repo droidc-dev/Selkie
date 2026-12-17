@@ -114,6 +114,13 @@ data class EngineEnv(
      * its Vulkan failed (`/run/selkie-gpu/venus.log`): what it says is about the guest's own calls.
      */
     val venusLog: File get() = File(gpuDir, "venus.log")
+
+    /**
+     * Where Selkie's proot lists the system calls that fail (`PROOT_FAIL_LOG`, patch 0014), once this file is
+     * there: `adb shell run-as <package> touch files/proot-fail.log`, then start the container again. A debugging
+     * aid; nothing creates the file.
+     */
+    val prootFailLog: File get() = File(filesDir, "proot-fail.log")
     val prootBin: File get() = File(nativeLibDir, "libproot.so")
     val prootLoader: File get() = File(nativeLibDir, "libproot-loader.so")
 
