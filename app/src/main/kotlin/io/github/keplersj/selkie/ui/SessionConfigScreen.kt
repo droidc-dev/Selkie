@@ -33,7 +33,7 @@ private val EXAMPLES = listOf(
     // gamescope draws its own output on software Vulkan (Venus has no way to hand it frames); what it runs
     // draws on the device's GPU through Selkie's render server and presents to gamescope's Xwayland as pixels.
     // See "GPU" in docs/architecture.md.
-    Example("Game mode (GPU, experimental)", "gamescope", "wayland", GAME_MODE_EXEC, ""),
+    Example("Game mode (GPU)", "gamescope", "wayland", GAME_MODE_EXEC, ""),
 )
 
 /**
@@ -64,7 +64,7 @@ fun SessionConfigScreen(
             "override" -> "Using your settings below."
             else -> "This image doesn't declare a graphical session. Describe how to start it."
         }, style = MaterialTheme.typography.bodyMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (e in EXAMPLES) AssistChip(onClick = {
                 name = e.name; renderer = e.renderer; exec = e.exec; services = e.services
             }, label = { Text(e.label) })
