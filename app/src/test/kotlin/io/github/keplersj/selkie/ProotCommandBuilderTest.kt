@@ -79,7 +79,7 @@ class ProotCommandBuilderTest {
             assertFalse(env.venusSocket.exists())
             assertTrue(env.gpuDir.isDirectory)
         } finally {
-            dir.deleteRecursively()
+            dir.deleteTree()
         }
     }
 

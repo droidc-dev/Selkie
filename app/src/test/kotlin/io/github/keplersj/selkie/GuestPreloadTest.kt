@@ -53,7 +53,7 @@ class GuestPreloadTest {
             assertTrue(GuestPreload.prepare(env, spec.copy(env = mapOf("DROIDC_BUFSHIM" to ""))).getValue("/etc/ld.so.preload")
                 .readText().lines().none { it.contains("bufshim") })
         } finally {
-            dir.deleteRecursively()
+            dir.deleteTree()
         }
     }
 
