@@ -79,6 +79,7 @@ The build's version string ends in `-selkie<N>`, the number of them applied.
 | `0017-sysvipc-semctl-setval-pid.patch` | System V semaphores: `semctl` `SETVAL` and `SETALL` record the caller, as the kernel does, so `GETPID` on a set that was only given its value is not 0. Steam's web helper removed such a set as a dead client's, and the client then got `EINVAL` from every call on it (seen on a Galaxy Tab S11). `tests/tracer-pid.c` checks it. |
 | `0018-fail-log-paths.patch` | The log of 0014 names the file: calls that take a path carry it as the program gave it, and `bind` and `connect` carry a UNIX socket's name (`@name` for an abstract one). A file `<log>.all` beside the log, present when PRoot starts, adds the everyday misses (`ENOENT`, ...). |
 | `0019-fail-log-refused-call.patch` | A `[seccomp]` line of the log of 0014 named the last call PRoot had stopped at, not the call the policy refused, because a refused call never stops at its entry. It is now made from the registers read at the SIGSYS, and every line carries the call number after the name. |
+| `0020-fail-log-every-call.patch` | A file `<log>.every` beside the log of 0014, present when PRoot starts, makes PRoot stop at every system call (as `PROOT_NO_SECCOMP=1`), so the log also gets failing calls PRoot does not translate (`mmap`, `futex`, ...). Slow; for a diagnosis. |
 
 ## Tests
 

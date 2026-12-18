@@ -81,6 +81,18 @@ if grep -q 'io_setup#[0-9]*(0x1234, ' "$WORK/fail.log" && ! grep -q 'readlinkat'
 else
 	echo "FAIL the log does not name io_setup:"; cat "$WORK/fail.log"; rc=1
 fi
+echo "== fail-log (a call PRoot does not translate is logged only with <log>.every)"
+: > "$WORK/fail.log"
+PROOT_FAIL_LOG="$WORK/fail.log" "$PROOT" -w / -r / "$WORK/fail-log" plain || rc=1
+if grep -q io_setup "$WORK/fail.log"; then echo "FAIL logged without the switch"; rc=1; else echo "ok   not logged without the switch"; fi
+: > "$WORK/fail.log.every"
+PROOT_FAIL_LOG="$WORK/fail.log" "$PROOT" -w / -r / "$WORK/fail-log" plain || rc=1
+if grep -q 'io_setup#[0-9]*(0x1234, .*\[exit\]' "$WORK/fail.log"; then
+	echo "ok   log line: $(grep io_setup "$WORK/fail.log" | head -1)"
+else
+	echo "FAIL not logged with the switch:"; cat "$WORK/fail.log"; rc=1
+fi
+rm -f "$WORK/fail.log.every"
 echo "== proc-root (native)"
 "$CC" -static -O2 -Wall -Wextra -Werror -o "$WORK/proc-root" "$HERE/proc-root.c"
 "$WORK/proc-root" || rc=1

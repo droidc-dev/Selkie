@@ -127,7 +127,9 @@ data class EngineEnv(
      * there. It is in [gpuDir] so that a guest can turn the log on where the render server exists:
      * `touch /run/selkie-gpu/proot-fail.log`, then start the container again. A debugging aid; nothing creates
      * the file, and it grows until it is removed. A file `proot-fail.log.all` beside it adds the everyday
-     * misses (`ENOENT`, ...) that are otherwise left out (patch 0018).
+     * misses (`ENOENT`, ...) that are otherwise left out (patch 0018); a file `proot-fail.log.every` makes
+     * proot stop at every system call so that the log has the failing ones it does not translate too (patch
+     * 0020), which is slow.
      */
     val prootFailLog: File get() = File(gpuDir, "proot-fail.log")
     val prootBin: File get() = File(nativeLibDir, "libproot.so")
