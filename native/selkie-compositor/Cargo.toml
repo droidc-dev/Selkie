@@ -16,7 +16,7 @@ rustix = { version = "1", features = ["fs", "mm", "event", "pipe", "net"] }
 xkeysym = "0.2"
 
 [target.'cfg(target_os = "android")'.dependencies]
-jni = "0.21"
+jni = "0.22"
 rustix = { version = "1", features = ["fs", "mm", "event", "pipe", "net", "use-libc"] }
 
 [dev-dependencies]
