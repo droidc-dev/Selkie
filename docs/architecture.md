@@ -14,6 +14,8 @@ MainActivity (Compose) --binds--> SessionService (foreground, specialUse)
 - `engine/` `EngineEnv` (paths, uid, DNS), `DroidcClient` (command line, process, ring buffer, `Flow<DroidcEvent>`), `Models.kt` (sealed events, `NdjsonParser`, status/shell-spec models).
 - `proot/` `ProotCommandBuilder` (pure argv/env, unit-tested) and `GuestFiles` (creates the host dirs/files that binds refer to: writable `/tmp`, `/run`, `/dev/shm` (`/tmp` and `/dev/shm` 1777), generated `resolv.conf`, `/etc/passwd`, `/etc/group`, `/etc/hostname`, `/etc/hosts`, and `/etc/timezone` (the device's zone id), fake `/proc/{stat,version,loadavg,uptime}` and selected `/proc/sys` values when unreadable, and a per-container `/proc/sys/kernel/hostname` even when the host file is readable; `/proc/version` uses the real `uname` release, and `SessionService` advances `/proc/uptime` every second while a container runs). Every guest process also gets `TZ` and `LANG` from the device unless the image sets them; `LANG` falls back to `C.UTF-8` when the image lacks the device's locale.
 - `usb/` `UsbBridge` (USB devices for the guest), `UsbTree` and `UsbProtocol` (pure, unit-tested).
+- `gamepad/` `GamepadBridge` (game controllers for the guest), `GamepadProtocol`, `GamepadMap`, `PadState` and `RumbleEffects` (pure, unit-tested).
+- `gpu/` `VenusServer` (runs the GPU render server; experimental).
 - `platform/PhantomProcessCheck` the one class that decides whether "Disable child process restrictions" is on.
 - `service/` `SessionService`, `ServiceState`/`Operation` state.
 - `display/` `NativeCompositor` (JNI to the Rust compositor), `CompositorView` (SurfaceView + touch/mouse/key input),
@@ -478,6 +480,88 @@ timeout. A message without an `id` is logged and dropped.
 - droidc's usbshim, preloaded by `supervise`, turns an open of a placeholder into a `usb.open` request on the
   abstract socket `selkie-<uid>-usb` (`DROIDC_USB_SOCKET`). UsbBridge checks the peer's uid, calls `openDevice()`
   again and sends that fd with `SCM_RIGHTS`, so every guest open gets its own usbfs file.
+
+## Game controllers
+
+`gamepad/GamepadBridge` gives the guest the controllers Android has (Selkie #110, droidc #74), as the Linux
+input devices that SDL, Steam and Proton games open themselves. An app can't open `/dev/input`, and can't
+create a device with uinput either, so Selkie's proot plays the device (`third_party/proot`, patch 0010):
+
+- for each `InputDevice` with gamepad or joystick sources, GamepadBridge writes a description to
+  `files/gamepad/event<N>` (bound at every container's `/dev/input`, with `PROOT_EVDEV` naming the directory) and
+  listens on the abstract socket `selkie-<uid>-pad-<N>`. The file goes when the controller does;
+- proot turns a guest's open of that file into a connection to the socket, reports it as a character device and
+  answers the `EVIOC*` ioctls from the description. GamepadBridge checks the peer's uid, sends what is held at
+  that moment, then every change as `struct input_event`s. A reader that doesn't keep up loses events, as with the
+  kernel, and is then sent everything as it stands;
+- every controller is described as a wired Xbox 360 pad with the kernel xpad driver's buttons and ranges, whatever
+  it is: Android has already normalised its buttons and axes (`KEYCODE_BUTTON_*`, `AXIS_*`), and that pad is the
+  layout SDL and Steam know without a mapping. `GamepadMap` handles the differences Android leaves: a d-pad sent as
+  keys, triggers that are only buttons, and controllers Android has no layout for (right stick on RX/RY, triggers
+  on Z/RZ);
+- the events come from `CompositorView` (`onKeyDown`/`onKeyUp`/`onGenericMotionEvent`), so a controller drives
+  the guest only while the session's window has focus, and everything is released when it loses it. Keys of a
+  device that isn't a controller, and a controller's keys that aren't pad buttons, go to the compositor as before;
+- rumble: the guest uploads an `FF_RUMBLE` effect and plays it; proot passes the upload on, `RumbleEffects`
+  keeps each reader's effects, and GamepadBridge drives the controller's vibrators (`InputDevice.getVibratorManager`
+  on Android 12+, two motors when it has them), or the device's own for built-in controls.
+
+Not there: 32-bit guest programs (see the patch), gyro and touchpads, `/dev/input/js*`, hidraw (so Steam Input sees
+an Xbox pad, never a DualSense as itself), `/dev/uinput` (so Steam Input can't create its own virtual pad; games
+read the device directly), udev entries (SDL falls back to scanning and watching `/dev/input`), and root mode,
+which doesn't run proot. None of this has run on a phone or tablet yet. The proot half is tested on x86_64 Linux
+with a stand-in for this end. On the Android emulator, GamepadBridge described a virtual controller and a guest
+program under the app's proot opened it and read its identity, buttons and axis ranges; button and stick events
+from a session's window, and rumble, have only the unit tests.
+
+## GPU (experimental)
+
+Guest programs draw with llvmpipe and lavapipe, on the CPU. `gpu/VenusServer` is a way to the device's GPU for
+Vulkan (Selkie #109, droidc #73): the guest's Mesa has a driver, Venus, that sends Vulkan calls over a socket,
+and Selkie runs the other end, virglrenderer's vtest server (`third_party/virglrenderer`, in builds that have
+`libvirgl_test_server.so` and `libvirgl_render_server.so`), which makes the same calls on Android's Vulkan driver.
+
+- The server listens on `files/gpu/vtest.sock`, bound at every container's `/run/selkie-gpu`; the guest gets the
+  path as `SELKIE_VENUS_SOCKET` and nothing else. Each guest Vulkan client gets its own render process. Its output
+  is `files/gpu/venus.log`, which the guest reads as `/run/selkie-gpu/venus.log`.
+- A program uses it when started with `VN_DEBUG=vtest`, `VTEST_SOCKET_NAME=$SELKIE_VENUS_SOCKET` and Mesa's virtio
+  driver as its only Vulkan driver (`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/virtio_icd.<arch>.json`). The image
+  needs a Mesa built with Venus (Fedora's and Ubuntu's are).
+- It is opt-in per program, never set for the whole guest, because of what Venus over vtest cannot do: it has no
+  DRM device and cannot share images or fences with another process. So a Wayland compositor's own Vulkan renderer
+  does not start on it (gamescope: no primary DRM node, no `VK_KHR_external_semaphore_fd`), and a client's swapchain
+  cannot hand images to a compositor. What works is a program that renders on the GPU and presents as pixels:
+  under X11 (Xwayland) with `MESA_VK_WSI_DEBUG=sw`, which reads each frame back and copies it.
+- For gamescope game mode that gives this layout, the "Game mode" example in the session settings: gamescope itself
+  on lavapipe (with droidc's bufshim, which lets it give its frames to Selkie's compositor), and what it runs on
+  Venus with `DISABLE_GAMESCOPE_WSI=1 MESA_VK_WSI_DEBUG=sw`. The game's rendering is on the GPU; scaling and
+  compositing its frames is still on the CPU, as is the readback.
+
+What has run, and what has not:
+
+- On a Linux PC, with stock virglrenderer as the server and the Leopard image as the guest: that layout renders
+  `vkcube` through gamescope into Selkie's compositor (headless build), about 55 frames a second at 1280x800.
+- On the Android emulator (SELinux enforcing): the server the app starts serves a guest program run under the
+  app's proot as the app's user (device listed, GPU work submitted and waited for).
+- On a Galaxy Tab S11 (Mali-G925): the guest's Venus device is the tablet's GPU, memory the guest maps works
+  (allocate, map, bind, GPU fill and copy read back whole), after two fixes found there. `vkcube` under gamescope
+  in that layout draws on the Mali and shows on the tablet's screen (no frame rate was measured).
+- Steam under FEX, on the same tablet: partly. On arm64 the example starts Steam the way Leopard's own session
+  script does, `FEXBash -c "steam ..."`, after unpacking FEX's x86 root file system into the home directory once
+  (FEX mounts it through FUSE, which an Android app doesn't have). Seen working there: FEX runs x86 programs
+  (after proot patch 0011), Steam's 32-bit client downloads and installs its updates and shows its updater
+  window in the session, and Steam's x86 Vulkan drivers reach the Mali through Venus. What it took in proot is
+  patches 0011 to 0013 and `--sysvipc` (Android's kernel has no System V IPC); in Selkie, an empty
+  `/sys/bus/pci/devices` (see `EngineEnv.pciSysDir`).
+- Not yet: Steam's interface. Its web helper (Chromium) has not stayed up on the tablet: its calls to the client
+  failed ("IPC call ... failure code 12"). With 0015 and 0016 the tablet's call log showed why: the helper asked
+  who last used the client's semaphore, got 0, and removed it as a dead client's. Patch 0017 answers as the
+  kernel does and has not been tried there.
+  The tablet runs also needed things Selkie doesn't supply: Steam's bootstrap lacks the fonts its updater opens
+  (`clientui/fonts/GoNotoKurrent-*.ttf`), the helper is started through pressure-vessel, whose set-up takes
+  longer than Steam waits for it (the runs started it without), and they used the plain client
+  (`STEAM_FORCE_CLIENT=ubuntu12_32`, gamescope without `--steam`), not the example's `-steamos3` one. No game
+  has been started and no controller tried on the tablet. Treat game mode as an experiment.
 
 ## Testing limits
 

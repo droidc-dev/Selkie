@@ -52,6 +52,8 @@ import io.github.keplersj.selkie.engine.setRootModeEnabled
 import io.github.keplersj.selkie.engine.shellSpec
 import io.github.keplersj.selkie.engine.launchAvailabilityProblem
 import io.github.keplersj.selkie.link.AdbRequests
+import io.github.keplersj.selkie.gamepad.GamepadBridge
+import io.github.keplersj.selkie.gpu.VenusServer
 import io.github.keplersj.selkie.usb.UsbBridge
 import io.github.keplersj.selkie.link.Appearance
 import io.github.keplersj.selkie.link.AppearanceWatcher
@@ -180,6 +182,8 @@ class SessionService : Service() {
         noticeRestart()
         refreshStatus()
         usbBridge = UsbBridge(this, env).apply { start() }
+        gamepadBridge = GamepadBridge(this, env).apply { start() }
+        venusServer = VenusServer(env).apply { start() }
         scheduleEngineUpdate()
         watchLink = WatchLink.start(this, state, scope,
             onStopDesktop = { stopDesktop() }, onCloseTerminals = { closeTerminals(it) },
@@ -231,6 +235,8 @@ class SessionService : Service() {
         getSystemService(NotificationManager::class.java).cancel(ROOT_NOTIF_ID)
         watchLink?.close()
         usbBridge?.stop()
+        gamepadBridge?.stop()
+        venusServer?.stop()
         scope.cancel()
         super.onDestroy()
     }
@@ -810,6 +816,8 @@ class SessionService : Service() {
     private var doNotDisturbWatcher: DoNotDisturbWatcher? = null
     /** Hands the guest the USB devices Android granted (fastboot, adb). */
     private var usbBridge: UsbBridge? = null
+    private var gamepadBridge: GamepadBridge? = null
+    private var venusServer: VenusServer? = null
     private var networkWatcher: NetworkWatcher? = null
     /** Android's sensors, listened to only while something in a guest reads them. */
     private var sensorWatcher: SensorWatcher? = null

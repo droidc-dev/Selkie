@@ -1,0 +1,189 @@
+Say "TracerPid: 0" in /proc/<pid>/status, and back System V shared
+memory with a memory file.
+
+PRoot traces every process it runs, and /proc/<pid>/status says so. A
+program that takes a tracer for a debugger then behaves differently:
+Steam's client breaks into the "debugger" at each failed assertion, so
+under PRoot assertions it survives everywhere else end it with SIGTRAP
+(seen on a Galaxy Tab S11: "updateui_xwin.cpp (1466) : BFileExists(
+m_FontFileRegular )", then "Trace/breakpoint trap", before the client
+downloaded anything). The extension that already rewrites
+/proc/<pid>/mountinfo now also opens a copy of /proc/<pid>/status and
+/proc/<pid>/task/<tid>/status with "TracerPid:\t0" for the processes of
+this PRoot. Other processes' files are left alone. PROOT_NO_MOUNTINFO
+turns both off.
+
+The System V IPC emulation (--sysvipc) made its shared memory by
+opening /dev/ashmem, which SELinux denies to apps since Android 10, so
+shmget() always failed with ENOSPC there. It now asks for an anonymous
+memory file (memfd_create) first.
+
+License: GPL-2.0-or-later, like the proot sources it modifies.
+---
+diff --git a/src/extension/mountinfo/mountinfo.c b/src/extension/mountinfo/mountinfo.c
+index 9b66c76..178e424 100644
+--- a/src/extension/mountinfo/mountinfo.c
++++ b/src/extension/mountinfo/mountinfo.c
+@@ -4,6 +4,11 @@
+ #include <limits.h>              /* INT_MAX,  */
+ #include <linux/limits.h>        /* PATH_MAX,  */
+ #include <string.h>              /* strlen, strcmp */
++#include <stdlib.h>              /* strtol, free */
++#include <stdio.h>               /* FILE, getline */
++#include <stdbool.h>             /* bool */
++#include <unistd.h>              /* unlink, close */
++#include <talloc.h>              /* talloc_free */
+ 
+ static void mountinfo_check_open_path(Tracee *tracee, char path[PATH_MAX]) {
+ 	/* Try matching "/proc/<PID>/mountinfo"  */
+@@ -123,6 +128,102 @@ end_line_scan2: ;
+ 
+ }
+ 
++/**
++ * "/proc/<PID>/status" and "/proc/<PID>/task/<TID>/status" say who
++ * traces the process, and under PRoot that is always PRoot.  Programs
++ * that take a tracer for a debugger then behave differently: Steam's
++ * client stops on a breakpoint at every failed assertion, including
++ * the ones it survives everywhere else.  Open a copy that says
++ * "TracerPid:\t0" in place of the file of a process PRoot traces.
++ */
++/* The copies outlive the handling of one event: a call that Android's
++ * seccomp policy blocked is made again later (see tracee/seccomp.c), by
++ * which time a file tied to the tracee's current context is gone.  Keep
++ * the last few, and remove them as new ones come and at exit.  */
++#define STATUS_COPIES 16
++static char *status_copies[STATUS_COPIES];
++static unsigned int status_next;
++
++static void status_remove_copies(void) {
++	unsigned int i;
++
++	for (i = 0; i < STATUS_COPIES; i++) {
++		if (status_copies[i] != NULL)
++			unlink(status_copies[i]);
++	}
++}
++
++static const char *status_copy_name(void) {
++	static bool registered;
++	char *name = create_temp_name(NULL, "status");
++	int fd;
++
++	if (name == NULL)
++		return NULL;
++	fd = mkstemp(name);
++	if (fd < 0) {
++		talloc_free(name);
++		return NULL;
++	}
++	close(fd);
++	if (!registered) {
++		registered = true;
++		atexit(status_remove_copies);
++	}
++	if (status_copies[status_next] != NULL) {
++		unlink(status_copies[status_next]);
++		talloc_free(status_copies[status_next]);
++	}
++	status_copies[status_next] = name;
++	status_next = (status_next + 1) % STATUS_COPIES;
++	return name;
++}
++
++static void status_check_open_path(Tracee *tracee, char path[PATH_MAX]) {
++	size_t len = strlen(path);
++	char *end = NULL;
++	long target_pid;
++	const char *new_path;
++	FILE *real_fp, *new_fp;
++	char *line = NULL;
++	size_t line_size = 0;
++	ssize_t line_len;
++
++	if (len <= 6 + 7 || strncmp(path, "/proc/", 6) != 0
++	    || strcmp(path + len - 7, "/status") != 0)
++		return;
++	target_pid = strtol(path + 6, &end, 10);
++	if (end == path + 6 || target_pid <= 0 || target_pid > INT_MAX)
++		return;
++	if (strncmp(end, "/task/", 6) == 0) {
++		target_pid = strtol(end + 6, &end, 10);
++		if (target_pid <= 0 || target_pid > INT_MAX)
++			return;
++	}
++	if (end != path + len - 7 || get_tracee(tracee, target_pid, false) == NULL)
++		return;
++
++	real_fp = fopen(path, "r");
++	if (real_fp == NULL)
++		return;
++	new_path = status_copy_name();
++	new_fp = new_path != NULL ? fopen(new_path, "w") : NULL;
++	if (new_fp == NULL) {
++		fclose(real_fp);
++		return;
++	}
++	while ((line_len = getline(&line, &line_size, real_fp)) > 0) {
++		if (strncmp(line, "TracerPid:", 10) == 0)
++			fputs("TracerPid:\t0\n", new_fp);
++		else
++			fwrite(line, line_len, 1, new_fp);
++	}
++	free(line);
++	fclose(real_fp);
++	if (fclose(new_fp) == 0)
++		strncpy(path, new_path, PATH_MAX);
++}
++
+ int mountinfo_callback(Extension *extension, ExtensionEvent event,
+         intptr_t data1 UNUSED, intptr_t data2 UNUSED)
+ {
+@@ -133,6 +234,7 @@ int mountinfo_callback(Extension *extension, ExtensionEvent event,
+ 		Sysnum num = get_sysnum(tracee, ORIGINAL);
+ 		if (num == PR_open || num == PR_openat) {
+ 			mountinfo_check_open_path(tracee, (char*) data1);
++			status_check_open_path(tracee, (char*) data1);
+ 		}
+         return 0;
+ 	}
+diff --git a/src/extension/sysvipc/sysvipc_shm.c b/src/extension/sysvipc/sysvipc_shm.c
+index 6cb56e1..232d4b2 100644
+--- a/src/extension/sysvipc/sysvipc_shm.c
++++ b/src/extension/sysvipc/sysvipc_shm.c
+@@ -23,6 +23,8 @@
+ 
+ #ifdef __ANDROID__
+ #include <linux/ashmem.h> /* ASHMEM_* */
++#include <sys/syscall.h>  /* __NR_memfd_create */
++#include <unistd.h>       /* syscall, ftruncate */
+ #else
+ #include <unistd.h> /* ftruncate */
+ #endif
+@@ -613,11 +615,23 @@ int sysvipc_shm_namespace_destructor(struct SysVIpcNamespace *ipc_namespace) {
+ 
+ static int sysvipc_shm_do_allocate(size_t size, int shmid) {
+ #ifdef __ANDROID__
+-	int fd = open("/dev/ashmem", O_RDWR, 0);
+-	if (fd < 0) return -ENOSPC;
+-
++	/* An app may not open /dev/ashmem since Android 10 (SELinux
++	 * denies it), which made every shmget() fail with ENOSPC; an
++	 * anonymous memory file is allowed and maps the same way.  */
+ 	char name_buffer[ASHMEM_NAME_LEN] = {0};
++	int fd;
++
+ 	snprintf(name_buffer, ASHMEM_NAME_LEN - 1, "sysvshm_0x%X", shmid);
++	fd = syscall(__NR_memfd_create, name_buffer, 0);
++	if (fd >= 0) {
++		if (ftruncate(fd, size) == 0)
++			return fd;
++		close(fd);
++	}
++
++	fd = open("/dev/ashmem", O_RDWR, 0);
++	if (fd < 0) return -ENOSPC;
++
+ 	ioctl(fd, ASHMEM_SET_NAME, name_buffer);
+ 
+ 	int ret = ioctl(fd, ASHMEM_SET_SIZE, size);

@@ -67,6 +67,12 @@ data class EngineEnv(
      * Android gave Selkie for that device ([io.github.keplersj.selkie.usb.UsbBridge]). Preloaded by supervise.
      */
     val usbshimLib: File get() = File(engineLibDir, "libusbshim.so")
+    /**
+     * glibc LD_PRELOAD shim that stands in for `/dev/udmabuf`, so a nested compositor (gamescope) starts on
+     * software Vulkan and hands its frames to Selkie's compositor as files it can map. Preloaded by
+     * supervise. Engines older than droidc's `crates/bufshim` do not have it, so it is used only when present.
+     */
+    val bufshimLib: File get() = File(engineLibDir, "libbufshim.so")
 
     /** Android cannot exec files from app storage directly. */
     val droidcCommand: List<String>
@@ -85,6 +91,47 @@ data class EngineEnv(
     val usbDevDir: File get() = File(filesDir, "usb/dev")
     /** Their sysfs entries, bound at the guest's `/sys/bus/usb/devices`. */
     val usbSysDir: File get() = File(filesDir, "usb/sys")
+    /**
+     * The game controllers Android has, as `eventN` files Selkie's proot plays input devices from (`PROOT_EVDEV`,
+     * [io.github.keplersj.selkie.gamepad.GamepadBridge]); bound at the guest's `/dev/input` (every container).
+     */
+    val gamepadDir: File get() = File(filesDir, "gamepad")
+
+    /**
+     * An empty directory bound over the guest's `/sys/bus/pci/devices`. Android lets an app see that the directory
+     * is there but not list it, and libpci (in Chromium's GPU process, so in Steam's web helper) then falls back to
+     * /proc/bus/pci and exits the process when that fails too. A phone has no PCI devices an app can use anyway.
+     */
+    val pciSysDir: File get() = File(filesDir, "pci-sys")
+    /**
+     * virglrenderer's vtest server, which gives guest Vulkan (Mesa's Venus driver) the device's own GPU
+     * ([io.github.keplersj.selkie.gpu.VenusServer], third_party/virglrenderer). Ships with the app, not the
+     * engine; a build without it has no GPU and says so nowhere in the guest.
+     */
+    val venusTestServer: File get() = File(nativeLibDir, "libvirgl_test_server.so")
+    /** The process the vtest server starts for each guest Vulkan client; it is the one that calls the GPU driver. */
+    val venusRenderServer: File get() = File(nativeLibDir, "libvirgl_render_server.so")
+    val hasVenus: Boolean get() = venusTestServer.isFile && venusRenderServer.isFile
+    /** Holds [venusSocket] and [venusLog]; bound at the guest's [VENUS_GUEST_DIR] (every container). */
+    val gpuDir: File get() = File(filesDir, "gpu")
+    /** Where the vtest server listens. A file, as the guest's Mesa takes a path (`VTEST_SOCKET_NAME`). */
+    val venusSocket: File get() = File(gpuDir, VENUS_SOCKET_NAME)
+    /**
+     * Output of the vtest server and its render processes. Next to the socket, so the guest can read why
+     * its Vulkan failed (`/run/selkie-gpu/venus.log`): what it says is about the guest's own calls.
+     */
+    val venusLog: File get() = File(gpuDir, "venus.log")
+
+    /**
+     * Where Selkie's proot lists the system calls that fail (`PROOT_FAIL_LOG`, patch 0014), once this file is
+     * there. It is in [gpuDir] so that a guest can turn the log on where the render server exists:
+     * `touch /run/selkie-gpu/proot-fail.log`, then start the container again. A debugging aid; nothing creates
+     * the file, and it grows until it is removed. A file `proot-fail.log.all` beside it adds the everyday
+     * misses (`ENOENT`, ...) that are otherwise left out (patch 0018); a file `proot-fail.log.every` makes
+     * proot stop at every system call so that the log has the failing ones it does not translate too (patch
+     * 0020), which is slow.
+     */
+    val prootFailLog: File get() = File(gpuDir, "proot-fail.log")
     val prootBin: File get() = File(nativeLibDir, "libproot.so")
     val prootLoader: File get() = File(nativeLibDir, "libproot-loader.so")
 
@@ -158,6 +205,9 @@ data class EngineEnv(
     /** The abstract socket usbshim asks for USB devices on (the guest's `DROIDC_USB_SOCKET`); one per app. */
     val usbSocket: String get() = "selkie-$uid-usb"
 
+    /** The abstract socket that serves the controller in `/dev/input/event<slot>`; one per app, as for USB. */
+    fun gamepadSocket(slot: Int): String = "selkie-$uid-pad-$slot"
+
     /**
      * The guest's `/etc/hostname`. A named container is called by its name; the default one, which has
      * no name the user chose, is `selkie`.
@@ -170,6 +220,11 @@ data class EngineEnv(
         private const val LINKER64 = "/system/bin/linker64"
 
         const val WAYLAND_DISPLAY = "wayland-0"
+        const val VENUS_SOCKET_NAME = "vtest.sock"
+        /** Where the guest sees [gpuDir]. */
+        const val VENUS_GUEST_DIR = "/run/selkie-gpu"
+        /** The guest's `SELKIE_VENUS_SOCKET`: what a session gives Mesa as `VTEST_SOCKET_NAME` to render on the GPU. */
+        const val VENUS_GUEST_SOCKET = "$VENUS_GUEST_DIR/$VENUS_SOCKET_NAME"
         /** droidc's own default container: the top of the root. */
         const val DEFAULT_CONTAINER = "default"
         /**

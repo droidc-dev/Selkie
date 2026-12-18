@@ -1,0 +1,215 @@
+Honour openat2 RESOLVE_IN_ROOT.
+
+0001 left RESOLVE_IN_ROOT answering ENOSYS. FEX, the x86 emulator that
+runs Steam on arm64, opens every file of its x86 root file system with
+openat2(rootfs_fd, path, RESOLVE_IN_ROOT) and on any error but EXDEV
+opens the same path on the host instead, so under proot no x86 program
+found its libraries ("libc.so.6: cannot open shared object file").
+
+The walk 0001 added for RESOLVE_BENEATH now also runs for
+RESOLVE_IN_ROOT, with the directory of the call as its root: an absolute
+path or symlink starts again from that directory and ".." stays in it. A
+magic link fails with EXDEV, as in the kernel. openat(2) can't be told
+where the root is, so the call is made on the guest path the walk ends
+at, with AT_FDCWD. Where seccomp blocked openat2 (Android), that path is
+written below the tracee's stack for the openat that is made in its
+place. RESOLVE_NO_XDEV keeps answering ENOSYS.
+
+License: GPL-2.0-or-later, like the proot sources it modifies.
+---
+diff --git a/src/path/canon.c b/src/path/canon.c
+index a8e80be..3a3af1d 100644
+--- a/src/path/canon.c
++++ b/src/path/canon.c
+@@ -496,10 +496,20 @@ static bool is_l2s_link(const char *target)
+  * a ".." above that directory or a magic link (the symlinks below
+  * /proc/<pid>/) all fail with EXDEV.  Hard links emulated by
+  * link2symlink are not symlinks to the guest, so they aren't checked.
++ *
++ * With RESOLVE_IN_ROOT, that directory is the root of the walk: an
++ * absolute path or symlink starts again from it and ".." stays in it
++ * (a magic link fails with EXDEV).  The kernel can't be asked to do
++ * that through openat(2), so the guest path the walk ends at is
++ * written to @resolved, which the caller opens in place of
++ * (@dir_fd, @user_path); its symlinks are already followed, but for a
++ * final one when @deref_final is false.
+  */
+ int resolve_openat2(Tracee *tracee, int dir_fd, const char *user_path,
+-		    bool deref_final, uint64_t resolve)
++		    bool deref_final, uint64_t resolve, char resolved[PATH_MAX])
+ {
++	bool in_root     = (resolve & 0x10) != 0;
++	char root_path[PATH_MAX];
+ 	bool beneath     = (resolve & 0x08) != 0;
+ 	bool no_symlinks = (resolve & 0x04) != 0;
+ 	bool no_magic    = (resolve & 0x02) != 0 || no_symlinks;
+@@ -517,7 +527,7 @@ int resolve_openat2(Tracee *tracee, int dir_fd, const char *user_path,
+ 	if (user_path[0] == '\0')
+ 		return 0; /* ENOENT, from openat(2).  */
+ 
+-	if (user_path[0] == '/') {
++	if (user_path[0] == '/' && !in_root) {
+ 		if (beneath)
+ 			return -EXDEV;
+ 		strcpy(guest_path, "/");
+@@ -538,6 +548,9 @@ int resolve_openat2(Tracee *tracee, int dir_fd, const char *user_path,
+ 			return status;
+ 	}
+ 
++	if (in_root)
++		strcpy(root_path, guest_path);
++
+ 	if (strlen(user_path) >= PATH_MAX)
+ 		return -ENAMETOOLONG;
+ 	strcpy(work, user_path);
+@@ -562,6 +575,9 @@ int resolve_openat2(Tracee *tracee, int dir_fd, const char *user_path,
+ 					return -EXDEV;
+ 				depth--;
+ 			}
++			/* Like "/..", which is "/".  */
++			if (in_root && strcmp(guest_path, root_path) == 0)
++				continue;
+ 			pop_component(guest_path);
+ 			continue;
+ 		}
+@@ -630,7 +646,8 @@ int resolve_openat2(Tracee *tracee, int dir_fd, const char *user_path,
+ 			if (is_l2s_link(target)) {
+ 				if (!IS_FINAL(finality))
+ 					return -ENOTDIR;
+-				return 0;
++				strcpy(guest_path, scratch_path);
++				goto end;
+ 			}
+ 
+ 			if (no_symlinks)
+@@ -648,7 +665,7 @@ int resolve_openat2(Tracee *tracee, int dir_fd, const char *user_path,
+ 		if (target[0] == '/') {
+ 			if (beneath)
+ 				return -EXDEV;
+-			strcpy(guest_path, "/");
++			strcpy(guest_path, in_root ? root_path : "/");
+ 		}
+ 
+ 		/* Walk the target, then what was left of the path.  */
+@@ -662,5 +679,13 @@ int resolve_openat2(Tracee *tracee, int dir_fd, const char *user_path,
+ 		finality = NOT_FINAL;
+ 	}
+ 
++end:
++	if (in_root) {
++		/* A trailing slash still asks for a directory.  */
++		if (finality == FINAL_SLASH && strlen(guest_path) + 1 < PATH_MAX
++		    && guest_path[strlen(guest_path) - 1] != '/')
++			strcat(guest_path, "/");
++		strcpy(resolved, guest_path);
++	}
+ 	return 0;
+ }
+diff --git a/src/path/canon.h b/src/path/canon.h
+index 08f830c..7662341 100644
+--- a/src/path/canon.h
++++ b/src/path/canon.h
+@@ -33,7 +33,7 @@ extern int canonicalize(Tracee *tracee, const char *user_path, bool deref_final,
+ 			char guest_path[PATH_MAX], unsigned int nb_recursion);
+ 
+ extern int resolve_openat2(Tracee *tracee, int dir_fd, const char *user_path,
+-			   bool deref_final, uint64_t resolve);
++			   bool deref_final, uint64_t resolve, char resolved[PATH_MAX]);
+ 
+ struct openat2_how;
+ extern int prepare_openat2(Tracee *tracee, char path[PATH_MAX], struct openat2_how *how,
+diff --git a/src/syscall/enter.c b/src/syscall/enter.c
+index e7681d7..ded9d95 100644
+--- a/src/syscall/enter.c
++++ b/src/syscall/enter.c
+@@ -154,8 +154,10 @@ static int translate_sysarg(Tracee *tracee, Reg reg, Type type)
+  * Reads the call's arguments from the @tracee's CURRENT registers.  On
+  * success, @path is the guest path, @how holds the flags and mode for
+  * the openat(2) that replaces the call, and @deref_final tells whether
+- * its last component is dereferenced.  Otherwise this function returns
+- * -errno.  It is also used when Android's seccomp policy blocks the
++ * its last component is dereferenced; the result is 1 when, for
++ * RESOLVE_IN_ROOT, @path is an absolute path that replaces the call's
++ * own (its directory argument is then AT_FDCWD), otherwise 0.  On
++ * failure this function returns -errno.  It is also used when Android's seccomp policy blocks the
+  * call (see tracee/seccomp.c).
+  */
+ int prepare_openat2(Tracee *tracee, char path[PATH_MAX], struct openat2_how *how, bool *deref_final)
+@@ -202,10 +204,20 @@ int prepare_openat2(Tracee *tracee, char path[PATH_MAX], struct openat2_how *how
+ 			 || ((how->flags & O_EXCL) != 0 && (how->flags & O_CREAT) != 0));
+ 
+ 	if (walk) {
++		char resolved[PATH_MAX];
++
+ 		status = resolve_openat2(tracee, peek_reg(tracee, CURRENT, SYSARG_1), path,
+-					 *deref_final, how->resolve);
++					 *deref_final, how->resolve, resolved);
+ 		if (status < 0)
+ 			return status;
++
++		/* RESOLVE_IN_ROOT: the walk found the file, as a path
++		 * from the guest's root.  */
++		if ((how->resolve & OPENAT2_RESOLVE_IN_ROOT) != 0 && path[0] != '\0') {
++			strcpy(path, resolved);
++			poke_reg(tracee, SYSARG_1, AT_FDCWD);
++			return 1;
++		}
+ 	}
+ 	return 0;
+ }
+diff --git a/src/syscall/openat2.h b/src/syscall/openat2.h
+index 61b844e..832f1dd 100644
+--- a/src/syscall/openat2.h
++++ b/src/syscall/openat2.h
+@@ -53,7 +53,8 @@ struct openat2_how {
+  * restarts the call as openat(2).  */
+ #define OPENAT2_RESOLVE_WALKED	(OPENAT2_RESOLVE_NO_MAGICLINKS	\
+ 				 | OPENAT2_RESOLVE_NO_SYMLINKS	\
+-				 | OPENAT2_RESOLVE_BENEATH)
++				 | OPENAT2_RESOLVE_BENEATH	\
++				 | OPENAT2_RESOLVE_IN_ROOT)
+ 
+ #ifndef __O_TMPFILE
+ #define __O_TMPFILE 020000000
+@@ -104,7 +105,7 @@ static inline int openat2_check_how(const struct openat2_how *how, uint64_t size
+ 
+ 	/* Not emulated yet: callers that probe openat2(2) treat ENOSYS
+ 	 * as "unsupported" and fall back to their own resolution.  */
+-	if ((how->resolve & (OPENAT2_RESOLVE_IN_ROOT | OPENAT2_RESOLVE_NO_XDEV)) != 0)
++	if ((how->resolve & OPENAT2_RESOLVE_NO_XDEV) != 0)
+ 		return -ENOSYS;
+ 
+ 	return (how->resolve & OPENAT2_RESOLVE_WALKED) != 0 ? 1 : 0;
+diff --git a/src/tracee/seccomp.c b/src/tracee/seccomp.c
+index 503cc21..a82f96b 100644
+--- a/src/tracee/seccomp.c
++++ b/src/tracee/seccomp.c
+@@ -194,6 +194,28 @@ static int handle_seccomp_event_common(Tracee *tracee)
+ 			set_result_after_seccomp(tracee, ret);
+ 			break;
+ 		}
++		if (ret > 0) {
++			/* RESOLVE_IN_ROOT: the call is made again on the
++			 * path the walk found (prepare_openat2() set
++			 * AT_FDCWD), written below the stack; the stack
++			 * pointer comes back with the other registers
++			 * when the restarted call ends.  */
++			word_t size = strlen(path) + 1;
++			word_t address = peek_reg(tracee, CURRENT, STACK_POINTER);
++
++			if (address <= RED_ZONE_SIZE + size + 16) {
++				set_result_after_seccomp(tracee, -EFAULT);
++				break;
++			}
++			address = (address - RED_ZONE_SIZE - size) & ~(word_t) 15;
++			ret = write_data(tracee, address, path, size);
++			if (ret < 0) {
++				set_result_after_seccomp(tracee, ret);
++				break;
++			}
++			poke_reg(tracee, STACK_POINTER, address);
++			poke_reg(tracee, SYSARG_2, address);
++		}
+ 		set_sysnum(tracee, PR_openat);
+ 		poke_reg(tracee, SYSARG_3, how.flags);
+ 		poke_reg(tracee, SYSARG_4, how.mode);

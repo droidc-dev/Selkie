@@ -66,7 +66,7 @@ class GuestPermissionsTest {
             File(rootfs, "usr/lib/locale/en_US.utf8").mkdirs()
             val s = spec.copy(rootfs = rootfs.path)
             val directories = listOf(env.guestTmp, env.guestRun, env.guestShm, env.guestCgroup,
-                env.guestGenerated, env.prootTmp, env.prootL2s, env.usbDevDir, env.usbSysDir,
+                env.guestGenerated, env.prootTmp, env.prootL2s, env.usbDevDir, env.usbSysDir, env.gamepadDir,
                 File(env.guestRun, "droidc"), File(env.guestRun, "droidc/root"),
                 File(env.guestRun, "media"), File(env.guestRun, "media/selkie"),
                 File(env.guestRun, "media/selkie/Internal"), env.guestRuntimeDir.parentFile,
