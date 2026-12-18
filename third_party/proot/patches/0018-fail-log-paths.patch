@@ -1,0 +1,124 @@
+The log of failing calls names the file.
+
+A line of PROOT_FAIL_LOG gave a failing call's arguments as numbers, so
+an open(2) that was refused did not say of what. The calls that take a
+path now carry it, quoted, as the program gave it, and bind(2) and
+connect(2) carry the name of a UNIX socket ("@name" for an abstract
+one). The ordinary misses (ENOENT, EAGAIN, ...) stay out unless a file
+"<log>.all" exists beside the log when PRoot starts.
+
+diff --git a/src/tracee/seccomp.c b/src/tracee/seccomp.c
+index 4ac6022..da413cc 100644
+--- a/src/tracee/seccomp.c
++++ b/src/tracee/seccomp.c
+@@ -68,15 +68,23 @@ void restart_syscall_after_seccomp(Tracee* tracee) {
+  * to exist so that the variable can stay set and the log be turned on by
+  * creating it.
+  */
++static bool fail_log_all;
++
+ static int fail_log_fd(void)
+ {
+ 	static int fd = -2;
+ 
+ 	if (fd == -2) {
+ 		const char *path = getenv("PROOT_FAIL_LOG");
++		char all[PATH_MAX];
++
+ 		fd = path == NULL ? -1 : open(path, O_WRONLY | O_APPEND | O_CLOEXEC);
+ 		if (fd < 0)
+ 			fd = -1;
++		/* A file "<log>.all" beside it asks for the ordinary misses
++		 * (ENOENT, ...) too.  */
++		if (fd >= 0 && snprintf(all, sizeof(all), "%s.all", path) < (int) sizeof(all))
++			fail_log_all = access(all, F_OK) == 0;
+ 	}
+ 	return fd;
+ }
+@@ -98,26 +106,82 @@ void fail_log_note(Tracee *tracee, const char *format, ...)
+ 	dprintf(fd, "%ld %d %s %s\n", (long) time(NULL), tracee->pid, tracee->exe ?: "?", note);
+ }
+ 
++/**
++ * The path a failing call named, as the program gave it: the string of
++ * the calls that take one, the name of a UNIX socket for bind(2) and
++ * connect(2).  Empty when the call names none or it can't be read.
++ */
++static void failed_call_path(Tracee *tracee, char *path, size_t size)
++{
++	Reg reg;
++
++	path[0] = '\0';
++	switch (get_sysnum(tracee, ORIGINAL)) {
++	case PR_open: case PR_access: case PR_stat: case PR_lstat: case PR_execve:
++	case PR_chdir: case PR_mkdir: case PR_unlink: case PR_rmdir: case PR_readlink:
++	case PR_statfs: case PR_truncate: case PR_chmod: case PR_inotify_add_watch + 0x10000:
++		reg = SYSARG_1;
++		break;
++	case PR_openat: case PR_openat2: case PR_faccessat: case PR_faccessat2:
++	case PR_newfstatat: case PR_statx: case PR_mkdirat: case PR_unlinkat:
++	case PR_readlinkat: case PR_execveat: case PR_fchmodat: case PR_mknodat:
++	case PR_inotify_add_watch: case PR_name_to_handle_at:
++		reg = SYSARG_2;
++		break;
++	case PR_bind: case PR_connect: {
++		char address[112];
++		word_t length = peek_reg(tracee, ORIGINAL, SYSARG_3);
++
++		if (length <= 2 || length > 110)
++			return;
++		memset(address, 0, sizeof(address));
++		if (read_data(tracee, address, peek_reg(tracee, ORIGINAL, SYSARG_2), length) < 0)
++			return;
++		if (*(unsigned short *) address != 1 /* AF_UNIX */)
++			return;
++		/* An abstract name starts with a NUL.  */
++		snprintf(path, size, " \"%s%s\"", address[2] == '\0' ? "@" : "",
++			address[2] == '\0' ? address + 3 : address + 2);
++		return;
++	}
++	default:
++		return;
++	}
++
++	if (size < 8)
++		return;
++	path[0] = ' ';
++	path[1] = '"';
++	if (read_string(tracee, path + 2, peek_reg(tracee, ORIGINAL, reg), size - 4) < 0) {
++		path[0] = '\0';
++		return;
++	}
++	path[size - 3] = '\0';
++	strcat(path, "\"");
++}
++
+ void log_failed_syscall(Tracee *tracee, const char *where, word_t result)
+ {
++	char path[512];
+ 	long error = -(long) result;
+ 	int fd = fail_log_fd();
+ 
+ 	if (fd < 0 || error <= 0 || error >= 4096)
+ 		return;
+ 	/* The ordinary misses of a path search say nothing.  */
+-	if (error == ENOENT || error == EAGAIN || error == EINTR || error == ECHILD
+-	    || error == ETIMEDOUT || error == EEXIST || error == ENOTDIR || error == EINPROGRESS || error == ENOTTY)
++	if (!fail_log_all && (error == ENOENT || error == EAGAIN || error == EINTR || error == ECHILD
++	    || error == ETIMEDOUT || error == EEXIST || error == ENOTDIR || error == EINPROGRESS || error == ENOTTY))
+ 		return;
+ 
+-	dprintf(fd, "%ld %d %s %s(0x%lx, 0x%lx, 0x%lx, 0x%lx) = -%ld %s [%s]\n",
++	failed_call_path(tracee, path, sizeof(path));
++	dprintf(fd, "%ld %d %s %s(0x%lx, 0x%lx, 0x%lx, 0x%lx)%s = -%ld %s [%s]\n",
+ 		(long) time(NULL), tracee->pid, tracee->exe ?: "?",
+ 		stringify_sysnum(get_sysnum(tracee, ORIGINAL)),
+ 		(unsigned long) peek_reg(tracee, ORIGINAL, SYSARG_1),
+ 		(unsigned long) peek_reg(tracee, ORIGINAL, SYSARG_2),
+ 		(unsigned long) peek_reg(tracee, ORIGINAL, SYSARG_3),
+ 		(unsigned long) peek_reg(tracee, ORIGINAL, SYSARG_4),
+-		error, strerror(error), where);
++		path, error, strerror(error), where);
+ }
+ 
+ /**
