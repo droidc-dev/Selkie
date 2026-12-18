@@ -78,6 +78,7 @@ The build's version string ends in `-selkie<N>`, the number of them applied.
 | `0016-sysvipc-sem-undo-semctl.patch` | System V semaphores: `SEM_UNDO` is honoured (what a process took is given back when it ends, so a lock held by a program that crashed is free again, and those waiting are woken), and `semctl` answers `IPC_STAT`, `IPC_SET`, `SETALL`, `GETPID`, `GETNCNT` and `GETZCNT`, which were `EINVAL`. `tests/tracer-pid.c` checks them against the kernel and in each mode. |
 | `0017-sysvipc-semctl-setval-pid.patch` | System V semaphores: `semctl` `SETVAL` and `SETALL` record the caller, as the kernel does, so `GETPID` on a set that was only given its value is not 0. Steam's web helper removed such a set as a dead client's, and the client then got `EINVAL` from every call on it (seen on a Galaxy Tab S11). `tests/tracer-pid.c` checks it. |
 | `0018-fail-log-paths.patch` | The log of 0014 names the file: calls that take a path carry it as the program gave it, and `bind` and `connect` carry a UNIX socket's name (`@name` for an abstract one). A file `<log>.all` beside the log, present when PRoot starts, adds the everyday misses (`ENOENT`, ...). |
+| `0019-fail-log-refused-call.patch` | A `[seccomp]` line of the log of 0014 named the last call PRoot had stopped at, not the call the policy refused, because a refused call never stops at its entry. It is now made from the registers read at the SIGSYS, and every line carries the call number after the name. |
 
 ## Tests
 

@@ -72,6 +72,15 @@ mkdir "$WORK/native"
 echo "== tracer-pid (native)"
 "$CC" -static -O2 -Wall -Wextra -Werror -o "$WORK/tracer-pid" "$HERE/tracer-pid.c"
 "$WORK/tracer-pid" --sysvipc || rc=1
+echo "== fail-log (the log names the call the seccomp policy refused)"
+"$CC" -static -O2 -Wall -Wextra -Werror -o "$WORK/fail-log" "$HERE/fail-log.c"
+: > "$WORK/fail.log"
+PROOT_FAIL_LOG="$WORK/fail.log" "$WORK/android-seccomp" --io-setup-trap "$PROOT" -w / -r / "$WORK/fail-log" || rc=1
+if grep -q 'io_setup#[0-9]*(0x1234, ' "$WORK/fail.log" && ! grep -q 'readlinkat' "$WORK/fail.log"; then
+	echo "ok   log line: $(grep io_setup "$WORK/fail.log" | head -1)"
+else
+	echo "FAIL the log does not name io_setup:"; cat "$WORK/fail.log"; rc=1
+fi
 echo "== proc-root (native)"
 "$CC" -static -O2 -Wall -Wextra -Werror -o "$WORK/proc-root" "$HERE/proc-root.c"
 "$WORK/proc-root" || rc=1
