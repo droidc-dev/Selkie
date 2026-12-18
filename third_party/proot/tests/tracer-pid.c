@@ -206,6 +206,30 @@ int main(int argc, char **argv)
 			semctl(sem, 0, IPC_RMID);
 		}
 
+		/* A set whose value was only ever set: GETPID names who set
+		 * it.  Steam's web helper removes a set that answers 0 as
+		 * left behind by a dead client. */
+		{
+			int sem = semget(IPC_PRIVATE, 2, IPC_CREAT | 0600);
+			unsigned short both[2] = { 0, 0 };
+			int r, ok;
+
+			semctl(sem, 0, SETVAL, 0);
+			r = semctl(sem, 0, GETPID);
+			ok = sem >= 0 && r == getpid();
+			printf("%s semctl GETPID after SETVAL alone\n", ok ? "ok  " : "FAIL");
+			failures += !ok;
+			semctl(sem, 0, IPC_RMID);
+
+			sem = semget(IPC_PRIVATE, 2, IPC_CREAT | 0600);
+			semctl(sem, 0, SETALL, both);
+			r = semctl(sem, 1, GETPID);
+			ok = sem >= 0 && r == getpid();
+			printf("%s semctl GETPID after SETALL alone\n", ok ? "ok  " : "FAIL");
+			failures += !ok;
+			semctl(sem, 0, IPC_RMID);
+		}
+
 		/* shmat(2) at an address: where it was asked for (FEX gives
 		 * its 32-bit programs the address it passed), EINVAL off a
 		 * page boundary without SHM_RND and on memory in use

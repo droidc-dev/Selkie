@@ -554,7 +554,9 @@ What has run, and what has not:
   patches 0011 to 0013 and `--sysvipc` (Android's kernel has no System V IPC); in Selkie, an empty
   `/sys/bus/pci/devices` (see `EngineEnv.pciSysDir`).
 - Not yet: Steam's interface. Its web helper (Chromium) has not stayed up on the tablet: its calls to the client
-  failed ("IPC call ... failure code 12"), which patches 0015 and 0016 are aimed at and have not been tried there.
+  failed ("IPC call ... failure code 12"). With 0015 and 0016 the tablet's call log showed why: the helper asked
+  who last used the client's semaphore, got 0, and removed it as a dead client's. Patch 0017 answers as the
+  kernel does and has not been tried there.
   The tablet runs also needed things Selkie doesn't supply: Steam's bootstrap lacks the fonts its updater opens
   (`clientui/fonts/GoNotoKurrent-*.ttf`), the helper is started through pressure-vessel, whose set-up takes
   longer than Steam waits for it (the runs started it without), and they used the plain client
