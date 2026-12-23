@@ -57,6 +57,9 @@ class MainActivity : ComponentActivity() {
     private val serviceState = mutableStateOf<SessionService?>(null)
     /** A container a selkie://container/NAME link asked to show, such as the watch's Open on phone. */
     private val linkedContainer = mutableStateOf<String?>(null)
+
+    /** Android's "Manage space" asked for the Storage screen ([ManageSpaceActivity]). */
+    private val storageAsked = mutableStateOf(false)
     private val conn = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             serviceState.value = (binder as SessionService.LocalBinder).service
@@ -82,6 +85,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) linkedContainer.value = WatchProtocol.containerFromLink(intent?.dataString)
         bindService(SessionService.intent(this), conn, Context.BIND_AUTO_CREATE)
         if (savedInstanceState == null) takeNotificationTap(intent)
+        if (savedInstanceState == null && intent?.action == ACTION_STORAGE) storageAsked.value = true
         setContent {
             val fold by rememberFold(this)
             SelkieTheme(dark = isSystemInDarkTheme() || deviceClassOf(LocalConfiguration.current) == DeviceClass.Tv) {
@@ -95,6 +99,7 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         WatchProtocol.containerFromLink(intent.dataString)?.let { linkedContainer.value = it }
         takeNotificationTap(intent)
+        if (intent.action == ACTION_STORAGE) storageAsked.value = true
     }
 
     private fun takeNotificationTap(intent: Intent?) {
@@ -126,6 +131,11 @@ class MainActivity : ComponentActivity() {
         } + Section.entries.mapIndexed { i, s ->
             KeyboardShortcutInfo(s.label, SECTION_KEYS[i], KeyEvent.META_CTRL_ON)
         }))
+    }
+
+    companion object {
+        /** Opens the Storage screen: what [ManageSpaceActivity] sends. */
+        const val ACTION_STORAGE = "io.github.keplersj.selkie.action.STORAGE"
     }
 
     override fun onDestroy() {
@@ -181,6 +191,9 @@ class MainActivity : ComponentActivity() {
                 detailRequest++
             }
             linkedContainer.value = null
+        }
+        LaunchedEffect(storageAsked.value) {
+            if (storageAsked.value) { screen = "space"; storageAsked.value = false }
         }
         // On a TV the desktop waits for a mouse or trackpad, which a remote can't stand in for.
         val tv = currentDeviceClass() == DeviceClass.Tv
@@ -346,6 +359,17 @@ class MainActivity : ComponentActivity() {
                 screen == "shape" -> { BackHandler { screen = "auto" }; ShapeSettingsScreen(service) { screen = "auto" } }
                 screen == "terminal-settings" -> { BackHandler { screen = "auto" }; TerminalSettingsScreen { screen = "auto" } }
                 screen == "storage" -> { BackHandler { screen = "auto" }; StorageScreen(service, state.container) { screen = "auto" } }
+                screen == "space" -> {
+                    BackHandler { screen = "auto" }
+                    SpaceScreen(service,
+                        onOpenContainer = { name ->
+                            if (name != state.container) service.selectContainer(name)
+                            section = Section.Containers
+                            screen = "auto"
+                            detailRequest++
+                        },
+                        onBack = { screen = "auto" })
+                }
                 screen == "android-state" -> { BackHandler { screen = "auto" }; AndroidStateScreen(service, state.container) { screen = "auto" } }
                 screen == "phantom" -> {
                     BackHandler { screen = "auto" }
@@ -449,6 +473,7 @@ class MainActivity : ComponentActivity() {
                             Section.Settings -> SettingsScreen(rail, phantom, state.suFound,
                                 onPhantomHelp = { screen = "phantom" },
                                 onAbout = { screen = "about" },
+                                onStorage = { screen = "space" },
                                 onShape = { screen = "shape" },
                                 onTerminal = { screen = "terminal-settings" },
                                 engineBlockers = service.engineBlockers())

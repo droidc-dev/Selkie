@@ -78,6 +78,8 @@ fun SettingsContent(
     onAbout: () -> Unit,
     onShape: () -> Unit = {},
     onTerminal: () -> Unit = {},
+    /** Opens where Selkie's storage goes. */
+    onStorage: () -> Unit = {},
     /** Whether Selkie has All files access, for containers' shared storage (#112). */
     filesAccess: Boolean = true,
     onFilesAccess: () -> Unit = {},
@@ -124,7 +126,9 @@ fun SettingsContent(
                     trailing = { TextButton(onClick = onFilesAccess) { Text(if (filesAccess) "Change" else "Allow") } })
                 GroupItem(usedBytes?.let { "${formatBytes(it)} used by Selkie" } ?: "Storage",
                     supporting = "${formatBytes(freeBytes)} free on this device",
-                    leading = { Icon(SelkieIcons.Storage, contentDescription = null) })
+                    leading = { Icon(SelkieIcons.Storage, contentDescription = null) },
+                    trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
+                    onClick = onStorage, onClickLabel = "See what uses it")
                 GroupItem(if (suFound) "Root available" else "Not rooted",
                     supporting = if (suFound) "Turn root mode on for a container in its Settings tab"
                         else "Root mode needs Magisk, KernelSU or APatch",
@@ -173,6 +177,7 @@ fun SettingsContent(
 fun SettingsScreen(rail: Boolean, phantom: PhantomProcessCheck.State, suFound: Boolean,
                    onPhantomHelp: () -> Unit, onAbout: () -> Unit, onShape: () -> Unit = {},
                    onTerminal: () -> Unit = {},
+                   onStorage: () -> Unit = {},
                    /** What uses the engine now ([io.github.keplersj.selkie.service.SessionService.engineBlockers]). */
                    engineBlockers: Set<EngineBlocker> = emptySet()) {
     val ctx = LocalContext.current
@@ -210,7 +215,7 @@ fun SettingsScreen(rail: Boolean, phantom: PhantomProcessCheck.State, suFound: B
                     .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName))
             }
         },
-        onAbout = onAbout, onShape = onShape, onTerminal = onTerminal, filesAccess = filesAccess,
+        onAbout = onAbout, onShape = onShape, onTerminal = onTerminal, onStorage = onStorage, filesAccess = filesAccess,
         liveUpdatesOff = liveUpdatesOff,
         engine = engine,
         engineTime = { DateUtils.formatDateTime(ctx, it, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH) },

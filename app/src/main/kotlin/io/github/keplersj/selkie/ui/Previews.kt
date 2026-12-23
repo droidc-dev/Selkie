@@ -608,6 +608,26 @@ fun AndroidStateUnsignedPreview() = PreviewFrame {
     AndroidStateContent(container = "default", shared = false, values = androidStateFixture, onBack = noop)
 }
 
+@PhonePreviews @TabletPreview
+@Composable
+fun SpacePreview() = PreviewFrame {
+    SpaceContent(
+        use = io.github.keplersj.selkie.storage.StorageUse(
+            containers = listOf(
+                io.github.keplersj.selkie.storage.ContainerUse("default", yourFiles = 6_657_199_308, system = 3_865_470_566, versions = 2),
+                io.github.keplersj.selkie.storage.ContainerUse("work", yourFiles = 1_503_238_553, system = 5_046_586_572, versions = 1)),
+            downloads = 1_288_490_188, linked = 912_680_550),
+        freeBytes = 103_079_215_104, cleaning = false, cleanError = null,
+        onCleanUp = noop, onOpenContainer = {}, onBack = noop)
+}
+
+@PhonePreviews
+@Composable
+fun SpaceMeasuringPreview() = PreviewFrame {
+    SpaceContent(use = null, freeBytes = 103_079_215_104, cleaning = false, cleanError = null,
+        onCleanUp = noop, onOpenContainer = {}, onBack = noop)
+}
+
 // --- Images, Activity and Settings ---
 
 @Composable

@@ -29,6 +29,7 @@
         android:icon="@mipmap/ic_launcher"
         android:banner="@drawable/tv_banner"
         android:label="Selkie"
+        android:manageSpaceActivity=".ManageSpaceActivity"
         android:requestLegacyExternalStorage="true"
         android:theme="@style/Theme.Selkie">
 
@@ -68,6 +69,14 @@
                 android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
                 android:resource="@xml/usb_device_filter" />
         </activity>
+
+        <!-- App info's "Manage space", in place of "Clear storage": opens Selkie's Storage screen. Only
+             Android's own settings start it. -->
+        <activity
+            android:name=".ManageSpaceActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.NoDisplay" />
 
         <!-- One Linux app from a home screen shortcut (AppShortcuts), in its own task per app. -->
         <activity
