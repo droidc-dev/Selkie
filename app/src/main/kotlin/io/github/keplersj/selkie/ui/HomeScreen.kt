@@ -121,6 +121,7 @@ fun HomeScreen(
     onStorage: () -> Unit = {},
     /** Opens the screen that shows what the selected container reads under `/run/android`. */
     onAndroidState: () -> Unit = {},
+    onLogs: () -> Unit = {},
     /** Opens one of the selected container's apps on its own; returns why it can't, or null. */
     onOpenApp: (AppEntry) -> String? = { null },
     /** False where the navigation rail carries the New container button instead. */
@@ -152,7 +153,7 @@ fun HomeScreen(
         onOpenTerminal = onOpenTerminal, onOpenDesktop = onOpenDesktop, onConfigureDesktop = onConfigureDesktop,
         onUpgrade = onUpgrade, onRollback = onRollback, onChangeImage = onSwitch,
         onRemove = { removing = state.container }, onRootMode = onRootMode, onRefresh = onRefresh,
-        onOpenApp = onOpenApp, onStorage = onStorage, onAndroidState = onAndroidState,
+        onOpenApp = onOpenApp, onStorage = onStorage, onAndroidState = onAndroidState, onLogs = onLogs,
     )
 
     val remove: (String) -> Unit = { name -> removing = name }
@@ -220,6 +221,7 @@ private class DetailActions(
     val onOpenApp: (AppEntry) -> String?,
     val onStorage: () -> Unit = {},
     val onAndroidState: () -> Unit = {},
+    val onLogs: () -> Unit = {},
 )
 
 /** The desktop belongs to another container. Selkie runs one desktop at a time. */
@@ -686,6 +688,11 @@ private fun Settings(state: ServiceState, a: DetailActions) {
             leading = { Icon(SelkieIcons.Device, contentDescription = null) },
             trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
             onClick = if (state.rootMode) null else a.onAndroidState)
+        GroupItem("Logs",
+            supporting = "The last session, its services, and installs and updates",
+            leading = { Icon(SelkieIcons.Logs, contentDescription = null) },
+            trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
+            onClick = a.onLogs)
     }
     if (state.suFound || state.rootMode) {
         SectionTitle("Administrator (root)")

@@ -59,7 +59,9 @@ import io.github.keplersj.selkie.service.SessionService
  * screen keeps it running (Stop ends it). Selkie's own controls float over it for a few seconds at a time.
  */
 @Composable
-fun DesktopScreen(service: SessionService, onTerminal: () -> Unit = {}, onBack: () -> Unit, immersive: Boolean = true) {
+fun DesktopScreen(service: SessionService, onTerminal: () -> Unit = {}, onBack: () -> Unit, immersive: Boolean = true,
+                  /** Opens the session chooser, and a container's log, from the card a closed session leaves. */
+                  onSessions: () -> Unit = {}, onLogs: (String) -> Unit = {}) {
     val state by service.state.collectAsState()
     val desktop = state.desktop
     var viewRef by remember { mutableStateOf<CompositorView?>(null) }
@@ -141,6 +143,17 @@ fun DesktopScreen(service: SessionService, onTerminal: () -> Unit = {}, onBack: 
                 CircularProgressIndicator()
                 Text(state.desktopApp?.let { "Opening ${it.name}…" } ?: "Starting the session…", color = Color.White, modifier = Modifier.padding(top = 12.dp))
             }
+            is DesktopState.Ended -> SessionEndedCard(desktop.session, desktop.container, desktop.at, desktop.logTail,
+                terminals = state.sessions.count { it.container == desktop.container && it.running },
+                canChoose = desktop.container == state.container && state.graphicalSessions.count { it.runnable } > 1,
+                onStartAgain = {
+                    service.dismissDesktopError()
+                    size?.let { service.startDesktop(it.first, it.second) }
+                },
+                onChoose = { service.dismissDesktopError(); onSessions() },
+                onShowLog = { onLogs(desktop.container) },
+                onBack = { service.dismissDesktopError(); onBack() },
+                modifier = Modifier.align(Alignment.Center))
             is DesktopState.Failed -> Card(Modifier.align(Alignment.Center).padding(24.dp).widthIn(max = 640.dp)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(state.desktopApp?.let { "${it.name} stopped" } ?: "The session stopped", style = MaterialTheme.typography.titleMedium)
@@ -159,7 +172,7 @@ fun DesktopScreen(service: SessionService, onTerminal: () -> Unit = {}, onBack: 
             }
             else -> {}
         }
-        if (desktop !is DesktopState.Failed) {
+        if (desktop !is DesktopState.Failed && desktop !is DesktopState.Ended) {
             DesktopControlsLayer(controls, paused = stopping || switching, onLeave = onBack) {
                 DesktopControls(
                     container = state.desktopContainer ?: state.container,

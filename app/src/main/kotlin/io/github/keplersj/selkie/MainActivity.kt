@@ -258,6 +258,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         val openTerminal: () -> Unit = { if (full) xrTerminal = true else screen = "terminal" }
+        var logsOf by remember { mutableStateOf<String?>(null) }
         // What an image Selkie can't check would cost the containers already here, for the questions that ask.
         val unsignedLowers = if (state.trustLoaded) Trust.lowers(state.trustMembers, state.trustChoices, trusted = false) else null
         // The tile's tap, once its container is the one showing and its state is read.
@@ -394,7 +395,15 @@ class MainActivity : ComponentActivity() {
                         state.desktopContainer?.let { if (it != state.container) service.selectContainer(it) }
                         openTerminal()
                     },
-                    onBack = { screen = "auto"; service.refreshStatus() })
+                    onBack = { screen = "auto"; service.refreshStatus() },
+                    onSessions = { screen = "session" },
+                    onLogs = { logsOf = it; screen = "logs" })
+                screen == "logs" -> {
+                    // From a session that closed, Back returns to its card; from Settings, to Settings.
+                    val back = { screen = if (state.desktop is DesktopState.Ended || state.desktop is DesktopState.Failed) "desktop" else "auto" }
+                    BackHandler(onBack = back)
+                    LogsScreen(service, logsOf ?: state.container, onBack = back)
+                }
                 screen == "tv-pointer" -> {
                     BackHandler { screen = "auto" }
                     // Pairing a mouse from the gate carries on into the desktop.
@@ -523,6 +532,7 @@ class MainActivity : ComponentActivity() {
                                 onRootMode = { service.setRootMode(it) },
                                 onStorage = { screen = "storage" },
                                 onAndroidState = { screen = "android-state" },
+                                onLogs = { logsOf = state.container; screen = "logs" },
                                 onOpenApp = openApp,
                                 newInList = !rail,
                                 onDetailShown = { homeDetail = it },

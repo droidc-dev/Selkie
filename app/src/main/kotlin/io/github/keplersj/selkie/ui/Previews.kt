@@ -3,6 +3,7 @@ package io.github.keplersj.selkie.ui
 import io.github.keplersj.selkie.trust.Trust
 import android.content.res.Configuration
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -705,6 +706,35 @@ fun SettingsPreview() = SettingsSection(PhantomProcessCheck.State.OK, suFound = 
 @PhonePreviews
 @Composable
 fun SettingsRestrictedPreview() = SettingsSection(PhantomProcessCheck.State.RESTRICTED, suFound = true, notifications = false)
+
+@PhonePreviews @TabletPreview
+@Composable
+fun LogsPreview() = PreviewFrame {
+    LogsContent("default", io.github.keplersj.selkie.service.ContainerLogs.Tab.Session,
+        text = listOf("compositor: 390x844 at 3.0", "user-services: 14 units started", "portal: file chooser ready",
+            "media: session registered", "gnome-shell: logging out", "gnome-session: all clients ended",
+            "session exited with status 0").joinToString("\n"),
+        onTab = {}, onCopy = noop, onShare = noop, onBack = noop)
+}
+
+@PhonePreviews
+@Composable
+fun LogsEmptyPreview() = PreviewFrame {
+    LogsContent("default", io.github.keplersj.selkie.service.ContainerLogs.Tab.Engine, text = "",
+        onTab = {}, onCopy = noop, onShare = noop, onBack = noop)
+}
+
+@PhonePreviews @TabletPreview
+@Composable
+fun SessionEndedPreview() = PreviewFrame {
+    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black),
+        contentAlignment = androidx.compose.ui.Alignment.Center) {
+        SessionEndedCard("GNOME", "default", at = 1_763_474_520_000,
+            logTail = "gnome-shell: logging out\ngnome-session: all clients ended\nsession exited with status 0",
+            terminals = 2, canChoose = true, onStartAgain = noop, onChoose = noop, onShowLog = noop, onBack = noop,
+            zone = java.time.ZoneOffset.UTC)
+    }
+}
 
 private val trustedPair = listOf(Trust.Member("default", true), Trust.Member("scratch", true))
 

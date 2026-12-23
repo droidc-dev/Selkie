@@ -65,6 +65,11 @@ sealed interface DesktopState {
     data object Starting : DesktopState
     data class Running(val width: Int, val height: Int) : DesktopState
     data class Failed(val message: String, val logTail: String) : DesktopState
+    /**
+     * The session closed by itself without an error (someone logged out of it, say). Shown in place of
+     * the empty screen it would leave, until the person goes on from there.
+     */
+    data class Ended(val container: String, val session: String?, val at: Long, val logTail: String) : DesktopState
 }
 
 data class ServiceState(

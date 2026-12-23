@@ -1001,8 +1001,11 @@ class SessionService : Service() {
                     logTail = logTail(env)))
                 // A failed app stays prepared, so Try again opens it again.
                 if (code == 0 || killed) pendingApp = null
+                val sessionName = _state.value.desktopSession
                 _state.update { it.copy(desktop =
-                    if (code == 0 || killed) DesktopState.Stopped
+                    // A whole session that closed by itself says so; an app that closed is just closed.
+                    if (code == 0 && app == null) DesktopState.Ended(env.container, sessionName, System.currentTimeMillis(), logTail(env, 6))
+                    else if (code == 0 || killed) DesktopState.Stopped
                     else DesktopState.Failed("${app?.name ?: "The session"} exited with status $code", logTail(env)),
                     desktopContainer = null, desktopSession = null, desktopSessionId = null, desktopApp = if (code == 0 || killed) null else app) }
                 updateForeground(force = true)
@@ -1577,7 +1580,7 @@ class SessionService : Service() {
     }
 
     fun dismissDesktopError() {
-        if (_state.value.desktop is DesktopState.Failed) {
+        if (_state.value.desktop.let { it is DesktopState.Failed || it is DesktopState.Ended }) {
             pendingApp = null
             _state.update { it.copy(desktop = DesktopState.Stopped, desktopApp = null) }
         }
@@ -1588,9 +1591,12 @@ class SessionService : Service() {
         compositor = null
     }
 
-    private fun logTail(env: EngineEnv): String = try {
-        env.desktopLog.readLines().takeLast(40).joinToString("\n")
+    private fun logTail(env: EngineEnv, lines: Int = 40): String = try {
+        env.desktopLog.readLines().takeLast(lines).joinToString("\n")
     } catch (_: Exception) { "" }
+
+    /** [container]'s log files, for the screen that shows them. */
+    fun logSources(container: String): List<ContainerLogs.Source> = ContainerLogs.sources(newEnv(container))
 
     /** Writes the session override (`droidc session set`) and refreshes. */
     fun configureSession(renderer: String, exec: String, services: String?, name: String?, onDone: (String?) -> Unit) {
