@@ -729,6 +729,7 @@ class SessionService : Service() {
         if (enc == lastRecord) return
         lastRecord = enc
         prefs.edit().apply { if (recs.isEmpty()) remove(KEY_RUNNING) else putString(KEY_RUNNING, enc) }.apply()
+        io.github.keplersj.selkie.platform.ContainerTileService.refresh(this)
     }
 
     /** A new process that finds sessions recorded as running: the previous one ended without stopping them. */
@@ -1705,10 +1706,10 @@ class SessionService : Service() {
         private const val TAG = "SelkieDesktop"
         private const val CHANNEL = "sessions"
         private const val NOTIF_ID = NotificationIds.SESSION
-        private const val PREFS = "selkie"
-        private const val KEY_CONTAINER = "container"
+        internal const val PREFS = "selkie"
+        internal const val KEY_CONTAINER = "container"
         /** What ran, as [encodeRunRecords] writes it; left behind when Android ends the process. */
-        private const val KEY_RUNNING = "running"
+        internal const val KEY_RUNNING = "running"
         /** When the last engine update check finished (wall clock, ms). */
         private const val KEY_ENGINE_CHECK = "engine_update_check"
         private const val ENGINE_CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000

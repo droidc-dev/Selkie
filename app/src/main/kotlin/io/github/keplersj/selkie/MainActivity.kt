@@ -10,6 +10,12 @@ import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Bundle
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.AlertDialog
+import io.github.keplersj.selkie.service.RunRecord
+import io.github.keplersj.selkie.platform.ContainerTile
+import android.service.quicksettings.TileService
 import android.os.IBinder
 import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
@@ -58,6 +64,9 @@ class MainActivity : ComponentActivity() {
     /** A container a selkie://container/NAME link asked to show, such as the watch's Open on phone. */
     private val linkedContainer = mutableStateOf<String?>(null)
 
+    /** The Quick Settings tile was tapped: the container, and whether to stop it (else start it). */
+    private val tileAsk = mutableStateOf<Pair<String, Boolean>?>(null)
+
     /** Android's "Manage space" asked for the Storage screen ([ManageSpaceActivity]). */
     private val storageAsked = mutableStateOf(false)
     private val conn = object : ServiceConnection {
@@ -86,6 +95,7 @@ class MainActivity : ComponentActivity() {
         bindService(SessionService.intent(this), conn, Context.BIND_AUTO_CREATE)
         if (savedInstanceState == null) takeNotificationTap(intent)
         if (savedInstanceState == null && intent?.action == ACTION_STORAGE) storageAsked.value = true
+        if (savedInstanceState == null) takeTile(intent)
         setContent {
             val fold by rememberFold(this)
             SelkieTheme(dark = isSystemInDarkTheme() || deviceClassOf(LocalConfiguration.current) == DeviceClass.Tv) {
@@ -100,6 +110,21 @@ class MainActivity : ComponentActivity() {
         WatchProtocol.containerFromLink(intent.dataString)?.let { linkedContainer.value = it }
         takeNotificationTap(intent)
         if (intent.action == ACTION_STORAGE) storageAsked.value = true
+        takeTile(intent)
+    }
+
+    private fun takeTile(intent: Intent?) {
+        when (intent?.action) {
+            ACTION_TILE_START, ACTION_TILE_STOP -> intent.getStringExtra(EXTRA_CONTAINER)
+                ?.takeIf { EngineEnv.isValidContainerName(it) }
+                ?.let { tileAsk.value = it to (intent.action == ACTION_TILE_STOP) }
+            // Touch and hold on the tile: Android asks for its settings, which is its container.
+            TileService.ACTION_QS_TILE_PREFERENCES -> {
+                val prefs = getSharedPreferences(SessionService.PREFS, Context.MODE_PRIVATE)
+                linkedContainer.value = ContainerTile.container(prefs.getString(ContainerTile.KEY_CONTAINER, null),
+                    prefs.getString(SessionService.KEY_CONTAINER, null))
+            }
+        }
     }
 
     private fun takeNotificationTap(intent: Intent?) {
@@ -136,6 +161,10 @@ class MainActivity : ComponentActivity() {
     companion object {
         /** Opens the Storage screen: what [ManageSpaceActivity] sends. */
         const val ACTION_STORAGE = "io.github.keplersj.selkie.action.STORAGE"
+        /** The Quick Settings tile's taps ([ContainerTileService]), with [EXTRA_CONTAINER]. */
+        const val ACTION_TILE_START = "io.github.keplersj.selkie.action.TILE_START"
+        const val ACTION_TILE_STOP = "io.github.keplersj.selkie.action.TILE_STOP"
+        const val EXTRA_CONTAINER = "container"
     }
 
     override fun onDestroy() {
@@ -227,6 +256,40 @@ class MainActivity : ComponentActivity() {
             }
         }
         val openTerminal: () -> Unit = { if (full) xrTerminal = true else screen = "terminal" }
+        // The tile's tap, once its container is the one showing and its state is read.
+        var stopAsk by remember { mutableStateOf<String?>(null) }
+        val tile = tileAsk.value
+        LaunchedEffect(tile, state.container, state.statusLoaded) {
+            val (name, stop) = tile ?: return@LaunchedEffect
+            if (summaries(state).none { it.name == name }) {
+                if (state.statusLoaded) tileAsk.value = null
+                return@LaunchedEffect
+            }
+            if (name != state.container) { service.selectContainer(name); return@LaunchedEffect }
+            if (!state.statusLoaded) return@LaunchedEffect
+            tileAsk.value = null
+            section = Section.Containers
+            screen = "auto"
+            detailRequest++
+            if (stop) stopAsk = name
+            else if (state.graphical != null) openDesktop() else openTerminal()
+        }
+        stopAsk?.let { name ->
+            val running = summaries(state).firstOrNull { it.name == name }?.takeIf { it.running }
+            if (running == null) stopAsk = null
+            else AlertDialog(
+                onDismissRequest = { stopAsk = null },
+                title = { Text("Stop $name?") },
+                text = { Text("This closes " + ContainerTile.closes(RunRecord(name, running.desktop, terminals = running.terminals)) +
+                    ". Anything unsaved in them is lost.") },
+                confirmButton = { TextButton(onClick = {
+                    stopAsk = null
+                    if (state.desktopContainer == name) service.stopDesktop()
+                    service.closeTerminals(name)
+                }) { Text("Stop") } },
+                dismissButton = { TextButton(onClick = { stopAsk = null }) { Text("Keep running") } },
+            )
+        }
         // In a car, Selkie is parked-only: while driving one screen stands in for all of it.
         val driving = rememberCarDriving()
         val car = currentDeviceClass() == DeviceClass.Car
@@ -474,6 +537,7 @@ class MainActivity : ComponentActivity() {
                                 onPhantomHelp = { screen = "phantom" },
                                 onAbout = { screen = "about" },
                                 onStorage = { screen = "space" },
+                                containers = summaries(state).map { it.name },
                                 onShape = { screen = "shape" },
                                 onTerminal = { screen = "terminal-settings" },
                                 engineBlockers = service.engineBlockers())

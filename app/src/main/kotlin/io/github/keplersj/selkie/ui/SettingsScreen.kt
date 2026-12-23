@@ -2,6 +2,18 @@ package io.github.keplersj.selkie.ui
 
 import android.app.usage.StorageStatsManager
 import android.app.NotificationManager
+import android.app.StatusBarManager
+import android.content.ComponentName
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.RadioButton
+import androidx.compose.ui.semantics.Role
+import io.github.keplersj.selkie.R
+import io.github.keplersj.selkie.platform.ContainerTile
+import io.github.keplersj.selkie.platform.ContainerTileService
+import io.github.keplersj.selkie.service.SessionService
 import android.content.Context
 import android.content.Intent
 import android.os.Process
@@ -80,6 +92,9 @@ fun SettingsContent(
     onTerminal: () -> Unit = {},
     /** Opens where Selkie's storage goes. */
     onStorage: () -> Unit = {},
+    /** The Quick Settings tile's container, or null where there is none to choose. */
+    tileContainer: String? = null,
+    onTile: () -> Unit = {},
     /** Whether Selkie has All files access, for containers' shared storage (#112). */
     filesAccess: Boolean = true,
     onFilesAccess: () -> Unit = {},
@@ -135,6 +150,16 @@ fun SettingsContent(
                     leading = { Icon(SelkieIcons.Root, contentDescription = null) })
             }
 
+            if (tileContainer != null) {
+                SectionTitle("Android", Modifier.padding(top = 8.dp))
+                Group {
+                    GroupItem("Quick Settings tile",
+                        supporting = "Starts or stops $tileContainer from Android's Quick Settings. Stopping asks first.",
+                        leading = { Icon(SelkieIcons.Containers, contentDescription = null) },
+                        trailing = { TextButton(onClick = onTile) { Text("Change") } })
+                }
+            }
+
             SectionTitle("Terminal", Modifier.padding(top = 8.dp))
             Group {
                 GroupItem("Text size and extra keys", supporting = "Adjust text size and choose keys for the terminal",
@@ -178,6 +203,8 @@ fun SettingsScreen(rail: Boolean, phantom: PhantomProcessCheck.State, suFound: B
                    onPhantomHelp: () -> Unit, onAbout: () -> Unit, onShape: () -> Unit = {},
                    onTerminal: () -> Unit = {},
                    onStorage: () -> Unit = {},
+                   /** The containers the Quick Settings tile can be for. */
+                   containers: List<String> = emptyList(),
                    /** What uses the engine now ([io.github.keplersj.selkie.service.SessionService.engineBlockers]). */
                    engineBlockers: Set<EngineBlocker> = emptySet()) {
     val ctx = LocalContext.current
@@ -207,7 +234,30 @@ fun SettingsScreen(rail: Boolean, phantom: PhantomProcessCheck.State, suFound: B
     val free by produceState(0L) {
         value = withContext(Dispatchers.IO) { runCatching { StatFs(ctx.filesDir.path).availableBytes }.getOrDefault(0L) }
     }
+    val prefs = remember { ctx.getSharedPreferences(SessionService.PREFS, Context.MODE_PRIVATE) }
+    var tileContainer by remember(containers) {
+        mutableStateOf(ContainerTile.container(prefs.getString(ContainerTile.KEY_CONTAINER, null)?.takeIf { it in containers },
+            containers.firstOrNull()))
+    }
+    var choosingTile by remember { mutableStateOf(false) }
+    if (choosingTile) TileDialog(containers, tileContainer,
+        canAdd = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
+        onChoose = { name ->
+            tileContainer = name
+            prefs.edit().putString(ContainerTile.KEY_CONTAINER, name).apply()
+            ContainerTileService.refresh(ctx)
+        },
+        onAdd = {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) runCatching {
+                ctx.getSystemService(StatusBarManager::class.java).requestAddTileService(
+                    ComponentName(ctx, ContainerTileService::class.java), ContainerTile.label(tileContainer),
+                    android.graphics.drawable.Icon.createWithResource(ctx, R.drawable.ic_tile), ctx.mainExecutor) { }
+            }
+            choosingTile = false
+        },
+        onDismiss = { choosingTile = false })
     SettingsContent(rail, phantom, notificationsOn, used, free, suFound, BuildConfig.DEBUG, BuildConfig.VERSION_NAME,
+        tileContainer = tileContainer.takeIf { containers.isNotEmpty() }, onTile = { choosingTile = true },
         onPhantomHelp = onPhantomHelp,
         onNotificationSettings = {
             runCatching {
@@ -226,6 +276,48 @@ fun SettingsScreen(rail: Boolean, phantom: PhantomProcessCheck.State, suFound: B
             }
         },
         onFilesAccess = { if (!StorageAccess.openSettings(ctx)) askFiles.launch(StorageAccess.LEGACY_PERMISSIONS) })
+}
+
+/**
+ * Which container the Quick Settings tile is for. One tile, one container: Android allows an app's
+ * tile one label, and the label is the container's name.
+ */
+@Composable
+fun TileDialog(
+    containers: List<String>,
+    chosen: String,
+    /** Whether this Android can be asked to add the tile (13 and later). */
+    canAdd: Boolean,
+    onChoose: (String) -> Unit,
+    onAdd: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Quick Settings tile") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("The tile shows one container and whether it is running. Tap it to start the container, " +
+                    "or to stop it after Selkie asks. Touch and hold opens the container.",
+                    style = MaterialTheme.typography.bodyMedium)
+                for (name in containers) Row(
+                    Modifier.fillMaxWidth().selectable(selected = name == chosen, role = Role.RadioButton, onClick = { onChoose(name) })
+                        .heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    RadioButton(selected = name == chosen, onClick = null)
+                    Text(name, style = MaterialTheme.typography.bodyLarge)
+                }
+                if (!canAdd) Text("To add it, edit Quick Settings and drag the Selkie tile in.",
+                    style = MaterialTheme.typography.bodyMedium)
+            }
+        },
+        confirmButton = {
+            if (canAdd) TextButton(onClick = onAdd) { Text("Add to Quick Settings") }
+            else TextButton(onClick = onDismiss) { Text("Done") }
+        },
+        dismissButton = { if (canAdd) TextButton(onClick = onDismiss) { Text("Done") } },
+    )
 }
 
 /** App, data and cache bytes, as Android's storage settings count them; null if Android won't say. */

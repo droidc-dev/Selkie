@@ -693,7 +693,8 @@ fun ActivityDesktopFailedPreview() = Activity(Fixtures.homeEmpty.copy(
 private fun SettingsSection(phantom: PhantomProcessCheck.State, suFound: Boolean, notifications: Boolean = true) =
     InSection(Section.Settings) { rail ->
         SettingsContent(rail, phantom, notifications, usedBytes = 19_756_849_152, freeBytes = FREE, suFound = suFound,
-            debugLogs = false, version = "0.2.0", onPhantomHelp = noop, onNotificationSettings = noop, onAbout = noop)
+            debugLogs = false, version = "0.2.0", onPhantomHelp = noop, onNotificationSettings = noop, onAbout = noop,
+            tileContainer = "default")
     }
 
 @PhonePreviews @TabletPreview
@@ -703,6 +704,13 @@ fun SettingsPreview() = SettingsSection(PhantomProcessCheck.State.OK, suFound = 
 @PhonePreviews
 @Composable
 fun SettingsRestrictedPreview() = SettingsSection(PhantomProcessCheck.State.RESTRICTED, suFound = true, notifications = false)
+
+@PhonePreviews
+@Composable
+fun TileDialogPreview() = PreviewFrame {
+    TileDialog(containers = listOf("default", "work"), chosen = "default", canAdd = true,
+        onChoose = {}, onAdd = noop, onDismiss = noop)
+}
 
 // --- Settings: Engine ---
 

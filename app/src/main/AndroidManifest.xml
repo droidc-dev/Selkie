@@ -61,6 +61,10 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="selkie" android:host="container" />
             </intent-filter>
+            <!-- Touch and hold on the Quick Settings tile opens its container. -->
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
+            </intent-filter>
             <!-- An adb or fastboot device was plugged in: offer it to Linux apps (UsbBridge). -->
             <intent-filter>
                 <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
@@ -94,6 +98,20 @@
             android:excludeFromRecents="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- The Quick Settings tile for one container (ContainerTile). Active: Selkie tells Android when
+             to read it again, so nothing stays bound while the shade is closed. -->
+        <service
+            android:name=".platform.ContainerTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile"
+            android:label="Selkie container"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data android:name="android.service.quicksettings.ACTIVE_TILE" android:value="true" />
+        </service>
 
         <service
             android:name=".service.SessionService"
