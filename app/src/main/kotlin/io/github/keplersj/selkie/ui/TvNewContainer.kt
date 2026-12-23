@@ -95,6 +95,7 @@ fun TvNewContainerScreen(
     free: Long = freeBytes(),
     variants: List<TunedVariant> = ImageCatalog.tuned,
     arch: String? = Arch.of(Build.SUPPORTED_ABIS.toList()),
+    unsignedLowers: List<String>? = null,
 ) {
     var chosenRef by rememberSaveable { mutableStateOf(initialRef) }
     var family by rememberSaveable { mutableStateOf<String?>(null) }
@@ -191,7 +192,7 @@ fun TvNewContainerScreen(
         if (!resolved.signed) {
             UnsignedDialog(resolved.title,
                 onConfirm = { chosenRef = null; onCreate(name, resolved.ref, true) },
-                onDismiss = { chosenRef = null })
+                onDismiss = { chosenRef = null }, lowers = unsignedLowers)
         } else {
             TvDialog(title = createLabel(resolved) + "?", onDismiss = { chosenRef = null }) { focused ->
                 Text("A new container called $name. ${formatBytes(free)} free, and images are a few gigabytes. " +

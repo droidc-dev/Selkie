@@ -77,6 +77,9 @@ import io.github.keplersj.selkie.media.GuestMedia
 import io.github.keplersj.selkie.media.GuestMediaSnapshot
 import io.github.keplersj.selkie.media.MediaBridge
 import io.github.keplersj.selkie.platform.AppShortcuts
+import io.github.keplersj.selkie.trust.Bridge
+import io.github.keplersj.selkie.trust.Trust
+import io.github.keplersj.selkie.trust.TrustLevel
 import io.github.keplersj.selkie.platform.PhantomProcessCheck
 import io.github.keplersj.selkie.platform.RootAccess
 import io.github.keplersj.selkie.proot.EnterCommandBuilder
@@ -274,10 +277,7 @@ class SessionService : Service() {
                 st.copy(containers = mergeContainers(containers ?: st.containers.filter { it.name == container }, container))
             }
             // An image added, changed or removed since the trees were made changes what the group is shown.
-            if (stateTrees.isNotEmpty()) launch(Dispatchers.IO) {
-                for ((name, tree) in stateTrees) tree.share = sharesAndroidState(name, containers)
-                androidStateWatcher?.refreshNow()
-            }
+            launch(Dispatchers.IO) { refreshTrust(containers) }
             val outcome = withContext(Dispatchers.IO) { c.status() }
             if (_state.value.container != container) return@launch
             _state.update {
@@ -955,14 +955,16 @@ class SessionService : Service() {
                     else NativeCompositor.start(env.waylandSocket, width, height)).also {
                         compositorAppMode = appMode
                         // What guest apps copy becomes Android's clip; CompositorView offers Android's back.
-                        it.setClipboardListener(GuestClipboard.writer(this@SessionService))
+                        val write = GuestClipboard.writer(this@SessionService)
+                        val owner = env.container
+                        it.setClipboardListener { text -> if (allows(owner, Bridge.Clipboard)) write.copied(text) }
                     }
                     val pb = ProcessBuilder(inv.argv).redirectErrorStream(true)
                         .redirectOutput(env.desktopLog)
                     pb.environment().apply { clear(); putAll(inv.env) }
                     pb.start().also {
-                        audio = GuestAudio(b.audioOut(), env.audioLog).apply { start() }
-                        startMedia(b, env)
+                        if (allows(env.container, Bridge.Sound)) audio = GuestAudio(b.audioOut(), env.audioLog).apply { start() }
+                        if (allows(env.container, Bridge.MediaControls)) startMedia(b, env)
                     }
                 }
             } catch (e: Throwable) {
@@ -1069,17 +1071,17 @@ class SessionService : Service() {
                 androidStateWatcher = AndroidStateWatcher(this@SessionService) { stateTrees.values.toList() }.apply { start() }
             androidStateWatcher?.refreshNow()
             if (batteryWatcher == null)
-                batteryWatcher = BatteryWatcher(this@SessionService) { line -> sendToLinks(line) }.apply { start() }
+                batteryWatcher = BatteryWatcher(this@SessionService) { line -> sendToLinks(Bridge.Power, line) }.apply { start() }
             if (powerSaveWatcher == null)
-                powerSaveWatcher = PowerSaveWatcher(this@SessionService) { line -> sendToLinks(line) }.apply { start() }
+                powerSaveWatcher = PowerSaveWatcher(this@SessionService) { line -> sendToLinks(Bridge.Power, line) }.apply { start() }
             if (lockStateWatcher == null)
-                lockStateWatcher = LockStateWatcher(this@SessionService) { line -> sendToLinks(line) }.apply { start() }
+                lockStateWatcher = LockStateWatcher(this@SessionService) { line -> sendToLinks(Bridge.DeviceState, line) }.apply { start() }
             if (doNotDisturbWatcher == null)
-                doNotDisturbWatcher = DoNotDisturbWatcher(this@SessionService) { line -> sendToLinks(line) }.apply { start() }
+                doNotDisturbWatcher = DoNotDisturbWatcher(this@SessionService) { line -> sendToLinks(Bridge.DeviceState, line) }.apply { start() }
             if (networkWatcher == null)
-                networkWatcher = NetworkWatcher(this@SessionService) { line -> sendToLinks(line) }.apply { start() }
+                networkWatcher = NetworkWatcher(this@SessionService) { line -> sendToLinks(Bridge.Network, line) }.apply { start() }
             if (sensorWatcher == null)
-                sensorWatcher = SensorWatcher(this@SessionService) { line -> sendToLinks(line) }
+                sensorWatcher = SensorWatcher(this@SessionService) { line -> sendToLinks(Bridge.Sensors, line) }
         }
         return link
     }
@@ -1093,34 +1095,29 @@ class SessionService : Service() {
                 guestNotifier.cancelContainer(container)
                 // A restarted link's sensor stand-in has no claimants yet.
                 scope.launch(Dispatchers.Main) { sensorWatcher?.want(container, SensorsWanted()) }
-                linkOf(container)?.let { l ->
-                    l.send(Appearance.read(this).toLine())
-                    // Android locks and blanks the device; GNOME's own lock would be a second one.
-                    l.send("""{"kind":"screen-lock","by_android":true}""")
-                    batteryWatcher?.current?.let { l.send(it) }
-                    powerSaveWatcher?.current?.let { l.send(it) }
-                    storageLayouts[container]?.let { l.send(it.line) }
-                    lockStateWatcher?.current?.let { l.send(it) }
-                    doNotDisturbWatcher?.current?.let { l.send(it) }
-                    networkWatcher?.current?.let { l.send(it) }
-                    sensorWatcher?.let { l.send(it.current) }
-                }
+                sendCurrent(container)
             }
-            "keep-awake" -> _keepAwake.value = m.body["on"]?.jsonPrimitive?.booleanOrNull == true
-            "open-uri" -> OpenUri.uriFrom(m)?.let { uri ->
+            // Each request below is dropped unless the container's level opens its bridge (see [Trust]):
+            // the guest asked, but asking is all an image nobody vouched for gets to do.
+            "keep-awake" -> _keepAwake.value = allows(container, Bridge.KeepAwake) &&
+                m.body["on"]?.jsonPrimitive?.booleanOrNull == true
+            "open-uri" -> if (allows(container, Bridge.Links)) OpenUri.uriFrom(m)?.let { uri ->
                 scope.launch(Dispatchers.Main) { OpenUri.open(this@SessionService, uri) }
             }
-            "notify" -> GuestNotification.parse(m.body)?.let {
+            "notify" -> if (allows(container, Bridge.Notifications)) GuestNotification.parse(m.body)?.let {
                 guestNotifier.show(it.copy(key = GuestNotification.scopedKey(container, it.key)))
             }
             "close-notification" -> (m.body["key"] as? kotlinx.serialization.json.JsonPrimitive)?.content
                 ?.let { guestNotifier.cancel(GuestNotification.scopedKey(container, it)) }
-            "file-chooser" -> FilePicker.parse(m.body)?.let { r -> pickFile(container, env, r) }
-            "sensors-wanted" -> SensorsWanted.parse(m.body).let { w ->
+            "file-chooser" -> FilePicker.parse(m.body)?.let { r ->
+                if (allows(container, Bridge.Files)) pickFile(container, env, r)
+                else linkOf(container)?.send(FilePicker.errorLine(r.id, NOT_CONNECTED))
+            }
+            "sensors-wanted" -> if (allows(container, Bridge.Sensors)) SensorsWanted.parse(m.body).let { w ->
                 scope.launch(Dispatchers.Main) { sensorWatcher?.want(container, w) }
             }
-            "file-saved" -> scope.launch(Dispatchers.IO) { FilePicker.saved(contentResolver, m.body) }
-            else -> AdbRequests.handle(this, container, m) { line -> linkOf(container)?.send(line) }
+            "file-saved" -> if (allows(container, Bridge.Files)) scope.launch(Dispatchers.IO) { FilePicker.saved(contentResolver, m.body) }
+            else -> if (allows(container, Bridge.Devices)) AdbRequests.handle(this, container, m) { line -> linkOf(container)?.send(line) }
         }
     }
 
@@ -1168,13 +1165,35 @@ class SessionService : Service() {
 
     private fun sendAppearance() {
         if (synchronized(services) { services.values.none { it.link != null } }) return
-        sendToLinks(Appearance.read(this).toLine())
+        sendToLinks(Bridge.Look, Appearance.read(this).toLine())
     }
 
-    /** Sends [line] to every container's link: Android's look and battery are the same for all of them. */
-    private fun sendToLinks(line: String) {
-        val links = synchronized(services) { services.values.mapNotNull { it.link } }
+    /**
+     * Sends [line] to the link of every container that [bridge] is open for: Android's look and battery
+     * are the same for all of them, but only trusted images are told.
+     */
+    private fun sendToLinks(bridge: Bridge, line: String) {
+        val links = synchronized(services) { services.values.filter { it.link != null && allows(it.container, bridge) }.mapNotNull { it.link } }
         links.forEach { it.send(line) }
+    }
+
+    /** Tells [container] what Android is doing now, as far as its level lets it know. */
+    private fun sendCurrent(container: String) {
+        val l = linkOf(container) ?: return
+        if (allows(container, Bridge.Look)) l.send(Appearance.read(this).toLine())
+        // Android locks and blanks the device; GNOME's own lock would be a second one.
+        l.send("""{"kind":"screen-lock","by_android":true}""")
+        if (allows(container, Bridge.Power)) {
+            batteryWatcher?.current?.let { l.send(it) }
+            powerSaveWatcher?.current?.let { l.send(it) }
+        }
+        storageLayouts[container]?.let { l.send(it.line) }
+        if (allows(container, Bridge.DeviceState)) {
+            lockStateWatcher?.current?.let { l.send(it) }
+            doNotDisturbWatcher?.current?.let { l.send(it) }
+        }
+        if (allows(container, Bridge.Network)) networkWatcher?.current?.let { l.send(it) }
+        if (allows(container, Bridge.Sensors)) sensorWatcher?.let { l.send(it.current) }
     }
 
     /** Night mode, font size and the wallpaper's accent arrive here; the desktop follows them. */
@@ -1246,7 +1265,7 @@ class SessionService : Service() {
      * now, with the volumes Android has mounted. Root mode has none yet.
      */
     private fun storageFor(env: EngineEnv, spec: io.github.keplersj.selkie.engine.ShellSpec): StorageLayout {
-        if (env.useRoot) return StorageLayout.NONE
+        if (env.useRoot || !allows(env.container, Bridge.SharedFolders)) return StorageLayout.NONE
         val alive = synchronized(services) { services[env.container]?.alive == true }
         if (alive) storageLayouts[env.container]?.let { return it }
         val user = runCatching { SharedStorage.userName(File(spec.rootfs, "etc/passwd").readText(), env.uid) }.getOrNull()
@@ -1277,26 +1296,79 @@ class SessionService : Service() {
         (androidStateWatcher ?: AndroidStateWatcher(this) { emptyList() }).snapshot()
 
     /** Whether [container] is shown Android's state. Blocking: call on IO. */
-    fun androidStateShared(container: String): Boolean = sharesAndroidState(container)
+    fun androidStateShared(container: String): Boolean {
+        refreshTrust(null)
+        return allows(container, Bridge.StateFiles)
+    }
 
     /** [trustedImage] by `container/deployment id`: an image's check doesn't change once it is deployed. */
     private val imageTrust = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 
+    // ---------------- trust ----------------
+
+    /** The installed containers and whether each image passed its check; see [Trust]. */
+    @Volatile private var trustMembers: List<Trust.Member> = emptyList()
+    @Volatile private var trustChoices = Trust.Choices()
+
+    private fun readChoices() = Trust.Choices(prefs.getBoolean(Trust.KEY_GROUP, false),
+        prefs.getStringSet(Trust.KEY_ROOT, emptySet()).orEmpty().toSet())
+
+    /** [container]'s level, from what was last read. A container not read yet gets nothing. */
+    fun trustLevel(container: String): TrustLevel = Trust.level(container, trustMembers, trustChoices)
+
+    /** Whether [bridge] is open for [container] now. */
+    fun allows(container: String, bridge: Bridge): Boolean = Trust.allows(trustLevel(container), bridge)
+
     /**
-     * Whether [container] is shown Android's state ([AndroidState.groupShares]): only while its image and
-     * that of every other container outside root mode passed its check. Blocking. [listed] is droidc's
-     * list, or null to read it.
+     * Reads every container's image trust again and applies what changed. Blocking: call on IO. [listed]
+     * is droidc's list, or null to read it.
      */
-    private fun sharesAndroidState(container: String, listed: List<io.github.keplersj.selkie.engine.ContainerInfo>? = null): Boolean {
-        val all = listed ?: (kotlinx.coroutines.runBlocking { client(container).listContainers() } as? DroidcOutcome.Success)
-            ?.let { runCatching { it.containers() }.getOrNull() }
-        // Without a list (an engine from before containers), only this container is known.
-        val group = (all.orEmpty().filter { it.name != container && it.current != null && !newEnv(it.name).rootMode }
-            .map { it.name to it.current?.id } + (container to all?.firstOrNull { it.name == container }?.current?.id))
-        return AndroidState.groupShares(group.map { (name, id) ->
-            if (id.isNullOrEmpty()) trustedImage(name)
-            else imageTrust["$name/$id"] ?: trustedImage(name)?.also { imageTrust["$name/$id"] = it }
-        })
+    private fun refreshTrust(listed: List<io.github.keplersj.selkie.engine.ContainerInfo>?) {
+        val all = listed ?: (kotlinx.coroutines.runBlocking { client(_state.value.container).listContainers() } as? DroidcOutcome.Success)
+            ?.let { runCatching { it.containers() }.getOrNull() } ?: return
+        val members = all.filter { it.current != null }.map { c ->
+            val id = c.current?.id
+            val trusted = if (id.isNullOrEmpty()) trustedImage(c.name)
+                else imageTrust["${c.name}/$id"] ?: trustedImage(c.name)?.also { imageTrust["${c.name}/$id"] = it }
+            // Root mode doesn't seal a container off yet: its programs run as real root on the device and
+            // reach every other container. Until droidc gives it namespaces of its own, a root-mode
+            // container counts in the group like any other, and an unsigned one lowers everybody.
+            Trust.Member(c.name, trusted, root = false)
+        }
+        applyTrust(members, Trust.prune(readChoices(), members))
+    }
+
+    /** Turns "Connect Selkie to Android" on or off: for the group, or for [container] alone in root mode. */
+    fun setConnected(container: String, on: Boolean) {
+        val member = trustMembers.firstOrNull { it.name == container } ?: return
+        val next = trustChoices.with(member, on)
+        prefs.edit().putBoolean(Trust.KEY_GROUP, next.group).putStringSet(Trust.KEY_ROOT, next.root).apply()
+        scope.launch(Dispatchers.IO) { applyTrust(trustMembers, next) }
+    }
+
+    /**
+     * Makes [members] and [choices] what the bridges go by. A container whose level rose is told what
+     * Android is doing; one whose level fell loses what it had showing on Android. Sound, media controls
+     * and shared folders are set when a desktop or terminal starts, so those follow at its next start.
+     */
+    @Synchronized
+    private fun applyTrust(members: List<Trust.Member>, choices: Trust.Choices) {
+        val before = trustMembers.associate { it.name to trustLevel(it.name) }
+        trustMembers = members
+        trustChoices = choices
+        _state.update { it.copy(trustMembers = members, trustChoices = choices, trustLoaded = true) }
+        for ((name, tree) in stateTrees) tree.share = allows(name, Bridge.StateFiles)
+        if (stateTrees.isNotEmpty()) androidStateWatcher?.refreshNow()
+        for (m in members) {
+            val now = trustLevel(m.name)
+            val was = before[m.name]
+            if (was == now) continue
+            if (!Trust.allows(now, Bridge.Notifications)) guestNotifier.cancelContainer(m.name)
+            if (!Trust.allows(now, Bridge.HomeScreen)) AppShortcuts.removeContainer(this, m.name)
+            if (!Trust.allows(now, Bridge.KeepAwake) && _state.value.desktopContainer == m.name) _keepAwake.value = false
+            if (was != null && now > was) sendCurrent(m.name)
+        }
+        usbBridge?.allowed = members.any { Trust.allows(trustLevel(it.name), Bridge.Devices) }
     }
 
     private fun ensureServices(env: EngineEnv, prepare: () -> ProotCommandBuilder): ProotCommandBuilder {
@@ -1310,7 +1382,9 @@ class SessionService : Service() {
                 AppShortcuts.removeUnavailable(this@SessionService, env.container, it.apps)
             }
         }
-        val trusted = sharesAndroidState(env.container)
+        // Before anything of this container starts: its level decides what it is started with.
+        refreshTrust(null)
+        val trusted = allows(env.container, Bridge.StateFiles)
         synchronized(services) {
             val cur = services[env.container]
             if (cur != null && cur.alive) return prepare()
@@ -1693,6 +1767,8 @@ class SessionService : Service() {
     companion object {
         /** How long the document picker has to come up before its dialog is answered with an error. */
         private const val PICKER_START_TIMEOUT_MS = 15_000L
+        /** What a Linux app's file dialog is told while its container isn't connected. */
+        private const val NOT_CONNECTED = "Selkie isn't connected to Android. Turn that on in Selkie's settings."
         private const val CPU_GROUP_REFRESH_MS = 5_000L
         const val ACTION_STOP = "io.github.keplersj.selkie.STOP"
         const val ACTION_MEDIA = "io.github.keplersj.selkie.MEDIA"

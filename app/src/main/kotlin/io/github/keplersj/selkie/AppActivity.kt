@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.Bundle
+import io.github.keplersj.selkie.trust.Bridge
+import io.github.keplersj.selkie.trust.TrustLevel
 import android.os.IBinder
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -100,7 +102,8 @@ class AppActivity : ComponentActivity() {
 
         // Waits for the container's apps, then opens this one. Reads the service's state itself, since
         // the collected copy can lag the selectContainer call above by a frame.
-        LaunchedEffect(state.container, state.statusLoaded, state.status, state.apps, state.appsError, state.operation) {
+        LaunchedEffect(state.container, state.statusLoaded, state.status, state.apps, state.appsError, state.operation,
+            state.trustLoaded) {
             if (opened || problem != null) return@LaunchedEffect
             val st = service.state.value
             if (st.container != target.container && st.operation is Operation.Running) {
@@ -128,6 +131,14 @@ class AppActivity : ComponentActivity() {
             }
             if (!app.available) {
                 problem = app.unavailableDescription(); return@LaunchedEffect
+            }
+            // A home screen icon is Android's, so it works only while its container is connected to Android.
+            if (!service.state.value.trustLoaded) return@LaunchedEffect
+            if (!service.allows(target.container, Bridge.HomeScreen)) {
+                problem = if (service.trustLevel(target.container) == TrustLevel.Unsigned)
+                    "Home screen icons are off while an unsigned image is installed. Open Selkie to see which."
+                else "Home screen icons need Selkie connected to Android. Open Selkie's settings to turn that on."
+                return@LaunchedEffect
             }
             val message = service.prepareApp(app)
             if (message != null) problem = message

@@ -1,5 +1,6 @@
 package io.github.keplersj.selkie.ui
 
+import io.github.keplersj.selkie.trust.Bridge
 import android.view.inputmethod.InputMethodManager
 import android.view.SurfaceHolder
 import androidx.activity.compose.BackHandler
@@ -122,6 +123,9 @@ fun DesktopScreen(service: SessionService, onTerminal: () -> Unit = {}, onBack: 
         AndroidView(
             factory = { c ->
                 CompositorView(c) { service.compositor() }.also { v ->
+                    v.clipboardAllowed = {
+                        service.state.value.desktopContainer?.let { service.allows(it, Bridge.Clipboard) } == true
+                    }
                     v.holder.addCallback(object : SurfaceHolder.Callback {
                         override fun surfaceCreated(holder: SurfaceHolder) { surfaceExists = true }
                         override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}

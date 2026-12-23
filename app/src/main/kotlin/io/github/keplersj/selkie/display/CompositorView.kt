@@ -37,6 +37,9 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
 
     private val clips = context.getSystemService(ClipboardManager::class.java)
     private val offers = GuestClipboard.Offers()
+
+    /** Whether Android's clip may be offered to the container on screen; its level decides (see `Trust`). */
+    var clipboardAllowed: () -> Boolean = { false }
     private val clipChanged = ClipboardManager.OnPrimaryClipChangedListener {
         if (hasWindowFocus()) offerClipboard()
     }
@@ -139,6 +142,7 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
     /** Offers Android's clip to guest apps, if it is new to this compositor. */
     fun offerClipboard() {
         val c = compositor() ?: return
+        if (!clipboardAllowed()) return
         if (offers.wants(c, clips?.primaryClipDescription)) c.setClipboard(GuestClipboard.read(context))
     }
 

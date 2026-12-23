@@ -1,5 +1,6 @@
 package io.github.keplersj.selkie.service
 
+import io.github.keplersj.selkie.trust.Trust
 import io.github.keplersj.selkie.engine.AppEntry
 import io.github.keplersj.selkie.engine.AppList
 import io.github.keplersj.selkie.engine.ContainerInfo
@@ -67,6 +68,11 @@ sealed interface DesktopState {
 }
 
 data class ServiceState(
+    /** Every installed container's image trust, and the person's Connect choices; see [Trust]. */
+    val trustMembers: List<Trust.Member> = emptyList(),
+    val trustChoices: Trust.Choices = Trust.Choices(),
+    /** False until the images' checks were read once. */
+    val trustLoaded: Boolean = false,
     /** The container Home shows and new operations, terminals and the desktop act on. */
     val container: String = EngineEnv.DEFAULT_CONTAINER,
     /**

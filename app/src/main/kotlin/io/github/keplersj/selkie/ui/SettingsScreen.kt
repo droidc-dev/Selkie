@@ -92,6 +92,9 @@ fun SettingsContent(
     onTerminal: () -> Unit = {},
     /** Opens where Selkie's storage goes. */
     onStorage: () -> Unit = {},
+    /** How far Linux apps are let into Android now, in a word or two; null hides the row. */
+    integration: String? = null,
+    onIntegrations: () -> Unit = {},
     /** The Quick Settings tile's container, or null where there is none to choose. */
     tileContainer: String? = null,
     onTile: () -> Unit = {},
@@ -150,9 +153,15 @@ fun SettingsContent(
                     leading = { Icon(SelkieIcons.Root, contentDescription = null) })
             }
 
-            if (tileContainer != null) {
+            if (tileContainer != null || integration != null) {
                 SectionTitle("Android", Modifier.padding(top = 8.dp))
                 Group {
+                    if (integration != null) GroupItem("Android integration",
+                        supporting = "$integration · what Linux apps may do on Android",
+                        leading = { Icon(SelkieIcons.Shield, contentDescription = null) },
+                        trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
+                        onClick = onIntegrations)
+                    if (tileContainer != null)
                     GroupItem("Quick Settings tile",
                         supporting = "Starts or stops $tileContainer from Android's Quick Settings. Stopping asks first.",
                         leading = { Icon(SelkieIcons.Containers, contentDescription = null) },
@@ -203,6 +212,8 @@ fun SettingsScreen(rail: Boolean, phantom: PhantomProcessCheck.State, suFound: B
                    onPhantomHelp: () -> Unit, onAbout: () -> Unit, onShape: () -> Unit = {},
                    onTerminal: () -> Unit = {},
                    onStorage: () -> Unit = {},
+                   integration: String? = null,
+                   onIntegrations: () -> Unit = {},
                    /** The containers the Quick Settings tile can be for. */
                    containers: List<String> = emptyList(),
                    /** What uses the engine now ([io.github.keplersj.selkie.service.SessionService.engineBlockers]). */
@@ -258,6 +269,7 @@ fun SettingsScreen(rail: Boolean, phantom: PhantomProcessCheck.State, suFound: B
         onDismiss = { choosingTile = false })
     SettingsContent(rail, phantom, notificationsOn, used, free, suFound, BuildConfig.DEBUG, BuildConfig.VERSION_NAME,
         tileContainer = tileContainer.takeIf { containers.isNotEmpty() }, onTile = { choosingTile = true },
+        integration = integration, onIntegrations = onIntegrations,
         onPhantomHelp = onPhantomHelp,
         onNotificationSettings = {
             runCatching {

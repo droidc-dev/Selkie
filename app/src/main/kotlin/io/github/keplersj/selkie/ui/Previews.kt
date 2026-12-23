@@ -1,5 +1,6 @@
 package io.github.keplersj.selkie.ui
 
+import io.github.keplersj.selkie.trust.Trust
 import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -694,7 +695,7 @@ private fun SettingsSection(phantom: PhantomProcessCheck.State, suFound: Boolean
     InSection(Section.Settings) { rail ->
         SettingsContent(rail, phantom, notifications, usedBytes = 19_756_849_152, freeBytes = FREE, suFound = suFound,
             debugLogs = false, version = "0.2.0", onPhantomHelp = noop, onNotificationSettings = noop, onAbout = noop,
-            tileContainer = "default")
+            tileContainer = "default", integration = "Connected")
     }
 
 @PhonePreviews @TabletPreview
@@ -704,6 +705,34 @@ fun SettingsPreview() = SettingsSection(PhantomProcessCheck.State.OK, suFound = 
 @PhonePreviews
 @Composable
 fun SettingsRestrictedPreview() = SettingsSection(PhantomProcessCheck.State.RESTRICTED, suFound = true, notifications = false)
+
+private val trustedPair = listOf(Trust.Member("default", true), Trust.Member("scratch", true))
+
+@PhonePreviews @TabletPreview
+@Composable
+fun IntegrationsPreview() = PreviewFrame {
+    IntegrationsContent(trustedPair, Trust.Choices(group = true), loaded = true,
+        onConnect = { _, _ -> }, onOpenContainer = {}, onBack = noop)
+}
+
+@PhonePreviews
+@Composable
+fun IntegrationsUnsignedPreview() = PreviewFrame {
+    IntegrationsContent(trustedPair + Trust.Member("dev", false), Trust.Choices(group = true), loaded = true,
+        onConnect = { _, _ -> }, onOpenContainer = {}, onBack = noop)
+}
+
+@PhonePreviews
+@Composable
+fun ConnectDialogPreview() = PreviewFrame {
+    ConnectDialog(listOf("default", "scratch"), root = false, onConnect = noop, onDismiss = noop)
+}
+
+@PhonePreviews
+@Composable
+fun UnsignedLowersDialogPreview() = PreviewFrame {
+    UnsignedDialog("CentOS Stream 10", onConfirm = noop, onDismiss = noop, lowers = listOf("default", "scratch"))
+}
 
 @PhonePreviews
 @Composable

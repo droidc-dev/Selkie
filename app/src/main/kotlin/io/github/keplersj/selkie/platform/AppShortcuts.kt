@@ -88,6 +88,14 @@ object AppShortcuts {
         if (ids.isNotEmpty()) runCatching { ShortcutManagerCompat.removeDynamicShortcuts(context, ids) }
     }
 
+    /** Takes [container]'s apps off the long press of Selkie's icon: it isn't connected to Android any more. */
+    fun removeContainer(context: Context, container: String) {
+        runCatching {
+            val ids = ShortcutManagerCompat.getDynamicShortcuts(context).map { it.id }.filter { it.startsWith("app:$container/") }
+            if (ids.isNotEmpty()) ShortcutManagerCompat.removeDynamicShortcuts(context, ids)
+        }
+    }
+
     /** Greys out a pinned shortcut whose app or container is gone (launchers can't remove pins). */
     fun disable(context: Context, target: Target, reason: String) {
         val id = id(target.container, target.app)

@@ -10,6 +10,8 @@ import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Bundle
+import io.github.keplersj.selkie.trust.Bridge
+import io.github.keplersj.selkie.trust.Trust
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.AlertDialog
@@ -251,11 +253,13 @@ class MainActivity : ComponentActivity() {
         val openApp: (AppEntry) -> String? = { app ->
             service.prepareApp(app) ?: run {
                 // A whole app (not one of its actions) joins the shortcuts on a long press of Selkie's icon.
-                if ('#' !in app.id) AppShortcuts.opened(ctx, state.container, app)
+                if ('#' !in app.id && service.allows(state.container, Bridge.HomeScreen)) AppShortcuts.opened(ctx, state.container, app)
                 showCompositor(!bigScreen(app)); null
             }
         }
         val openTerminal: () -> Unit = { if (full) xrTerminal = true else screen = "terminal" }
+        // What an image Selkie can't check would cost the containers already here, for the questions that ask.
+        val unsignedLowers = if (state.trustLoaded) Trust.lowers(state.trustMembers, state.trustChoices, trusted = false) else null
         // The tile's tap, once its container is the one showing and its state is read.
         var stopAsk by remember { mutableStateOf<String?>(null) }
         val tile = tileAsk.value
@@ -369,6 +373,7 @@ class MainActivity : ComponentActivity() {
                         service.disablePhantomKillerWithRoot { phantom = check.check() }
                     }) else null)
                 op !is Operation.Idle -> ProgressScreen(op,
+                    unsignedLowers = unsignedLowers,
                     onCancel = { service.cancelOperation() },
                     onRetry = { f -> service.retry(f, f.insecure) },
                     onRetryInsecure = { f -> service.retry(f, true) },
@@ -422,6 +427,17 @@ class MainActivity : ComponentActivity() {
                 screen == "shape" -> { BackHandler { screen = "auto" }; ShapeSettingsScreen(service) { screen = "auto" } }
                 screen == "terminal-settings" -> { BackHandler { screen = "auto" }; TerminalSettingsScreen { screen = "auto" } }
                 screen == "storage" -> { BackHandler { screen = "auto" }; StorageScreen(service, state.container) { screen = "auto" } }
+                screen == "integrations" -> {
+                    BackHandler { screen = "auto" }
+                    IntegrationsScreen(service,
+                        onOpenContainer = { name ->
+                            if (name != state.container) service.selectContainer(name)
+                            section = Section.Containers
+                            screen = "auto"
+                            detailRequest++
+                        },
+                        onBack = { screen = "auto" })
+                }
                 screen == "space" -> {
                     BackHandler { screen = "auto" }
                     SpaceScreen(service,
@@ -452,7 +468,7 @@ class MainActivity : ComponentActivity() {
                         service.createContainer(name, ref, insecure)
                     }
                     if (tv) TvNewContainerScreen(existing, create, initialName = retryName, initialRef = newRef,
-                        inputs = inputs, variants = tunedVariants)
+                        inputs = inputs, variants = tunedVariants, unsignedLowers = unsignedLowers)
                     else NewContainerScreen(
                         existing = existing,
                         // The first container takes droidc's default name, which the user can still change.
@@ -460,13 +476,13 @@ class MainActivity : ComponentActivity() {
                         initialRef = newRef,
                         onCreate = create,
                         onClose = { screen = "auto"; retryName = null; newRef = null },
-                        variants = tunedVariants)
+                        variants = tunedVariants, unsignedLowers = unsignedLowers)
                 }
                 screen == "change" -> {
                     BackHandler { screen = "auto" }
                     ChangeImageScreen(state.container, state.status?.current?.imageRef,
                         onChange = { ref, insecure -> screen = "auto"; service.switchTo(ref, insecure) },
-                        onBack = { screen = "auto" }, variants = tunedVariants)
+                        onBack = { screen = "auto" }, variants = tunedVariants, unsignedLowers = unsignedLowers)
                 }
                 // Only the first read waits here; later container switches load inside Home, which keeps its place.
                 !state.statusLoaded && summaries(state).isEmpty() ->
@@ -537,6 +553,8 @@ class MainActivity : ComponentActivity() {
                                 onPhantomHelp = { screen = "phantom" },
                                 onAbout = { screen = "about" },
                                 onStorage = { screen = "space" },
+                                onIntegrations = { screen = "integrations" },
+                                integration = TrustText.summary(state.trustMembers, state.trustChoices, state.trustLoaded),
                                 containers = summaries(state).map { it.name },
                                 onShape = { screen = "shape" },
                                 onTerminal = { screen = "terminal-settings" },

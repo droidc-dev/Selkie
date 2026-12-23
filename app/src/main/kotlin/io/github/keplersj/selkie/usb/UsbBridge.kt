@@ -40,6 +40,11 @@ import java.io.InputStream
  * One per process, for every container: Android grants devices to the app, not to a container.
  */
 class UsbBridge(private val context: Context, private val env: EngineEnv) {
+    /**
+     * Whether any container may have devices (see `Trust`): off while an image nobody vouched for is
+     * among them, since a device handed to the app is within reach of every container.
+     */
+    @Volatile var allowed: Boolean = false
     private val usb = context.getSystemService(UsbManager::class.java)
     private val nm = context.getSystemService(NotificationManager::class.java)
     private val devDir: File = env.usbDevDir
@@ -177,6 +182,8 @@ class UsbBridge(private val context: Context, private val env: EngineEnv) {
                 val o = p.open
                 val device = usb.deviceList.values.firstOrNull { UsbTree.busDev(it.deviceName) == (o.bus to o.dev) }
                 when {
+                    !allowed -> out.write(UsbProtocol.error(o.id, UsbProtocol.NOT_ALLOWED,
+                        "Selkie shares no devices while an unsigned image is installed").toByteArray())
                     device == null -> out.write(UsbProtocol.error(o.id, UsbProtocol.GONE, "no device ${UsbTree.nodeName(o.bus, o.dev)}").toByteArray())
                     !usb.hasPermission(device) ->
                         out.write(UsbProtocol.error(o.id, UsbProtocol.NOT_ALLOWED, "not allowed in Android").toByteArray())

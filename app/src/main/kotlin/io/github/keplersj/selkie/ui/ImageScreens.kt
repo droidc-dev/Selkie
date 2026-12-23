@@ -88,13 +88,18 @@ private fun FormColumn(content: @Composable () -> Unit) {
 
 /** Asks before an image whose signature Selkie can't check. */
 @Composable
-internal fun UnsignedDialog(title: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+internal fun UnsignedDialog(title: String, onConfirm: () -> Unit, onDismiss: () -> Unit, lowers: List<String>? = null) {
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(SelkieIcons.Warn, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
         title = { Text("Use $title without checking?") },
-        text = { Text("Selkie can't check this image's signature, so it can't tell whether the image was changed on " +
-            "the way. It's marked Unsigned everywhere.") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Selkie can't check this image's signature, so it can't tell whether the image was changed on " +
+                    "the way. It's marked Unsigned everywhere.")
+                TrustText.unsignedEffect(lowers)?.let { Text(it) }
+            }
+        },
         confirmButton = {
             TextButton(onClick = onConfirm, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
                 Text("Use without checking")
@@ -130,6 +135,8 @@ fun NewContainerScreen(
     free: Long = freeBytes(),
     device: DeviceClass = currentDeviceClass(),
     variants: List<TunedVariant> = ImageCatalog.tuned,
+    /** The containers an unsigned image would disconnect from Android (`Trust.lowers`); null for none. */
+    unsignedLowers: List<String>? = null,
 ) {
     var name by rememberSaveable { mutableStateOf(fixedName ?: initialName) }
     val preselected = ImageCatalog.defaultSelection(device, variants)
@@ -197,7 +204,7 @@ fun NewContainerScreen(
     pending?.let { image ->
         UnsignedDialog(image.title,
             onConfirm = { pending = null; onCreate(trimmed, image.ref, true) },
-            onDismiss = { pending = null })
+            onDismiss = { pending = null }, lowers = unsignedLowers)
     }
 }
 
@@ -247,6 +254,7 @@ fun ChangeImageScreen(
     onBack: () -> Unit,
     device: DeviceClass = currentDeviceClass(),
     variants: List<TunedVariant> = ImageCatalog.tuned,
+    unsignedLowers: List<String>? = null,
 ) {
     val initial = ImageCatalog.selectionFor(currentRef, device, variants)
     var selected by rememberSaveable(stateSaver = SelectionSaver) { mutableStateOf<ImageSelection?>(null) }
@@ -294,7 +302,7 @@ fun ChangeImageScreen(
     pending?.let { image ->
         if (!image.signed) {
             UnsignedDialog(image.title, onConfirm = { pending = null; onChange(image.ref, true) },
-                onDismiss = { pending = null })
+                onDismiss = { pending = null }, lowers = unsignedLowers)
         } else {
             AlertDialog(
                 onDismissRequest = { pending = null },

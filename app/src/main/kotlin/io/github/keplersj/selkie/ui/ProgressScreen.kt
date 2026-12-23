@@ -72,6 +72,8 @@ fun ProgressScreen(
     },
     /** Opens the image picker again after a signature failure. Without it, Back is offered instead. */
     onChooseImage: ((Operation.Failed) -> Unit)? = null,
+    /** The containers that using this image unchecked would disconnect from Android (`Trust.lowers`). */
+    unsignedLowers: List<String>? = null,
     /** `droidc gc`; reports an error message, or null. */
     onCleanUp: ((done: (String?) -> Unit) -> Unit)? = null,
 ) {
@@ -83,7 +85,7 @@ fun ProgressScreen(
         ) {
             when (op) {
                 is Operation.Running -> Running(op, creating, onCancel)
-                is Operation.Failed -> Failed(op, free, creating, onRetry, onRetryInsecure, onDismiss, onChooseImage, onCleanUp)
+                is Operation.Failed -> Failed(op, free, creating, onRetry, onRetryInsecure, onDismiss, onChooseImage, onCleanUp, unsignedLowers)
                 is Operation.Done -> Finished(
                     title = when (op.kind) {
                         OpKind.SWITCH -> if (creating) "${op.container} is ready" else "${op.container} has its new image"
@@ -227,6 +229,7 @@ private fun Failed(
     onDismiss: () -> Unit,
     onChooseImage: ((Operation.Failed) -> Unit)?,
     onCleanUp: ((done: (String?) -> Unit) -> Unit)?,
+    unsignedLowers: List<String>?,
 ) {
     val e = op.error
     val ctx = LocalContext.current
@@ -306,7 +309,12 @@ private fun Failed(
         onDismissRequest = { confirmInsecure = false },
         icon = { Icon(SelkieIcons.Warn, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
         title = { Text("Use this image without checking?") },
-        text = { Text("Selkie can't tell who made ${op.ref} or whether it was changed. It will be marked Unsigned.") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Selkie can't tell who made ${op.ref} or whether it was changed. It will be marked Unsigned.")
+                TrustText.unsignedEffect(unsignedLowers)?.let { Text(it) }
+            }
+        },
         confirmButton = { TextButton(onClick = { confirmInsecure = false; onRetryInsecure(op) }) { Text("Use it anyway") } },
         dismissButton = { TextButton(onClick = { confirmInsecure = false }) { Text("Cancel") } },
     )
