@@ -164,6 +164,26 @@ class AndroidStateTest {
         assertFalse(AndroidState.shared(insecure = false, verified = false))
     }
 
+    @Test fun one_unchecked_image_stops_the_sharing_for_all() {
+        assertTrue(AndroidState.groupShares(listOf(true, true)))
+        assertTrue(AndroidState.groupShares(listOf(true)))
+        assertFalse(AndroidState.groupShares(listOf(true, false)))
+        // An image whose state couldn't be read is not known to be checked.
+        assertFalse(AndroidState.groupShares(listOf(true, null)))
+    }
+
+    @Test fun a_tree_stops_sharing_when_told() {
+        val root = File(tmp.root, "android")
+        val tree = AndroidStateTree(root, share = true)
+        tree.write(mapOf("power/saver" to "no"))
+        tree.share = false
+        tree.write(mapOf("power/saver" to "no"))
+        assertEquals(emptyList<String>(), root.list()!!.toList())
+        tree.share = true
+        tree.write(mapOf("power/saver" to "no"))
+        assertEquals("no\n", File(root, "power/saver").readText())
+    }
+
     @Test fun every_file_has_a_name_the_tree_takes_and_a_line_in_the_readme() {
         val names = AndroidState.battery(1, 100, 0, 0, null, 0, -1).keys + AndroidState.powerSaver(false).keys +
             AndroidState.thermal(0).keys + AndroidState.network(null).keys +
@@ -178,6 +198,16 @@ class AndroidStateTest {
             assertTrue(name, AndroidStateTree.isName(name))
             assertTrue("$name is not in the README", name.substringAfter('/') in AndroidState.README_TEXT)
         }
+    }
+
+    @Test fun sections_follow_the_readme_order_and_leave_the_readme_out() {
+        val s = AndroidState.sections(mapOf("power/saver" to "no", "battery/status" to "Full", "battery/capacity" to "82",
+            "location/latitude" to null, "README" to "text", "zzz/new" to "1"))
+        assertEquals(listOf("battery", "power", "location", "zzz"), s.map { it.first })
+        assertEquals(listOf("capacity" to "82", "status" to "Full"), s[0].second)
+        assertEquals(listOf("latitude" to null), s[2].second)
+        // Every directory a file can be in has a place in the order.
+        for (name in AndroidState.REFUSED + AndroidState.network(null).keys) assertTrue(name.substringBefore('/') in AndroidState.ORDER)
     }
 
     @Test fun names_cannot_climb_out_of_the_tree() {

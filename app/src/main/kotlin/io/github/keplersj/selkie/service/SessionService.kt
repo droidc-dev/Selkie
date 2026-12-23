@@ -273,6 +273,11 @@ class SessionService : Service() {
             _state.update { st ->
                 st.copy(containers = mergeContainers(containers ?: st.containers.filter { it.name == container }, container))
             }
+            // An image added, changed or removed since the trees were made changes what the group is shown.
+            if (stateTrees.isNotEmpty()) launch(Dispatchers.IO) {
+                for ((name, tree) in stateTrees) tree.share = sharesAndroidState(name, containers)
+                androidStateWatcher?.refreshNow()
+            }
             val outcome = withContext(Dispatchers.IO) { c.status() }
             if (_state.value.container != container) return@launch
             _state.update {
@@ -1260,10 +1265,37 @@ class SessionService : Service() {
      * Whether [container]'s running image passed its signature check. Blocking. An image installed
      * with the check skipped, or whose state can't be read, is not trusted.
      */
-    private fun trustedImage(container: String): Boolean {
-        val outcome = kotlinx.coroutines.runBlocking { client(container).status() } as? DroidcOutcome.Success ?: return false
-        val current = runCatching { outcome.status() }.getOrNull()?.current ?: return false
+    private fun trustedImage(container: String): Boolean? {
+        val outcome = kotlinx.coroutines.runBlocking { client(container).status() } as? DroidcOutcome.Success ?: return null
+        val current = runCatching { outcome.status() }.getOrNull()?.current ?: return null
         return AndroidState.shared(current.insecure, current.signature?.verified)
+    }
+
+    /** What `/run/android` holds now, for the screen that shows it; the same whether a container runs or not. */
+    fun androidStateSnapshot(): Map<String, String?> =
+        (androidStateWatcher ?: AndroidStateWatcher(this) { emptyList() }).snapshot()
+
+    /** Whether [container] is shown Android's state. Blocking: call on IO. */
+    fun androidStateShared(container: String): Boolean = sharesAndroidState(container)
+
+    /** [trustedImage] by `container/deployment id`: an image's check doesn't change once it is deployed. */
+    private val imageTrust = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+    /**
+     * Whether [container] is shown Android's state ([AndroidState.groupShares]): only while its image and
+     * that of every other container outside root mode passed its check. Blocking. [listed] is droidc's
+     * list, or null to read it.
+     */
+    private fun sharesAndroidState(container: String, listed: List<io.github.keplersj.selkie.engine.ContainerInfo>? = null): Boolean {
+        val all = listed ?: (kotlinx.coroutines.runBlocking { client(container).listContainers() } as? DroidcOutcome.Success)
+            ?.let { runCatching { it.containers() }.getOrNull() }
+        // Without a list (an engine from before containers), only this container is known.
+        val group = (all.orEmpty().filter { it.name != container && it.current != null && !newEnv(it.name).rootMode }
+            .map { it.name to it.current?.id } + (container to all?.firstOrNull { it.name == container }?.current?.id))
+        return AndroidState.groupShares(group.map { (name, id) ->
+            if (id.isNullOrEmpty()) trustedImage(name)
+            else imageTrust["$name/$id"] ?: trustedImage(name)?.also { imageTrust["$name/$id"] = it }
+        })
     }
 
     private fun ensureServices(env: EngineEnv, prepare: () -> ProotCommandBuilder): ProotCommandBuilder {
@@ -1277,7 +1309,7 @@ class SessionService : Service() {
                 AppShortcuts.removeUnavailable(this@SessionService, env.container, it.apps)
             }
         }
-        val trusted = trustedImage(env.container)
+        val trusted = sharesAndroidState(env.container)
         synchronized(services) {
             val cur = services[env.container]
             if (cur != null && cur.alive) return prepare()

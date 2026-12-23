@@ -31,6 +31,14 @@ object AndroidState {
      */
     fun shared(insecure: Boolean, verified: Boolean?): Boolean = !insecure && verified != false
 
+    /**
+     * Containers outside root mode all run as the one Android app and can reach each other's files, so
+     * they share one trust level, set by the least trusted image: the state is shown to them only while
+     * every one of their images passed its check. [images] holds [shared] for each, or null for one whose
+     * state couldn't be read, which counts against them.
+     */
+    fun groupShares(images: List<Boolean?>): Boolean = images.all { it == true }
+
     /** A decimal with a point whatever the phone's language is. */
     private fun decimal(v: Double, digits: Int = 1): String = String.format(Locale.ROOT, "%.${digits}f", v)
 
@@ -272,6 +280,21 @@ object AndroidState {
         A file you cannot read needs a permission Selkie's containers do not have.
         "unknown" means Android did not say. All of it is read-only.
     """.trimIndent() + "\n"
+
+    /** The directories in the order the README lists them, for a screen that shows the tree. */
+    val ORDER = listOf("battery", "thermal", "power", "network", "wifi", "telephony", "display", "audio", "sensors",
+        "device", "theme", "dnd", "locale", "timezone", "storage", "location")
+
+    /**
+     * [values] by directory, in [ORDER], each with its files by name. A null value is a refused file.
+     * The README is left out.
+     */
+    fun sections(values: Map<String, String?>): List<Pair<String, List<Pair<String, String?>>>> =
+        values.filterKeys { '/' in it }.entries
+            .groupBy({ it.key.substringBefore('/') }, { it.key.substringAfter('/') to it.value })
+            .toList()
+            .sortedBy { (dir, _) -> ORDER.indexOf(dir).let { if (it < 0) ORDER.size else it } }
+            .map { (dir, files) -> dir to files.sortedBy { it.first } }
 
     /** One printable line: these end up as a file a script reads with `cat`. */
     fun oneLine(v: String): String = v.filter { it >= ' ' && it != '\u007f' }.trim().take(128).ifEmpty { UNKNOWN }

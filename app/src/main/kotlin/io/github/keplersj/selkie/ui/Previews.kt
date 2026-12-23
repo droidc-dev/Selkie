@@ -581,6 +581,33 @@ fun StoragePreview() = PreviewFrame {
         onAllow = noop, onChange = {}, onBack = noop)
 }
 
+/** What a phone on Wi-Fi and its charger shows under `/run/android`. */
+private val androidStateFixture: Map<String, String?> =
+    io.github.keplersj.selkie.link.AndroidState.battery(level = 82, scale = 100,
+        status = android.os.BatteryManager.BATTERY_STATUS_CHARGING, health = android.os.BatteryManager.BATTERY_HEALTH_GOOD,
+        temperatureTenths = 312, plugged = android.os.BatteryManager.BATTERY_PLUGGED_USB, timeToFullMs = 1_860_000) +
+    io.github.keplersj.selkie.link.AndroidState.powerSaver(false) +
+    io.github.keplersj.selkie.link.AndroidState.thermal(android.os.PowerManager.THERMAL_STATUS_NONE) +
+    io.github.keplersj.selkie.link.AndroidState.network(
+        io.github.keplersj.selkie.link.NetworkState.of(validated = true, portal = false, notMetered = true, wifi = true),
+        signalDbm = -58) +
+    io.github.keplersj.selkie.link.AndroidState.display(brightness = 96, rotation = 0, refreshRate = 120f, hdr = true,
+        densityDpi = 420, cutout = true) +
+    io.github.keplersj.selkie.link.AndroidState.doNotDisturb(android.app.NotificationManager.INTERRUPTION_FILTER_ALL) +
+    io.github.keplersj.selkie.link.AndroidState.REFUSED.associateWith { null }
+
+@PhonePreviews @TabletPreview
+@Composable
+fun AndroidStatePreview() = PreviewFrame {
+    AndroidStateContent(container = "default", shared = true, values = androidStateFixture, onBack = noop)
+}
+
+@PhonePreviews
+@Composable
+fun AndroidStateUnsignedPreview() = PreviewFrame {
+    AndroidStateContent(container = "default", shared = false, values = androidStateFixture, onBack = noop)
+}
+
 // --- Images, Activity and Settings ---
 
 @Composable

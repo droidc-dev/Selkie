@@ -231,8 +231,26 @@ class AndroidStateWatcher(private val context: Context, private val trees: () ->
         all.forEach { it.write(values) }
     }
 
+    /**
+     * The files as they are now, for a screen. Before [start] the battery and network are read once
+     * and the sensors are left out.
+     */
+    fun snapshot(): Map<String, String?> {
+        if (handler == null) {
+            runCatching { battery = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }
+            runCatching {
+                docked = context.registerReceiver(null, IntentFilter(Intent.ACTION_DOCK_EVENT))?.let(::isDocked) == true
+            }
+            runCatching {
+                val cm = context.getSystemService(ConnectivityManager::class.java)
+                caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+            }
+        }
+        return runCatching { read() }.getOrDefault(emptyMap())
+    }
+
     /** Everything, as files by path. */
-    internal fun read(): Map<String, String?> = buildMap {
+    private fun read(): Map<String, String?> = buildMap {
         val power = context.getSystemService(PowerManager::class.java)
         battery?.let { i ->
             val ttf = runCatching { context.getSystemService(BatteryManager::class.java)?.computeChargeTimeRemaining() ?: -1L }

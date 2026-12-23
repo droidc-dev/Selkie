@@ -119,6 +119,8 @@ fun HomeScreen(
     onRootMode: (Boolean) -> Unit = {},
     /** Opens the selected container's Android files settings. */
     onStorage: () -> Unit = {},
+    /** Opens the screen that shows what the selected container reads under `/run/android`. */
+    onAndroidState: () -> Unit = {},
     /** Opens one of the selected container's apps on its own; returns why it can't, or null. */
     onOpenApp: (AppEntry) -> String? = { null },
     /** False where the navigation rail carries the New container button instead. */
@@ -150,7 +152,7 @@ fun HomeScreen(
         onOpenTerminal = onOpenTerminal, onOpenDesktop = onOpenDesktop, onConfigureDesktop = onConfigureDesktop,
         onUpgrade = onUpgrade, onRollback = onRollback, onChangeImage = onSwitch,
         onRemove = { removing = state.container }, onRootMode = onRootMode, onRefresh = onRefresh,
-        onOpenApp = onOpenApp, onStorage = onStorage,
+        onOpenApp = onOpenApp, onStorage = onStorage, onAndroidState = onAndroidState,
     )
 
     val remove: (String) -> Unit = { name -> removing = name }
@@ -217,6 +219,7 @@ private class DetailActions(
     val onRefresh: () -> Unit,
     val onOpenApp: (AppEntry) -> String?,
     val onStorage: () -> Unit = {},
+    val onAndroidState: () -> Unit = {},
 )
 
 /** The desktop belongs to another container. Selkie runs one desktop at a time. */
@@ -678,6 +681,11 @@ private fun Settings(state: ServiceState, a: DetailActions) {
             leading = { Icon(SelkieIcons.Storage, contentDescription = null) },
             trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
             onClick = if (state.rootMode) null else a.onStorage)
+        GroupItem("Android state as files",
+            supporting = if (state.rootMode) "Not in root mode yet" else "Battery, network and display, for scripts to read",
+            leading = { Icon(SelkieIcons.Device, contentDescription = null) },
+            trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
+            onClick = if (state.rootMode) null else a.onAndroidState)
     }
     if (state.suFound || state.rootMode) {
         SectionTitle("Administrator (root)")

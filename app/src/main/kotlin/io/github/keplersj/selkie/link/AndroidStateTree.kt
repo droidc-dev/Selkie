@@ -18,9 +18,9 @@ import java.nio.file.attribute.PosixFilePermissions
  * what is found: a directory that is not a plain directory is removed and made again, and each file
  * is written beside its place and renamed over it, which replaces a link itself.
  *
- * A container whose image is not trusted gets the directory and nothing in it ([share] false).
+ * While [share] is false the container gets the directory and nothing in it: see [AndroidState.groupShares].
  */
-class AndroidStateTree(private val root: File, private val share: Boolean) {
+class AndroidStateTree(private val root: File, @Volatile var share: Boolean) {
     /** What the last [write] left, by path; null for a refused file. */
     private val written = HashMap<String, String?>()
     private var started = false
@@ -42,7 +42,10 @@ class AndroidStateTree(private val root: File, private val share: Boolean) {
             }
             val top = directory(root.toPath())
             for (gone in written.keys - want.keys) {
-                Files.deleteIfExists(top.resolve(gone))
+                val file = top.resolve(gone)
+                Files.deleteIfExists(file)
+                // Its directory goes with its last file; one that still holds something stays.
+                if (file.parent != top) try { Files.delete(file.parent) } catch (_: IOException) {}
                 written.remove(gone)
             }
             for ((name, value) in want) {

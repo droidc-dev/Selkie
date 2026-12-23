@@ -346,6 +346,7 @@ class MainActivity : ComponentActivity() {
                 screen == "shape" -> { BackHandler { screen = "auto" }; ShapeSettingsScreen(service) { screen = "auto" } }
                 screen == "terminal-settings" -> { BackHandler { screen = "auto" }; TerminalSettingsScreen { screen = "auto" } }
                 screen == "storage" -> { BackHandler { screen = "auto" }; StorageScreen(service, state.container) { screen = "auto" } }
+                screen == "android-state" -> { BackHandler { screen = "auto" }; AndroidStateScreen(service, state.container) { screen = "auto" } }
                 screen == "phantom" -> {
                     BackHandler { screen = "auto" }
                     PhantomScreen(phantom == PhantomProcessCheck.State.RESTRICTED,
@@ -418,6 +419,7 @@ class MainActivity : ComponentActivity() {
                                 onRemoveContainer = { name, done -> service.removeContainer(name, done) },
                                 onRootMode = { service.setRootMode(it) },
                                 onStorage = { screen = "storage" },
+                                onAndroidState = { screen = "android-state" },
                                 onOpenApp = openApp,
                                 newInList = !rail,
                                 onDetailShown = { homeDetail = it },
