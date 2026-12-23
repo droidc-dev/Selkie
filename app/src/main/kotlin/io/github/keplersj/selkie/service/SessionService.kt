@@ -53,6 +53,9 @@ import io.github.keplersj.selkie.engine.shellSpec
 import io.github.keplersj.selkie.engine.launchAvailabilityProblem
 import io.github.keplersj.selkie.link.AdbRequests
 import io.github.keplersj.selkie.usb.UsbBridge
+import io.github.keplersj.selkie.link.AndroidState
+import io.github.keplersj.selkie.link.AndroidStateTree
+import io.github.keplersj.selkie.link.AndroidStateWatcher
 import io.github.keplersj.selkie.link.Appearance
 import io.github.keplersj.selkie.link.AppearanceWatcher
 import io.github.keplersj.selkie.link.BatteryWatcher
@@ -798,6 +801,10 @@ class SessionService : Service() {
     @Volatile private var audio: GuestAudio? = null
     /** Follows Android's look while any container's host-link runs. */
     private var appearanceWatcher: AppearanceWatcher? = null
+    /** Fills each running container's `/run/android`; see [AndroidState]. */
+    private var androidStateWatcher: AndroidStateWatcher? = null
+    /** By container, while its services run. */
+    private val stateTrees = java.util.concurrent.ConcurrentHashMap<String, AndroidStateTree>()
     /** The desktop's media players, shown as an Android media session, while the desktop runs. */
     @Volatile private var media: GuestMedia? = null
     @Volatile private var mediaBridge: MediaBridge? = null
@@ -1052,6 +1059,9 @@ class SessionService : Service() {
         scope.launch(Dispatchers.Main) {
             if (appearanceWatcher == null)
                 appearanceWatcher = AppearanceWatcher(this@SessionService) { sendAppearance() }.apply { start() }
+            if (androidStateWatcher == null)
+                androidStateWatcher = AndroidStateWatcher(this@SessionService) { stateTrees.values.toList() }.apply { start() }
+            androidStateWatcher?.refreshNow()
             if (batteryWatcher == null)
                 batteryWatcher = BatteryWatcher(this@SessionService) { line -> sendToLinks(line) }.apply { start() }
             if (powerSaveWatcher == null)
@@ -1246,6 +1256,16 @@ class SessionService : Service() {
 
     fun storageSettings(container: String) = SharedStorage.read(prefs, container)
 
+    /**
+     * Whether [container]'s running image passed its signature check. Blocking. An image installed
+     * with the check skipped, or whose state can't be read, is not trusted.
+     */
+    private fun trustedImage(container: String): Boolean {
+        val outcome = kotlinx.coroutines.runBlocking { client(container).status() } as? DroidcOutcome.Success ?: return false
+        val current = runCatching { outcome.status() }.getOrNull()?.current ?: return false
+        return AndroidState.shared(current.insecure, current.signature?.verified)
+    }
+
     private fun ensureServices(env: EngineEnv, prepare: () -> ProotCommandBuilder): ProotCommandBuilder {
         synchronized(services) {
             if (services[env.container]?.alive == true) return prepare()
@@ -1257,6 +1277,7 @@ class SessionService : Service() {
                 AppShortcuts.removeUnavailable(this@SessionService, env.container, it.apps)
             }
         }
+        val trusted = trustedImage(env.container)
         synchronized(services) {
             val cur = services[env.container]
             if (cur != null && cur.alive) return prepare()
@@ -1267,6 +1288,10 @@ class SessionService : Service() {
             // Before the spawner starts, so its log in the guest's /run is created after the clear.
             GuestRuntime.clearForBoot(env, servicesRunning = cur != null)
             val b = prepare()
+            // After the clear, which empties the guest's /run. An image nobody vouched for gets an empty
+            // directory: what the phone is doing is for images the user chose to trust.
+            stateTrees.put(env.container, AndroidStateTree(File(env.guestRun, AndroidState.DIR), share = trusted))
+                ?.remove()
             services[env.container] = ContainerServices(
                 container = env.container,
                 keeper = startService(b.userServices(), env.userServicesLog),
@@ -1418,6 +1443,7 @@ class SessionService : Service() {
         if (synchronized(services) { services.isEmpty() })
             scope.launch(Dispatchers.Main) {
                 appearanceWatcher?.stop(); appearanceWatcher = null
+                androidStateWatcher?.stop(); androidStateWatcher = null
                 batteryWatcher?.stop(); batteryWatcher = null
                 powerSaveWatcher?.stop(); powerSaveWatcher = null
                 lockStateWatcher?.stop(); lockStateWatcher = null
@@ -1433,6 +1459,8 @@ class SessionService : Service() {
      */
     private fun stopServices(s: ContainerServices, wait: Boolean, keepSpawner: Boolean = false) {
         s.link?.stop()
+        // The services that replace these have put their own tree in place by now.
+        if (!keepSpawner && synchronized(services) { services[s.container] } == null) stateTrees.remove(s.container)?.remove()
         guestNotifier.cancelContainer(s.container)
         scope.launch(Dispatchers.Main) { sensorWatcher?.want(s.container, SensorsWanted()) }
         val procs = listOfNotNull(s.keeper, s.spawner?.process?.takeUnless { keepSpawner })

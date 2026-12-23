@@ -1,0 +1,285 @@
+package io.github.keplersj.selkie.link
+
+import android.app.NotificationManager
+import android.content.res.Configuration
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.BatteryManager
+import android.os.PowerManager
+import java.util.Locale
+
+/**
+ * Android's state as a container reads it under `/run/android`: one small text file per value, the way
+ * Linux shows hardware in `/sys`, for scripts, prompts and status bars that have no desktop to ask.
+ * Each function here turns what Android reports into files, by path below that directory. A value
+ * Android doesn't know is `unknown`. [REFUSED] lists the files that need a permission Selkie doesn't
+ * hold: they exist, and reading one is refused.
+ */
+object AndroidState {
+    /** Below the guest's `/run`. */
+    const val DIR = "android"
+    const val UNKNOWN = "unknown"
+
+    /** What explains the tree to whoever lists it. */
+    const val README = "README"
+
+    fun yesNo(v: Boolean): String = if (v) "yes" else "no"
+
+    /**
+     * Whether a container gets the tree's contents: only one whose image passed its signature check.
+     * [insecure] is an install with the check skipped; [verified] is what the check found, if it ran.
+     */
+    fun shared(insecure: Boolean, verified: Boolean?): Boolean = !insecure && verified != false
+
+    /** A decimal with a point whatever the phone's language is. */
+    private fun decimal(v: Double, digits: Int = 1): String = String.format(Locale.ROOT, "%.${digits}f", v)
+
+    /** From `ACTION_BATTERY_CHANGED`'s extras; [temperatureTenths] is in tenths of a degree Celsius. */
+    fun battery(
+        level: Int,
+        scale: Int,
+        status: Int,
+        health: Int,
+        temperatureTenths: Int?,
+        plugged: Int,
+        timeToFullMs: Long,
+    ): Map<String, String> = mapOf(
+        "battery/capacity" to
+            if (level >= 0 && scale > 0) (level * 100 / scale).coerceIn(0, 100).toString() else UNKNOWN,
+        // The words /sys/class/power_supply uses, so a script written for a laptop reads them.
+        "battery/status" to when (status) {
+            BatteryManager.BATTERY_STATUS_CHARGING -> "Charging"
+            BatteryManager.BATTERY_STATUS_DISCHARGING -> "Discharging"
+            BatteryManager.BATTERY_STATUS_FULL -> "Full"
+            BatteryManager.BATTERY_STATUS_NOT_CHARGING -> "Not charging"
+            else -> "Unknown"
+        },
+        "battery/health" to when (health) {
+            BatteryManager.BATTERY_HEALTH_GOOD -> "Good"
+            BatteryManager.BATTERY_HEALTH_OVERHEAT -> "Overheat"
+            BatteryManager.BATTERY_HEALTH_DEAD -> "Dead"
+            BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE -> "Over voltage"
+            BatteryManager.BATTERY_HEALTH_COLD -> "Cold"
+            BatteryManager.BATTERY_HEALTH_UNSPECIFIED_FAILURE -> "Unspecified failure"
+            else -> "Unknown"
+        },
+        "battery/temperature" to (temperatureTenths?.let { decimal(it / 10.0) } ?: UNKNOWN),
+        "battery/time_to_full" to if (timeToFullMs > 0) (timeToFullMs / 1000).toString() else UNKNOWN,
+        "power/charging" to yesNo(status == BatteryManager.BATTERY_STATUS_CHARGING),
+        "power/plugged" to when {
+            plugged == 0 -> "no"
+            plugged and BatteryManager.BATTERY_PLUGGED_AC != 0 -> "ac"
+            plugged and BatteryManager.BATTERY_PLUGGED_USB != 0 -> "usb"
+            plugged and BatteryManager.BATTERY_PLUGGED_WIRELESS != 0 -> "wireless"
+            plugged and BATTERY_PLUGGED_DOCK != 0 -> "dock"
+            else -> "yes"
+        },
+    )
+
+    fun powerSaver(on: Boolean): Map<String, String> = mapOf("power/saver" to yesNo(on))
+
+    /** `PowerManager.getCurrentThermalStatus()`, in Android's own words. */
+    fun thermal(status: Int): Map<String, String> = mapOf(
+        "thermal/status" to when (status) {
+            PowerManager.THERMAL_STATUS_NONE -> "none"
+            PowerManager.THERMAL_STATUS_LIGHT -> "light"
+            PowerManager.THERMAL_STATUS_MODERATE -> "moderate"
+            PowerManager.THERMAL_STATUS_SEVERE -> "severe"
+            PowerManager.THERMAL_STATUS_CRITICAL -> "critical"
+            PowerManager.THERMAL_STATUS_EMERGENCY -> "emergency"
+            PowerManager.THERMAL_STATUS_SHUTDOWN -> "shutdown"
+            else -> UNKNOWN
+        },
+    )
+
+    /**
+     * The default network. [state] is null with none; [signalDbm] is Wi-Fi's, which Android gives
+     * without a permission (the network's name needs one, so `wifi/ssid` is in [REFUSED]).
+     */
+    fun network(state: NetworkState?, vpn: Boolean = false, roaming: Boolean = false, signalDbm: Int? = null): Map<String, String> {
+        val connected = state?.connected == true
+        return mapOf(
+            "network/state" to when {
+                !connected -> "disconnected"
+                state!!.portal -> "portal"
+                !state.validated -> "limited"
+                else -> "connected"
+            },
+            "network/type" to (state?.transport?.takeIf { connected } ?: "none"),
+            "network/metered" to yesNo(connected && state!!.metered),
+            "network/vpn" to yesNo(connected && vpn),
+            "network/roaming" to yesNo(connected && roaming),
+            "wifi/signal" to (signalDbm?.takeIf { connected && state!!.transport == "wifi" }?.toString() ?: UNKNOWN),
+        )
+    }
+
+    /** [brightness] is Android's setting, 0 to 255; [rotation] is `Surface.ROTATION_*`. */
+    fun display(
+        brightness: Int?,
+        rotation: Int,
+        refreshRate: Float,
+        hdr: Boolean,
+        densityDpi: Int,
+        cutout: Boolean,
+    ): Map<String, String> = mapOf(
+        "display/brightness" to (brightness?.coerceIn(0, 255)?.toString() ?: UNKNOWN),
+        "display/rotation" to ((rotation.coerceIn(0, 3)) * 90).toString(),
+        "display/refresh_rate" to if (refreshRate > 0f) decimal(refreshRate.toDouble(), 0) else UNKNOWN,
+        "display/hdr" to yesNo(hdr),
+        "display/density" to if (densityDpi > 0) densityDpi.toString() else UNKNOWN,
+        "display/cutout" to yesNo(cutout),
+    )
+
+    /** Media volume as a percentage; [outputs] are the `AudioDeviceInfo` types Android can play to. */
+    fun audio(volume: Int, maxVolume: Int, outputs: List<Int>, ringerMode: Int): Map<String, String> = mapOf(
+        "audio/volume" to if (maxVolume > 0) (volume * 100 / maxVolume).coerceIn(0, 100).toString() else UNKNOWN,
+        "audio/output" to audioOutput(outputs),
+        "audio/ringer_mode" to when (ringerMode) {
+            AudioManager.RINGER_MODE_NORMAL -> "normal"
+            AudioManager.RINGER_MODE_VIBRATE -> "vibrate"
+            AudioManager.RINGER_MODE_SILENT -> "silent"
+            else -> UNKNOWN
+        },
+    )
+
+    /** Where sound goes, as Android prefers them: a headset before the screen it's plugged beside. */
+    fun audioOutput(types: List<Int>): String = when {
+        types.any { it in BLUETOOTH_OUTPUTS } -> "bluetooth"
+        types.any { it == AudioDeviceInfo.TYPE_WIRED_HEADSET || it == AudioDeviceInfo.TYPE_WIRED_HEADPHONES } -> "headphones"
+        types.any { it == AudioDeviceInfo.TYPE_USB_HEADSET || it == AudioDeviceInfo.TYPE_USB_DEVICE } -> "usb"
+        types.any { it == AudioDeviceInfo.TYPE_HDMI || it == AudioDeviceInfo.TYPE_HDMI_ARC } -> "hdmi"
+        types.any { it == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER } -> "speaker"
+        types.isEmpty() -> "none"
+        else -> "other"
+    }
+
+    /** [hingeAngle] is null on a device with no hinge. */
+    fun device(
+        model: String,
+        androidVersion: String,
+        securityPatch: String,
+        uiModeType: Int,
+        smallestWidthDp: Int,
+        hingeAngle: Float?,
+        hasHinge: Boolean,
+        docked: Boolean,
+    ): Map<String, String> = mapOf(
+        "device/model" to oneLine(model),
+        "device/android_version" to oneLine(androidVersion),
+        "device/security_patch" to oneLine(securityPatch),
+        "device/form_factor" to formFactor(uiModeType, smallestWidthDp, hasHinge),
+        "device/posture" to posture(hingeAngle, hasHinge),
+        "device/docked" to yesNo(docked),
+    )
+
+    fun formFactor(uiModeType: Int, smallestWidthDp: Int, hasHinge: Boolean): String = when (uiModeType) {
+        Configuration.UI_MODE_TYPE_TELEVISION -> "tv"
+        Configuration.UI_MODE_TYPE_CAR -> "car"
+        Configuration.UI_MODE_TYPE_WATCH -> "watch"
+        Configuration.UI_MODE_TYPE_DESK -> "desktop"
+        Configuration.UI_MODE_TYPE_VR_HEADSET -> "headset"
+        else -> when {
+            hasHinge -> "foldable"
+            smallestWidthDp >= 600 -> "tablet"
+            else -> "phone"
+        }
+    }
+
+    /** A fold's angle in words: `closed`, `half-open` or `open`; `none` without a hinge. */
+    fun posture(hingeAngle: Float?, hasHinge: Boolean): String = when {
+        !hasHinge -> "none"
+        hingeAngle == null -> UNKNOWN
+        hingeAngle < 30f -> "closed"
+        hingeAngle < 150f -> "half-open"
+        else -> "open"
+    }
+
+    fun theme(a: Appearance): Map<String, String> = mapOf(
+        "theme/dark" to (a.dark?.let(::yesNo) ?: UNKNOWN),
+        "theme/accent" to (a.accent ?: UNKNOWN),
+        "theme/font_scale" to (a.textScale?.let { decimal(it.toDouble(), 2) } ?: UNKNOWN),
+        "theme/contrast" to (a.highContrast?.let { if (it) "high" else "standard" } ?: UNKNOWN),
+        "theme/reduced_motion" to (a.animations?.let { yesNo(!it) } ?: UNKNOWN),
+    )
+
+    /** `NotificationManager.getCurrentInterruptionFilter()`. */
+    fun doNotDisturb(filter: Int): Map<String, String> = mapOf(
+        "dnd/mode" to when (filter) {
+            NotificationManager.INTERRUPTION_FILTER_ALL -> "off"
+            NotificationManager.INTERRUPTION_FILTER_PRIORITY -> "priority"
+            NotificationManager.INTERRUPTION_FILTER_ALARMS -> "alarms"
+            NotificationManager.INTERRUPTION_FILTER_NONE -> "silent"
+            else -> UNKNOWN
+        },
+    )
+
+    fun region(languageTag: String, zone: String): Map<String, String> = mapOf(
+        "locale/language" to oneLine(languageTag),
+        "timezone/zone" to oneLine(zone),
+    )
+
+    /** Bytes on the volume Selkie's containers live on. */
+    fun storage(free: Long, total: Long): Map<String, String> = mapOf(
+        "storage/free" to free.coerceAtLeast(0).toString(),
+        "storage/total" to total.coerceAtLeast(0).toString(),
+    )
+
+    /** One sensor's latest reading, under the name its file has. */
+    fun light(lux: Float): Pair<String, String> = "sensors/light" to decimal(lux.toDouble())
+    fun proximity(near: Boolean): Pair<String, String> = "sensors/proximity" to if (near) "near" else "far"
+    fun pressure(hPa: Float): Pair<String, String> = "sensors/pressure" to decimal(hPa.toDouble())
+    /** Metres per second squared on the device's x, y and z. */
+    fun accelerometer(x: Float, y: Float, z: Float): Pair<String, String> = "sensors/accelerometer" to triple(x, y, z)
+    /** Radians per second around the device's x, y and z. */
+    fun gyroscope(x: Float, y: Float, z: Float): Pair<String, String> = "sensors/gyroscope" to triple(x, y, z)
+    /** Degrees clockwise from magnetic north, 0 to 359. */
+    fun compass(azimuthRadians: Float): Pair<String, String> =
+        "sensors/compass" to ((Math.round(Math.toDegrees(azimuthRadians.toDouble())).toInt() % 360 + 360) % 360).toString()
+
+    private fun triple(x: Float, y: Float, z: Float) =
+        "${decimal(x.toDouble(), 2)} ${decimal(y.toDouble(), 2)} ${decimal(z.toDouble(), 2)}"
+
+    /**
+     * Files that need a permission Selkie doesn't ask for yet. They are there so a script finds the
+     * path, and unreadable so it fails with "Permission denied" instead of reading a made-up value.
+     */
+    val REFUSED = listOf(
+        "wifi/ssid",
+        "telephony/operator", "telephony/signal", "telephony/call_state",
+        "sensors/steps", "sensors/heart_rate",
+        "location/latitude", "location/longitude", "location/accuracy",
+    )
+
+    val README_TEXT = """
+        Android's state, one value per file. Selkie writes these; they change as the phone does.
+
+        battery/    capacity (percent), status, health, temperature (Celsius), time_to_full (seconds)
+        thermal/    status: none, light, moderate, severe, critical, emergency, shutdown
+        power/      saver, charging, plugged (no, ac, usb, wireless, dock)
+        network/    state (connected, limited, portal, disconnected), type, metered, vpn, roaming
+        wifi/       signal (dBm); ssid needs Wi-Fi details allowed
+        telephony/  operator, signal, call_state: need phone status allowed
+        display/    brightness (0-255), rotation (degrees), refresh_rate (Hz), hdr, density (dpi), cutout
+        audio/      volume (percent), output, ringer_mode
+        sensors/    light (lux), proximity, pressure (hPa), accelerometer, gyroscope, compass (degrees);
+                    steps and heart_rate need body sensors allowed
+        device/     model, android_version, security_patch, form_factor, posture, docked
+        theme/      dark, accent, font_scale, contrast, reduced_motion
+        dnd/mode    off, priority, alarms, silent
+        locale/language, timezone/zone, storage/free and storage/total (bytes)
+        location/   latitude, longitude, accuracy: need location allowed
+
+        A file you cannot read needs a permission Selkie's containers do not have.
+        "unknown" means Android did not say. All of it is read-only.
+    """.trimIndent() + "\n"
+
+    /** One printable line: these end up as a file a script reads with `cat`. */
+    fun oneLine(v: String): String = v.filter { it >= ' ' && it != '\u007f' }.trim().take(128).ifEmpty { UNKNOWN }
+
+    // BatteryManager.BATTERY_PLUGGED_DOCK is API 33.
+    private const val BATTERY_PLUGGED_DOCK = 8
+    private val BLUETOOTH_OUTPUTS = setOf(
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+        26 /* TYPE_BLE_HEADSET */, 27 /* TYPE_BLE_SPEAKER */, 23 /* TYPE_HEARING_AID */,
+    )
+}

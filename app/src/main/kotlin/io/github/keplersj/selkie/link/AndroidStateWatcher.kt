@@ -1,0 +1,318 @@
+package io.github.keplersj.selkie.link
+
+import android.app.NotificationManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.res.Configuration
+import android.database.ContentObserver
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.hardware.display.DisplayManager
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.PowerManager
+import android.os.StatFs
+import android.provider.Settings
+import android.view.Display
+import androidx.core.content.ContextCompat
+import java.util.Locale
+import java.util.TimeZone
+import java.util.concurrent.Executor
+
+/**
+ * Keeps each running container's `/run/android` ([AndroidStateTree]) showing Android's state: it reads
+ * everything again shortly after anything Android reports as changed, and once a minute for what
+ * Android doesn't report (free storage, the time until the battery is full). Only values that need no
+ * permission are read; the rest are [AndroidState.REFUSED].
+ */
+class AndroidStateWatcher(private val context: Context, private val trees: () -> List<AndroidStateTree>) {
+    private var thread: HandlerThread? = null
+    private var handler: Handler? = null
+
+    @Volatile private var battery: Intent? = null
+    @Volatile private var docked = false
+    @Volatile private var caps: NetworkCapabilities? = null
+    /** The sensors' latest readings, by file; a sensor the device has starts as `unknown`. */
+    private val sensors = java.util.concurrent.ConcurrentHashMap<String, String>()
+    @Volatile private var hingeAngle: Float? = null
+    private var hasHinge = false
+    private var gravity: FloatArray? = null
+    private var magnetic: FloatArray? = null
+
+    private val refresh = Runnable { write() }
+    private val tick = object : Runnable {
+        override fun run() {
+            write()
+            handler?.postDelayed(this, PERIOD_MS)
+        }
+    }
+
+    /** Reads again soon; several changes at once (a dock: power, display, audio) make one write. */
+    private fun changed() {
+        val h = handler ?: return
+        h.removeCallbacks(refresh)
+        h.postDelayed(refresh, SETTLE_MS)
+    }
+
+    /** For a container whose services just started: its tree is filled without waiting for a change. */
+    fun refreshNow() {
+        handler?.post(refresh)
+    }
+
+    private val receiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            when (i.action) {
+                Intent.ACTION_BATTERY_CHANGED -> battery = i
+                Intent.ACTION_DOCK_EVENT -> docked = isDocked(i)
+            }
+            changed()
+        }
+    }
+
+    private val network = object : ConnectivityManager.NetworkCallback() {
+        override fun onCapabilitiesChanged(network: Network, c: NetworkCapabilities) { caps = c; changed() }
+        override fun onLost(network: Network) { caps = null; changed() }
+    }
+
+    private val displays = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = changed()
+        override fun onDisplayRemoved(displayId: Int) = changed()
+        override fun onDisplayChanged(displayId: Int) = changed()
+    }
+
+    private val audioDevices = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>?) = changed()
+        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>?) = changed()
+    }
+
+    private var settings: ContentObserver? = null
+    private var thermal: PowerManager.OnThermalStatusChangedListener? = null
+
+    private val sensorListener = object : SensorEventListener {
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+        override fun onSensorChanged(e: SensorEvent) {
+            val v = e.values
+            val entry = when (e.sensor.type) {
+                Sensor.TYPE_LIGHT -> AndroidState.light(v[0])
+                Sensor.TYPE_PROXIMITY -> AndroidState.proximity(v[0] < e.sensor.maximumRange)
+                Sensor.TYPE_PRESSURE -> AndroidState.pressure(v[0])
+                Sensor.TYPE_ACCELEROMETER -> { gravity = v.copyOf(3); AndroidState.accelerometer(v[0], v[1], v[2]) }
+                Sensor.TYPE_GYROSCOPE -> AndroidState.gyroscope(v[0], v[1], v[2])
+                Sensor.TYPE_MAGNETIC_FIELD -> { magnetic = v.copyOf(3); heading() }
+                HINGE_ANGLE -> { hingeAngle = v[0]; null }
+                else -> null
+            }
+            if (entry != null) {
+                if (sensors.put(entry.first, entry.second) == entry.second) return
+            }
+            changed()
+        }
+    }
+
+    /** The compass heading, once both the accelerometer and the magnetometer have reported. */
+    private fun heading(): Pair<String, String>? {
+        val g = gravity ?: return null
+        val m = magnetic ?: return null
+        val rotation = FloatArray(9)
+        if (!SensorManager.getRotationMatrix(rotation, null, g, m)) return null
+        return AndroidState.compass(SensorManager.getOrientation(rotation, FloatArray(3))[0])
+    }
+
+    fun start() {
+        if (thread != null) return
+        val t = HandlerThread("android-state").apply { start() }
+        val h = Handler(t.looper)
+        thread = t
+        handler = h
+
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_BATTERY_CHANGED)
+            addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+            addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+            addAction(Intent.ACTION_LOCALE_CHANGED)
+            addAction(Intent.ACTION_CONFIGURATION_CHANGED)
+            addAction(Intent.ACTION_DOCK_EVENT)
+            addAction(Intent.ACTION_HEADSET_PLUG)
+            addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
+            addAction(VOLUME_CHANGED)
+        }
+        // System broadcasts reach a NOT_EXPORTED receiver; nothing else can send to it.
+        runCatching {
+            battery = ContextCompat.registerReceiver(context, receiver, filter, null, h, ContextCompat.RECEIVER_NOT_EXPORTED)
+        }
+        runCatching {
+            docked = context.registerReceiver(null, IntentFilter(Intent.ACTION_DOCK_EVENT))?.let(::isDocked) == true
+        }
+        runCatching {
+            context.getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(network, h)
+        }
+        runCatching { context.getSystemService(DisplayManager::class.java)?.registerDisplayListener(displays, h) }
+        runCatching { context.getSystemService(AudioManager::class.java)?.registerAudioDeviceCallback(audioDevices, h) }
+        val observer = object : ContentObserver(h) {
+            override fun onChange(selfChange: Boolean) = changed()
+        }
+        runCatching {
+            context.contentResolver.registerContentObserver(
+                Settings.System.getUriFor(Settings.System.SCREEN_BRIGHTNESS), false, observer)
+            settings = observer
+        }
+        val heat = PowerManager.OnThermalStatusChangedListener { changed() }
+        runCatching {
+            context.getSystemService(PowerManager::class.java)?.addThermalStatusListener(Executor { h.post(it) }, heat)
+            thermal = heat
+        }
+        startSensors(h)
+        h.post(tick)
+    }
+
+    private fun startSensors(h: Handler) {
+        val sm = context.getSystemService(SensorManager::class.java) ?: return
+        val types = buildList {
+            add(Sensor.TYPE_LIGHT); add(Sensor.TYPE_PROXIMITY); add(Sensor.TYPE_PRESSURE)
+            add(Sensor.TYPE_ACCELEROMETER); add(Sensor.TYPE_GYROSCOPE); add(Sensor.TYPE_MAGNETIC_FIELD)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) add(HINGE_ANGLE)
+        }
+        for (type in types) {
+            val sensor = sm.getDefaultSensor(type) ?: continue
+            // A file is for a glance, not for motion tracking: one reading a second, delivered in batches.
+            val on = runCatching { sm.registerListener(sensorListener, sensor, SENSOR_PERIOD_US, SENSOR_PERIOD_US, h) }
+                .getOrDefault(false)
+            if (!on) continue
+            when (type) {
+                HINGE_ANGLE -> hasHinge = true
+                Sensor.TYPE_LIGHT -> sensors.putIfAbsent("sensors/light", AndroidState.UNKNOWN)
+                Sensor.TYPE_PROXIMITY -> sensors.putIfAbsent("sensors/proximity", AndroidState.UNKNOWN)
+                Sensor.TYPE_PRESSURE -> sensors.putIfAbsent("sensors/pressure", AndroidState.UNKNOWN)
+                Sensor.TYPE_ACCELEROMETER -> sensors.putIfAbsent("sensors/accelerometer", AndroidState.UNKNOWN)
+                Sensor.TYPE_GYROSCOPE -> sensors.putIfAbsent("sensors/gyroscope", AndroidState.UNKNOWN)
+                Sensor.TYPE_MAGNETIC_FIELD -> sensors.putIfAbsent("sensors/compass", AndroidState.UNKNOWN)
+            }
+        }
+    }
+
+    fun stop() {
+        val h = handler ?: return
+        runCatching { context.unregisterReceiver(receiver) }
+        runCatching { context.getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(network) }
+        runCatching { context.getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(displays) }
+        runCatching { context.getSystemService(AudioManager::class.java)?.unregisterAudioDeviceCallback(audioDevices) }
+        settings?.let { runCatching { context.contentResolver.unregisterContentObserver(it) } }
+        thermal?.let { l -> runCatching { context.getSystemService(PowerManager::class.java)?.removeThermalStatusListener(l) } }
+        runCatching { context.getSystemService(SensorManager::class.java)?.unregisterListener(sensorListener) }
+        settings = null
+        thermal = null
+        h.removeCallbacksAndMessages(null)
+        thread?.quitSafely()
+        thread = null
+        handler = null
+        sensors.clear()
+        gravity = null; magnetic = null; hingeAngle = null; hasHinge = false
+        battery = null; caps = null
+    }
+
+    private fun write() {
+        val all = trees()
+        if (all.isEmpty()) return
+        val values = runCatching { read() }.getOrNull() ?: return
+        all.forEach { it.write(values) }
+    }
+
+    /** Everything, as files by path. */
+    internal fun read(): Map<String, String?> = buildMap {
+        val power = context.getSystemService(PowerManager::class.java)
+        battery?.let { i ->
+            val ttf = runCatching { context.getSystemService(BatteryManager::class.java)?.computeChargeTimeRemaining() ?: -1L }
+                .getOrDefault(-1L)
+            putAll(AndroidState.battery(
+                level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1),
+                scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100),
+                status = i.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN),
+                health = i.getIntExtra(BatteryManager.EXTRA_HEALTH, BatteryManager.BATTERY_HEALTH_UNKNOWN),
+                temperatureTenths = i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE).takeIf { it != Int.MIN_VALUE },
+                plugged = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0),
+                timeToFullMs = ttf,
+            ))
+        }
+        putAll(AndroidState.powerSaver(power?.isPowerSaveMode == true))
+        putAll(AndroidState.thermal(runCatching { power?.currentThermalStatus }.getOrNull() ?: -1))
+
+        val c = caps
+        putAll(AndroidState.network(
+            state = c?.let(NetworkState::from),
+            vpn = c?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true,
+            roaming = c?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING) == false,
+            signalDbm = c?.signalStrength?.takeIf { it != NetworkCapabilities.SIGNAL_STRENGTH_UNSPECIFIED },
+        ))
+
+        val display = context.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
+        val config = context.resources.configuration
+        putAll(AndroidState.display(
+            brightness = runCatching { Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS) }.getOrNull(),
+            rotation = display?.rotation ?: 0,
+            refreshRate = display?.refreshRate ?: 0f,
+            hdr = display?.isHdr == true,
+            densityDpi = config.densityDpi,
+            cutout = runCatching { display?.cutout != null }.getOrDefault(false),
+        ))
+
+        context.getSystemService(AudioManager::class.java)?.let { am ->
+            putAll(AndroidState.audio(
+                volume = am.getStreamVolume(AudioManager.STREAM_MUSIC),
+                maxVolume = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC),
+                outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { it.type },
+                ringerMode = am.ringerMode,
+            ))
+        }
+
+        putAll(AndroidState.device(
+            model = "${Build.MANUFACTURER} ${Build.MODEL}",
+            androidVersion = Build.VERSION.RELEASE,
+            securityPatch = Build.VERSION.SECURITY_PATCH,
+            uiModeType = config.uiMode and Configuration.UI_MODE_TYPE_MASK,
+            smallestWidthDp = config.smallestScreenWidthDp,
+            hingeAngle = hingeAngle,
+            hasHinge = hasHinge,
+            docked = docked,
+        ))
+        putAll(AndroidState.theme(Appearance.read(context)))
+        context.getSystemService(NotificationManager::class.java)?.let {
+            putAll(AndroidState.doNotDisturb(it.currentInterruptionFilter))
+        }
+        putAll(AndroidState.region(
+            languageTag = (config.locales.takeIf { !it.isEmpty }?.get(0) ?: Locale.getDefault()).toLanguageTag(),
+            zone = TimeZone.getDefault().id,
+        ))
+        runCatching { StatFs(context.filesDir.path) }.getOrNull()?.let {
+            putAll(AndroidState.storage(it.availableBytes, it.totalBytes))
+        }
+        putAll(sensors)
+        for (name in AndroidState.REFUSED) put(name, null)
+    }
+
+    private fun isDocked(i: Intent): Boolean =
+        i.getIntExtra(Intent.EXTRA_DOCK_STATE, Intent.EXTRA_DOCK_STATE_UNDOCKED) != Intent.EXTRA_DOCK_STATE_UNDOCKED
+
+    private companion object {
+        const val SETTLE_MS = 250L
+        const val PERIOD_MS = 60_000L
+        const val SENSOR_PERIOD_US = 1_000_000
+        // Sensor.TYPE_HINGE_ANGLE, API 30.
+        const val HINGE_ANGLE = 36
+        // AudioManager.VOLUME_CHANGED_ACTION, which the SDK hides; without it the volume is a minute late.
+        const val VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
+    }
+}

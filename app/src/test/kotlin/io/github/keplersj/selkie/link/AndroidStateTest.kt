@@ -1,0 +1,282 @@
+package io.github.keplersj.selkie.link
+
+import android.app.NotificationManager
+import android.content.res.Configuration
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.BatteryManager
+import android.os.PowerManager
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.attribute.PosixFilePermissions
+
+class AndroidStateTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    @Test fun battery_uses_the_words_sysfs_uses() {
+        val b = AndroidState.battery(level = 41, scale = 50, status = BatteryManager.BATTERY_STATUS_CHARGING,
+            health = BatteryManager.BATTERY_HEALTH_GOOD, temperatureTenths = 315,
+            plugged = BatteryManager.BATTERY_PLUGGED_USB, timeToFullMs = 90_500)
+        assertEquals("82", b["battery/capacity"])
+        assertEquals("Charging", b["battery/status"])
+        assertEquals("Good", b["battery/health"])
+        assertEquals("31.5", b["battery/temperature"])
+        assertEquals("90", b["battery/time_to_full"])
+        assertEquals("yes", b["power/charging"])
+        assertEquals("usb", b["power/plugged"])
+    }
+
+    @Test fun battery_says_unknown_for_what_android_does_not_report() {
+        val b = AndroidState.battery(level = -1, scale = 100, status = BatteryManager.BATTERY_STATUS_UNKNOWN,
+            health = BatteryManager.BATTERY_HEALTH_UNKNOWN, temperatureTenths = null, plugged = 0, timeToFullMs = -1)
+        assertEquals("unknown", b["battery/capacity"])
+        assertEquals("Unknown", b["battery/status"])
+        assertEquals("Unknown", b["battery/health"])
+        assertEquals("unknown", b["battery/temperature"])
+        assertEquals("unknown", b["battery/time_to_full"])
+        assertEquals("no", b["power/charging"])
+        assertEquals("no", b["power/plugged"])
+    }
+
+    @Test fun thermal_status_in_androids_words() {
+        assertEquals("none", AndroidState.thermal(PowerManager.THERMAL_STATUS_NONE)["thermal/status"])
+        assertEquals("severe", AndroidState.thermal(PowerManager.THERMAL_STATUS_SEVERE)["thermal/status"])
+        assertEquals("shutdown", AndroidState.thermal(PowerManager.THERMAL_STATUS_SHUTDOWN)["thermal/status"])
+        assertEquals("unknown", AndroidState.thermal(-1)["thermal/status"])
+    }
+
+    @Test fun network_states() {
+        val wifi = NetworkState.of(validated = true, portal = false, notMetered = true, wifi = true)
+        val n = AndroidState.network(wifi, signalDbm = -58)
+        assertEquals("connected", n["network/state"])
+        assertEquals("wifi", n["network/type"])
+        assertEquals("no", n["network/metered"])
+        assertEquals("no", n["network/vpn"])
+        assertEquals("-58", n["wifi/signal"])
+
+        val portal = AndroidState.network(NetworkState.of(validated = false, portal = true, notMetered = true, wifi = true))
+        assertEquals("portal", portal["network/state"])
+        val limited = AndroidState.network(NetworkState.of(validated = false, portal = false, notMetered = false, cellular = true),
+            roaming = true, signalDbm = -90)
+        assertEquals("limited", limited["network/state"])
+        assertEquals("cellular", limited["network/type"])
+        assertEquals("yes", limited["network/metered"])
+        assertEquals("yes", limited["network/roaming"])
+        // A signal on anything but Wi-Fi is not Wi-Fi's.
+        assertEquals("unknown", limited["wifi/signal"])
+    }
+
+    @Test fun no_network_is_disconnected_and_nothing_else() {
+        for (state in listOf(null, NetworkState.NONE)) {
+            val n = AndroidState.network(state, vpn = true, roaming = true, signalDbm = -40)
+            assertEquals("disconnected", n["network/state"])
+            assertEquals("none", n["network/type"])
+            assertEquals("no", n["network/metered"])
+            assertEquals("no", n["network/vpn"])
+            assertEquals("no", n["network/roaming"])
+            assertEquals("unknown", n["wifi/signal"])
+        }
+    }
+
+    @Test fun display_values() {
+        val d = AndroidState.display(brightness = 300, rotation = 1, refreshRate = 119.88f, hdr = true, densityDpi = 420, cutout = true)
+        assertEquals("255", d["display/brightness"])
+        assertEquals("90", d["display/rotation"])
+        assertEquals("120", d["display/refresh_rate"])
+        assertEquals("yes", d["display/hdr"])
+        assertEquals("420", d["display/density"])
+        assertEquals("yes", d["display/cutout"])
+        assertEquals("unknown", AndroidState.display(null, 0, 0f, false, 0, false)["display/brightness"])
+    }
+
+    @Test fun audio_output_prefers_what_is_plugged_in() {
+        val speaker = AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+        assertEquals("speaker", AndroidState.audioOutput(listOf(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE, speaker)))
+        assertEquals("headphones", AndroidState.audioOutput(listOf(speaker, AudioDeviceInfo.TYPE_WIRED_HEADPHONES)))
+        assertEquals("bluetooth", AndroidState.audioOutput(listOf(speaker, AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)))
+        assertEquals("usb", AndroidState.audioOutput(listOf(speaker, AudioDeviceInfo.TYPE_USB_HEADSET)))
+        assertEquals("hdmi", AndroidState.audioOutput(listOf(AudioDeviceInfo.TYPE_HDMI)))
+        assertEquals("none", AndroidState.audioOutput(emptyList()))
+        val a = AndroidState.audio(volume = 5, maxVolume = 15, outputs = listOf(speaker), ringerMode = AudioManager.RINGER_MODE_VIBRATE)
+        assertEquals("33", a["audio/volume"])
+        assertEquals("vibrate", a["audio/ringer_mode"])
+    }
+
+    @Test fun form_factor_and_posture() {
+        val normal = Configuration.UI_MODE_TYPE_NORMAL
+        assertEquals("phone", AndroidState.formFactor(normal, 411, hasHinge = false))
+        assertEquals("tablet", AndroidState.formFactor(normal, 800, hasHinge = false))
+        assertEquals("foldable", AndroidState.formFactor(normal, 600, hasHinge = true))
+        assertEquals("tv", AndroidState.formFactor(Configuration.UI_MODE_TYPE_TELEVISION, 540, hasHinge = false))
+        assertEquals("car", AndroidState.formFactor(Configuration.UI_MODE_TYPE_CAR, 540, hasHinge = false))
+        assertEquals("none", AndroidState.posture(null, hasHinge = false))
+        assertEquals("unknown", AndroidState.posture(null, hasHinge = true))
+        assertEquals("closed", AndroidState.posture(4f, hasHinge = true))
+        assertEquals("half-open", AndroidState.posture(95f, hasHinge = true))
+        assertEquals("open", AndroidState.posture(180f, hasHinge = true))
+    }
+
+    @Test fun device_values_are_one_printable_line() {
+        val d = AndroidState.device(model = "motorola razr\nultra", androidVersion = "16", securityPatch = "",
+            uiModeType = Configuration.UI_MODE_TYPE_NORMAL, smallestWidthDp = 411, hingeAngle = 90f, hasHinge = true, docked = false)
+        assertEquals("motorola razrultra", d["device/model"])
+        assertEquals("unknown", d["device/security_patch"])
+        assertEquals("half-open", d["device/posture"])
+        assertEquals("no", d["device/docked"])
+    }
+
+    @Test fun theme_follows_appearance() {
+        val t = AndroidState.theme(Appearance(dark = true, accent = "#3a7d6f", textScale = 1.15f, animations = false, highContrast = true))
+        assertEquals("yes", t["theme/dark"])
+        assertEquals("#3a7d6f", t["theme/accent"])
+        assertEquals("1.15", t["theme/font_scale"])
+        assertEquals("high", t["theme/contrast"])
+        assertEquals("yes", t["theme/reduced_motion"])
+        assertEquals("unknown", AndroidState.theme(Appearance())["theme/accent"])
+    }
+
+    @Test fun do_not_disturb_modes() {
+        assertEquals("off", AndroidState.doNotDisturb(NotificationManager.INTERRUPTION_FILTER_ALL)["dnd/mode"])
+        assertEquals("priority", AndroidState.doNotDisturb(NotificationManager.INTERRUPTION_FILTER_PRIORITY)["dnd/mode"])
+        assertEquals("alarms", AndroidState.doNotDisturb(NotificationManager.INTERRUPTION_FILTER_ALARMS)["dnd/mode"])
+        assertEquals("silent", AndroidState.doNotDisturb(NotificationManager.INTERRUPTION_FILTER_NONE)["dnd/mode"])
+    }
+
+    @Test fun sensor_readings() {
+        assertEquals("sensors/light" to "120.5", AndroidState.light(120.5f))
+        assertEquals("sensors/proximity" to "near", AndroidState.proximity(true))
+        assertEquals("sensors/accelerometer" to "0.10 9.81 -0.25", AndroidState.accelerometer(0.1f, 9.81f, -0.25f))
+        assertEquals("sensors/compass" to "270", AndroidState.compass((-Math.PI / 2).toFloat()))
+        assertEquals("sensors/compass" to "0", AndroidState.compass(0f))
+    }
+
+    @Test fun only_a_checked_image_gets_the_state() {
+        assertTrue(AndroidState.shared(insecure = false, verified = true))
+        assertTrue(AndroidState.shared(insecure = false, verified = null))
+        assertFalse(AndroidState.shared(insecure = true, verified = null))
+        assertFalse(AndroidState.shared(insecure = false, verified = false))
+    }
+
+    @Test fun every_file_has_a_name_the_tree_takes_and_a_line_in_the_readme() {
+        val names = AndroidState.battery(1, 100, 0, 0, null, 0, -1).keys + AndroidState.powerSaver(false).keys +
+            AndroidState.thermal(0).keys + AndroidState.network(null).keys +
+            AndroidState.display(null, 0, 0f, false, 0, false).keys + AndroidState.audio(0, 0, emptyList(), 0).keys +
+            AndroidState.device("", "", "", 0, 0, null, false, false).keys + AndroidState.theme(Appearance()).keys +
+            AndroidState.doNotDisturb(0).keys + AndroidState.region("en-US", "UTC").keys + AndroidState.storage(1, 2).keys +
+            listOf(AndroidState.light(0f), AndroidState.proximity(false), AndroidState.pressure(0f),
+                AndroidState.accelerometer(0f, 0f, 0f), AndroidState.gyroscope(0f, 0f, 0f), AndroidState.compass(0f)).map { it.first } +
+            AndroidState.REFUSED
+        assertEquals(names.size, names.toSet().size)
+        for (name in names) {
+            assertTrue(name, AndroidStateTree.isName(name))
+            assertTrue("$name is not in the README", name.substringAfter('/') in AndroidState.README_TEXT)
+        }
+    }
+
+    @Test fun names_cannot_climb_out_of_the_tree() {
+        for (bad in listOf("../x", "/etc/passwd", "a/b/c", "a/../b", "", "a/", ".hidden", "A")) assertFalse(bad, AndroidStateTree.isName(bad))
+    }
+
+    private fun mode(f: File) = PosixFilePermissions.toString(Files.getPosixFilePermissions(f.toPath(), NOFOLLOW_LINKS))
+
+    @Test fun tree_writes_values_and_refused_files() {
+        val root = File(tmp.root, "run/android")
+        AndroidStateTree(root, share = true).write(mapOf("battery/capacity" to "82", "location/latitude" to null))
+        assertEquals("82\n", File(root, "battery/capacity").readText())
+        assertEquals("r--r--r--", mode(File(root, "battery/capacity")))
+        assertEquals("rwxr-xr-x", mode(File(root, "battery")))
+        assertEquals("---------", mode(File(root, "location/latitude")))
+        assertEquals(0L, File(root, "location/latitude").length())
+        assertEquals(AndroidState.README_TEXT, File(root, "README").readText())
+    }
+
+    @Test fun an_untrusted_image_gets_an_empty_directory() {
+        val root = File(tmp.root, "android")
+        File(root, "battery").mkdirs()
+        File(root, "battery/capacity").writeText("left over\n")
+        AndroidStateTree(root, share = false).write(mapOf("battery/capacity" to "82"))
+        assertTrue(root.isDirectory)
+        assertEquals(emptyList<String>(), root.list()!!.toList())
+    }
+
+    @Test fun unchanged_files_are_left_alone_and_changed_ones_replaced() {
+        val root = File(tmp.root, "android")
+        val tree = AndroidStateTree(root, share = true)
+        tree.write(mapOf("battery/capacity" to "82", "power/saver" to "no"))
+        val capacity = File(root, "battery/capacity")
+        val saver = File(root, "power/saver")
+        val before = Files.readAttributes(capacity.toPath(), "unix:ino")["ino"]
+        val saverBefore = Files.readAttributes(saver.toPath(), "unix:ino")["ino"]
+        tree.write(mapOf("battery/capacity" to "82", "power/saver" to "yes"))
+        assertEquals(before, Files.readAttributes(capacity.toPath(), "unix:ino")["ino"])
+        assertTrue(saverBefore != Files.readAttributes(saver.toPath(), "unix:ino")["ino"])
+        assertEquals("yes\n", saver.readText())
+    }
+
+    @Test fun a_value_that_goes_away_takes_its_file() {
+        val root = File(tmp.root, "android")
+        val tree = AndroidStateTree(root, share = true)
+        tree.write(mapOf("sensors/light" to "3.0", "power/saver" to "no"))
+        tree.write(mapOf("power/saver" to "no"))
+        assertFalse(File(root, "sensors/light").exists())
+        assertTrue(File(root, "power/saver").exists())
+    }
+
+    @Test fun a_file_the_guest_removed_comes_back() {
+        val root = File(tmp.root, "android")
+        val tree = AndroidStateTree(root, share = true)
+        tree.write(mapOf("power/saver" to "no"))
+        assertTrue(File(root, "power/saver").delete())
+        tree.write(mapOf("power/saver" to "no"))
+        assertEquals("no\n", File(root, "power/saver").readText())
+    }
+
+    @Test fun nothing_is_written_through_a_link_the_guest_left() {
+        val root = File(tmp.root, "android")
+        val outside = tmp.newFolder("outside")
+        val victim = File(outside, "capacity").apply { writeText("mine\n") }
+        val tree = AndroidStateTree(root, share = true)
+        tree.write(mapOf("battery/capacity" to "82", "power/saver" to "no"))
+
+        // The guest swaps a file for a link to another file, and a directory for a link to another directory.
+        File(root, "power/saver").delete()
+        Files.createSymbolicLink(File(root, "power/saver").toPath(), victim.toPath())
+        File(root, "battery/capacity").delete()
+        File(root, "battery").delete()
+        Files.createSymbolicLink(File(root, "battery").toPath(), outside.toPath())
+
+        tree.write(mapOf("battery/capacity" to "83", "power/saver" to "yes"))
+        assertEquals("mine\n", victim.readText())
+        assertEquals(listOf("capacity"), outside.list()!!.toList())
+        assertFalse(Files.isSymbolicLink(File(root, "battery").toPath()))
+        assertFalse(Files.isSymbolicLink(File(root, "power/saver").toPath()))
+        assertEquals("83\n", File(root, "battery/capacity").readText())
+        assertEquals("yes\n", File(root, "power/saver").readText())
+    }
+
+    @Test fun a_link_where_the_tree_belongs_is_replaced_not_followed() {
+        val outside = tmp.newFolder("elsewhere")
+        File(outside, "keep").writeText("x")
+        val root = File(tmp.root, "android")
+        Files.createSymbolicLink(root.toPath(), outside.toPath())
+        AndroidStateTree(root, share = true).write(mapOf("power/saver" to "no"))
+        assertFalse(Files.isSymbolicLink(root.toPath()))
+        assertEquals(listOf("keep"), outside.list()!!.toList())
+        assertEquals("no\n", File(root, "power/saver").readText())
+    }
+
+    @Test fun remove_takes_the_tree_away() {
+        val root = File(tmp.root, "android")
+        val tree = AndroidStateTree(root, share = true)
+        tree.write(mapOf("power/saver" to "no", "location/latitude" to null))
+        tree.remove()
+        assertFalse(root.exists())
+    }
+}
