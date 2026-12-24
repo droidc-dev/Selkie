@@ -77,6 +77,7 @@ import io.github.keplersj.selkie.media.GuestMedia
 import io.github.keplersj.selkie.media.GuestMediaSnapshot
 import io.github.keplersj.selkie.media.MediaBridge
 import io.github.keplersj.selkie.platform.AppShortcuts
+import io.github.keplersj.selkie.link.StateAccess
 import io.github.keplersj.selkie.transfer.ContainerMemo
 import io.github.keplersj.selkie.trust.Bridge
 import io.github.keplersj.selkie.trust.Trust
@@ -1075,7 +1076,7 @@ class SessionService : Service() {
             if (appearanceWatcher == null)
                 appearanceWatcher = AppearanceWatcher(this@SessionService) { sendAppearance() }.apply { start() }
             if (androidStateWatcher == null)
-                androidStateWatcher = AndroidStateWatcher(this@SessionService) { stateTrees.values.toList() }.apply { start() }
+                androidStateWatcher = AndroidStateWatcher(this@SessionService, ::stateAccess) { stateTrees.values.toList() }.apply { start() }
             androidStateWatcher?.let { it.refreshNow(); it.watchWrites() }
             if (batteryWatcher == null)
                 batteryWatcher = BatteryWatcher(this@SessionService) { line -> sendToLinks(Bridge.Power, line) }.apply { start() }
@@ -1300,7 +1301,22 @@ class SessionService : Service() {
 
     /** What `/run/android` holds now, for the screen that shows it; the same whether a container runs or not. */
     fun androidStateSnapshot(): Map<String, String?> =
-        (androidStateWatcher ?: AndroidStateWatcher(this) { emptyList() }).snapshot()
+        (androidStateWatcher ?: AndroidStateWatcher(this, ::stateAccess) { emptyList() }).snapshot()
+
+    /** What the person allowed containers to read that Android also granted; see [StateAccess]. */
+    private fun stateAccess(): Set<AndroidState.Access> = StateAccess.active(this, prefs)
+
+    /** What the person turned on in Selkie, whether or not Android has granted it yet. */
+    fun chosenStateAccess(): Set<AndroidState.Access> = StateAccess.chosen(prefs)
+
+    /** Turns one on or off for every container. Android's own permission is asked for by the screen. */
+    fun setStateAccess(a: AndroidState.Access, on: Boolean) {
+        StateAccess.choose(prefs, a, on)
+        androidStateWatcher?.accessChanged()
+    }
+
+    /** Android's answer to a permission changed: running containers see it now. */
+    fun stateAccessChanged() { androidStateWatcher?.accessChanged() }
 
     /** Whether [container] is shown Android's state. Blocking: call on IO. */
     fun androidStateShared(container: String): Boolean {

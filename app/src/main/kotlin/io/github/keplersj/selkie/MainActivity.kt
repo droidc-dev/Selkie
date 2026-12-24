@@ -452,7 +452,14 @@ class MainActivity : ComponentActivity() {
                             detailRequest++
                         },
                         onBack = { screen = "auto" },
-                        onSpecialAccess = { screen = "special" })
+                        onSpecialAccess = { screen = "special" },
+                        onPermissions = { screen = "permissions" })
+                }
+                screen == "permissions" -> {
+                    BackHandler { screen = "integrations" }
+                    StateAccessScreen(service,
+                        lowered = Trust.groupLevel(state.trustMembers, state.trustChoices) == TrustLevel.Unsigned,
+                        onBack = { screen = "integrations" })
                 }
                 screen == "transfer" -> {
                     BackHandler { screen = "auto" }

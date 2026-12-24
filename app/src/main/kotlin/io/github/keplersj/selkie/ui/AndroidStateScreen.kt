@@ -30,11 +30,11 @@ import kotlinx.coroutines.withContext
 
 /** What a refused file shows in place of a value, by its directory. */
 internal fun refusedReason(dir: String): String = when (dir) {
-    "wifi" -> "Needs Wi-Fi details"
-    "telephony" -> "Needs phone status"
-    "sensors" -> "Needs body sensors"
-    "location" -> "Needs location"
-    else -> "Needs a permission"
+    "wifi" -> "Wi-Fi network name is off"
+    "telephony" -> "Phone status is off"
+    "sensors" -> "Steps and heart rate is off"
+    "location" -> "Location is off"
+    else -> "Not allowed"
 }
 
 /**
@@ -95,7 +95,7 @@ fun AndroidStateContent(
                         "Nothing else changes the phone.")
                 GroupItem("A file that needs a permission can't be read",
                     supporting = "It stays in place and reading it is refused, so scripts fail clearly. " +
-                        "Selkie doesn't ask for those permissions yet.")
+                        "Turn them on in Settings, Android integration, Android permissions.")
                 GroupItem("Unsigned images get none of this",
                     supporting = "The folder is empty unless every image passed its signature check.")
             }

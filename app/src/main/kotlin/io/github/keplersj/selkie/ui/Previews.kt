@@ -748,6 +748,15 @@ fun TransferPreview() = PreviewFrame {
 
 @PhonePreviews
 @Composable
+fun StateAccessPreview() = PreviewFrame {
+    StateAccessContent(
+        chosen = setOf(io.github.keplersj.selkie.link.AndroidState.Access.Location, io.github.keplersj.selkie.link.AndroidState.Access.PhoneStatus),
+        granted = setOf(io.github.keplersj.selkie.link.AndroidState.Access.Location), lowered = false,
+        onChange = { _, _ -> }, onBack = noop)
+}
+
+@PhonePreviews
+@Composable
 fun SpecialAccessPreview() = PreviewFrame {
     SpecialAccessContent(brightness = false, files = true, connected = true, onBrightness = noop, onFiles = noop, onBack = noop)
 }

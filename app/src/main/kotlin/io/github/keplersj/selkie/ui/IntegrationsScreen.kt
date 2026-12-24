@@ -107,6 +107,7 @@ fun IntegrationsContent(
     onOpenContainer: (String) -> Unit,
     onBack: () -> Unit,
     onSpecialAccess: () -> Unit = {},
+    onPermissions: () -> Unit = {},
 ) {
     val group = Trust.group(members)
     val rooted = members.filter { it.root }
@@ -208,6 +209,10 @@ fun IntegrationsContent(
             }
 
             Group {
+                GroupItem("Android permissions", supporting = "Location, Wi-Fi network name, phone status, steps and heart rate",
+                    leading = { Icon(SelkieIcons.Shield, contentDescription = null) },
+                    trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
+                    onClick = onPermissions)
                 GroupItem("Special access", supporting = "Screen brightness and your phone's files, on Android's own pages",
                     leading = { Icon(SelkieIcons.Settings, contentDescription = null) },
                     trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
@@ -262,9 +267,9 @@ fun ConnectDialog(containers: List<String>, root: Boolean, onConnect: () -> Unit
 
 @Composable
 fun IntegrationsScreen(service: SessionService, onOpenContainer: (String) -> Unit, onBack: () -> Unit,
-                       onSpecialAccess: () -> Unit = {}) {
+                       onSpecialAccess: () -> Unit = {}, onPermissions: () -> Unit = {}) {
     val state by service.state.collectAsState()
     IntegrationsContent(state.trustMembers, state.trustChoices, state.trustLoaded,
         onConnect = service::setConnected, onOpenContainer = onOpenContainer, onBack = onBack,
-        onSpecialAccess = onSpecialAccess)
+        onSpecialAccess = onSpecialAccess, onPermissions = onPermissions)
 }

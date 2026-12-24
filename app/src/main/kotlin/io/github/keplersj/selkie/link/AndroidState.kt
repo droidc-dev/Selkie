@@ -251,12 +251,48 @@ object AndroidState {
      * Files that need a permission Selkie doesn't ask for yet. They are there so a script finds the
      * path, and unreadable so it fails with "Permission denied" instead of reading a made-up value.
      */
-    val REFUSED = listOf(
-        "wifi/ssid",
-        "telephony/operator", "telephony/signal", "telephony/call_state",
-        "sensors/steps", "sensors/heart_rate",
-        "location/latitude", "location/longitude", "location/accuracy",
+    val REFUSED: List<String> get() = refused(emptySet())
+
+    /**
+     * What a person can allow Linux to read, each a few files. One answer covers every container: without
+     * root mode they are one Android app, and Android grants a permission to the app.
+     */
+    enum class Access(val key: String, val files: List<String>) {
+        WifiDetails("wifi", listOf("wifi/ssid")),
+        PhoneStatus("phone", listOf("telephony/operator", "telephony/signal", "telephony/call_state")),
+        BodySensors("body", listOf("sensors/steps", "sensors/heart_rate")),
+        Location("location", listOf("location/latitude", "location/longitude", "location/accuracy")),
+    }
+
+    /** The files that stay unreadable while only [allowed] are allowed. */
+    fun refused(allowed: Set<Access>): List<String> = Access.entries.filter { it !in allowed }.flatMap { it.files }
+
+    /** Degrees to five places (about a metre), and the accuracy in whole metres. */
+    fun location(latitude: Double?, longitude: Double?, accuracyMetres: Float?): Map<String, String> = mapOf(
+        "location/latitude" to (latitude?.let { decimal(it, 5) } ?: UNKNOWN),
+        "location/longitude" to (longitude?.let { decimal(it, 5) } ?: UNKNOWN),
+        "location/accuracy" to (accuracyMetres?.takeIf { it >= 0f }?.let { Math.round(it).toString() } ?: UNKNOWN),
     )
+
+    /** The network's name as Android gives it: in quotes, or a placeholder when it won't say. */
+    fun wifiSsid(raw: String?): Pair<String, String> = "wifi/ssid" to
+        (raw?.takeIf { it != "<unknown ssid>" && it.isNotEmpty() }?.removeSurrounding("\"")?.let(::oneLine) ?: UNKNOWN)
+
+    /** [level] is Android's 0 to 4; [callState] is `TelephonyManager.CALL_STATE_*`. Never a number. */
+    fun telephony(operator: String?, level: Int?, callState: Int?): Map<String, String> = mapOf(
+        "telephony/operator" to (operator?.takeIf { it.isNotBlank() }?.let(::oneLine) ?: UNKNOWN),
+        "telephony/signal" to (level?.takeIf { it in 0..4 }?.toString() ?: UNKNOWN),
+        "telephony/call_state" to when (callState) {
+            0 -> "idle"
+            1 -> "ringing"
+            2 -> "offhook"
+            else -> UNKNOWN
+        },
+    )
+
+    /** Steps since the phone started. */
+    fun steps(count: Float): Pair<String, String> = "sensors/steps" to Math.round(count).toString()
+    fun heartRate(bpm: Float): Pair<String, String> = "sensors/heart_rate" to Math.round(bpm).toString()
 
     // ---------------- the three files a container may write ----------------
 
@@ -313,20 +349,21 @@ object AndroidState {
         thermal/    status: none, light, moderate, severe, critical, emergency, shutdown
         power/      saver, charging, plugged (no, ac, usb, wireless, dock)
         network/    state (connected, limited, portal, disconnected), type, metered, vpn, roaming
-        wifi/       signal (dBm); ssid needs Wi-Fi details allowed
-        telephony/  operator, signal, call_state: need phone status allowed
+        wifi/       signal (dBm); ssid needs the Wi-Fi network name allowed
+        telephony/  operator, signal (0-4), call_state (idle, ringing, offhook): need phone status allowed
         display/    brightness (0-255), rotation (degrees), refresh_rate (Hz), hdr, density (dpi), cutout
         audio/      volume (percent), output, ringer_mode
         haptics/    vibrate: write milliseconds (1-5000) to vibrate the phone
         sensors/    light (lux), proximity, pressure (hPa), accelerometer, gyroscope, compass (degrees);
-                    steps and heart_rate need body sensors allowed
+                    steps and heart_rate (bpm) need steps and heart rate allowed
         device/     model, android_version, security_patch, form_factor, posture, docked
         theme/      dark, accent, font_scale, contrast, reduced_motion
         dnd/mode    off, priority, alarms, silent
         locale/language, timezone/zone, storage/free and storage/total (bytes)
-        location/   latitude, longitude, accuracy: need location allowed
+        location/   latitude, longitude (degrees), accuracy (metres): need location allowed
 
-        A file you cannot read needs a permission Selkie's containers do not have.
+        A file you cannot read needs something allowed in Selkie: Settings, Android integration,
+        Android permissions.
         "unknown" means Android did not say.
 
         Read-only, with three exceptions once Selkie is connected to Android: write 0-100 to

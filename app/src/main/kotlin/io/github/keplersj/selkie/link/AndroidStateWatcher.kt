@@ -34,10 +34,15 @@ import java.util.concurrent.Executor
 /**
  * Keeps each running container's `/run/android` ([AndroidStateTree]) showing Android's state: it reads
  * everything again shortly after anything Android reports as changed, and once a minute for what
- * Android doesn't report (free storage, the time until the battery is full). Only values that need no
- * permission are read; the rest are [AndroidState.REFUSED].
+ * Android doesn't report (free storage, the time until the battery is full). Values that need a
+ * permission are read only for what [access] returns; the rest are [AndroidState.refused].
  */
-class AndroidStateWatcher(private val context: Context, private val trees: () -> List<AndroidStateTree>) {
+class AndroidStateWatcher(
+    private val context: Context,
+    /** What the person allowed and Android granted ([StateAccess.active]); read at every write. */
+    private val access: () -> Set<AndroidState.Access> = { emptySet() },
+    private val trees: () -> List<AndroidStateTree>,
+) {
     private var thread: HandlerThread? = null
     private var handler: Handler? = null
 
@@ -219,6 +224,127 @@ class AndroidStateWatcher(private val context: Context, private val trees: () ->
         }
         startSensors(h)
         h.post(tick)
+        h.post { syncAccess() }
+    }
+
+    // ---------------- what needs a permission ----------------
+
+    @Volatile private var fix: android.location.Location? = null
+    private var locating = false
+    private var bodySensing = false
+    private var callListening: Any? = null
+    @Volatile private var callState: Int? = null
+
+    private val locationListener = android.location.LocationListener { l -> fix = l; changed() }
+
+    /** After the person or Android changed what is allowed: starts and stops what feeds those files. */
+    fun accessChanged() {
+        handler?.post { syncAccess(); write() }
+    }
+
+    /** On the handler thread. Every call here can be refused by Android at any time, so each is guarded. */
+    private fun syncAccess() {
+        val h = handler ?: return
+        val allowed = access()
+
+        val lm = context.getSystemService(android.location.LocationManager::class.java)
+        if (AndroidState.Access.Location in allowed && !locating && lm != null) runCatching {
+            val provider = when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && lm.hasProvider(android.location.LocationManager.FUSED_PROVIDER) ->
+                    android.location.LocationManager.FUSED_PROVIDER
+                lm.allProviders.contains(android.location.LocationManager.NETWORK_PROVIDER) -> android.location.LocationManager.NETWORK_PROVIDER
+                else -> android.location.LocationManager.PASSIVE_PROVIDER
+            }
+            fix = lm.getLastKnownLocation(provider)
+            lm.requestLocationUpdates(provider, LOCATION_MS, LOCATION_METRES, locationListener, h.looper)
+            locating = true
+        } else if (AndroidState.Access.Location !in allowed && locating) {
+            runCatching { lm?.removeUpdates(locationListener) }
+            locating = false
+            fix = null
+        }
+
+        val sm = context.getSystemService(SensorManager::class.java)
+        if (AndroidState.Access.BodySensors in allowed && !bodySensing && sm != null) {
+            for (type in listOf(Sensor.TYPE_STEP_COUNTER, Sensor.TYPE_HEART_RATE)) runCatching {
+                sm.getDefaultSensor(type)?.let { sm.registerListener(bodyListener, it, SENSOR_PERIOD_US, h) }
+            }
+            bodySensing = true
+        } else if (AndroidState.Access.BodySensors !in allowed && bodySensing) {
+            runCatching { sm?.unregisterListener(bodyListener) }
+            bodySensing = false
+            sensors.remove("sensors/steps"); sensors.remove("sensors/heart_rate")
+        }
+
+        val tm = context.getSystemService(android.telephony.TelephonyManager::class.java)
+        if (AndroidState.Access.PhoneStatus in allowed && callListening == null && tm != null) runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val cb = object : android.telephony.TelephonyCallback(), android.telephony.TelephonyCallback.CallStateListener {
+                    override fun onCallStateChanged(state: Int) { callState = state; changed() }
+                }
+                tm.registerTelephonyCallback(Executor { h.post(it) }, cb)
+                callListening = cb
+            } else {
+                @Suppress("DEPRECATION")
+                val l = object : android.telephony.PhoneStateListener() {
+                    @Deprecated("Deprecated in Java")
+                    override fun onCallStateChanged(state: Int, phoneNumber: String?) { callState = state; changed() }
+                }
+                @Suppress("DEPRECATION")
+                tm.listen(l, android.telephony.PhoneStateListener.LISTEN_CALL_STATE)
+                callListening = l
+            }
+        } else if (AndroidState.Access.PhoneStatus !in allowed && callListening != null) {
+            stopCallListening(tm)
+        }
+    }
+
+    private fun stopCallListening(tm: android.telephony.TelephonyManager?) {
+        val l = callListening ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && l is android.telephony.TelephonyCallback) tm?.unregisterTelephonyCallback(l)
+            else @Suppress("DEPRECATION") tm?.listen(l as android.telephony.PhoneStateListener, android.telephony.PhoneStateListener.LISTEN_NONE)
+        }
+        callListening = null
+        callState = null
+    }
+
+    private val bodyListener = object : SensorEventListener {
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+        override fun onSensorChanged(e: SensorEvent) {
+            val entry = when (e.sensor.type) {
+                Sensor.TYPE_STEP_COUNTER -> AndroidState.steps(e.values[0])
+                Sensor.TYPE_HEART_RATE -> AndroidState.heartRate(e.values[0])
+                else -> return
+            }
+            if (sensors.put(entry.first, entry.second) != entry.second) changed()
+        }
+    }
+
+    /** The files [allowed] opens, read now. Anything Android won't say is `unknown`. */
+    private fun permitted(allowed: Set<AndroidState.Access>): Map<String, String> = buildMap {
+        if (AndroidState.Access.Location in allowed) {
+            val l = fix
+            putAll(AndroidState.location(l?.latitude, l?.longitude, l?.takeIf { it.hasAccuracy() }?.accuracy))
+        }
+        if (AndroidState.Access.WifiDetails in allowed) {
+            @Suppress("DEPRECATION")
+            val ssid = runCatching { context.getSystemService(android.net.wifi.WifiManager::class.java)?.connectionInfo?.ssid }.getOrNull()
+            put(AndroidState.wifiSsid(ssid).first, AndroidState.wifiSsid(ssid).second)
+        }
+        if (AndroidState.Access.PhoneStatus in allowed) {
+            val tm = context.getSystemService(android.telephony.TelephonyManager::class.java)
+            putAll(AndroidState.telephony(
+                operator = runCatching { tm?.networkOperatorName }.getOrNull(),
+                level = runCatching { tm?.signalStrength?.level }.getOrNull(),
+                callState = callState,
+            ))
+        }
+        if (AndroidState.Access.BodySensors in allowed) {
+            put("sensors/steps", sensors["sensors/steps"] ?: AndroidState.UNKNOWN)
+            put("sensors/heart_rate", sensors["sensors/heart_rate"] ?: AndroidState.UNKNOWN)
+        }
     }
 
     private fun startSensors(h: Handler) {
@@ -255,6 +381,12 @@ class AndroidStateWatcher(private val context: Context, private val trees: () ->
         settings?.let { runCatching { context.contentResolver.unregisterContentObserver(it) } }
         thermal?.let { l -> runCatching { context.getSystemService(PowerManager::class.java)?.removeThermalStatusListener(l) } }
         runCatching { context.getSystemService(SensorManager::class.java)?.unregisterListener(sensorListener) }
+        runCatching { context.getSystemService(SensorManager::class.java)?.unregisterListener(bodyListener) }
+        runCatching { context.getSystemService(android.location.LocationManager::class.java)?.removeUpdates(locationListener) }
+        stopCallListening(context.getSystemService(android.telephony.TelephonyManager::class.java))
+        locating = false
+        bodySensing = false
+        fix = null
         settings = null
         thermal = null
         h.removeCallbacksAndMessages(null)
@@ -362,7 +494,9 @@ class AndroidStateWatcher(private val context: Context, private val trees: () ->
         }
         putAll(AndroidState.haptics)
         putAll(sensors)
-        for (name in AndroidState.REFUSED) put(name, null)
+        val allowed = access()
+        putAll(permitted(allowed))
+        for (name in AndroidState.refused(allowed)) put(name, null)
     }
 
     private fun isDocked(i: Intent): Boolean =
@@ -371,6 +505,8 @@ class AndroidStateWatcher(private val context: Context, private val trees: () ->
     private companion object {
         const val SETTLE_MS = 250L
         const val WRITES_MS = 400L
+        const val LOCATION_MS = 30_000L
+        const val LOCATION_METRES = 10f
         const val PERIOD_MS = 60_000L
         const val SENSOR_PERIOD_US = 1_000_000
         // Sensor.TYPE_HINGE_ANGLE, API 30.

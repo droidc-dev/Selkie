@@ -1,0 +1,181 @@
+package io.github.keplersj.selkie.ui
+
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import io.github.keplersj.selkie.link.AndroidState.Access
+import io.github.keplersj.selkie.link.StateAccess
+import io.github.keplersj.selkie.service.SessionService
+
+/** How each access is worded: what it is called, the files it opens, and what a person is agreeing to. */
+internal object StateAccessText {
+    fun title(a: Access): String = when (a) {
+        Access.Location -> "Location"
+        Access.WifiDetails -> "Wi-Fi network name"
+        Access.PhoneStatus -> "Phone status"
+        Access.BodySensors -> "Steps and heart rate"
+    }
+
+    /** `location/latitude, longitude, accuracy` */
+    fun files(a: Access): String = a.files.first().substringBefore('/') + "/" + a.files.joinToString(", ") { it.substringAfter('/') }
+
+    fun ask(a: Access): String = when (a) {
+        Access.Location -> "Let Linux read where this phone is?"
+        Access.WifiDetails -> "Let Linux read the name of your Wi-Fi network?"
+        Access.PhoneStatus -> "Let Linux read your mobile network and whether you are on a call?"
+        Access.BodySensors -> "Let Linux read your steps and heart rate?"
+    }
+
+    fun detail(a: Access): String = when (a) {
+        Access.Location -> "Every program in every container can read the phone's position while a container runs, " +
+            "including when Selkie is in the background."
+        Access.WifiDetails -> "A network's name often says where you are, so Android asks for precise location " +
+            "before giving it. Selkie writes only the name."
+        Access.PhoneStatus -> "Linux gets the operator's name, signal strength from 0 to 4, and idle, ringing or " +
+            "offhook. Never a phone number."
+        Access.BodySensors -> "Linux gets the step count since the phone started and, on a device that measures it, " +
+            "your heart rate."
+    }
+
+    /** What the row says under its title. [chosen] is Selkie's switch; [granted] is Android's answer. */
+    fun status(a: Access, chosen: Boolean, granted: Boolean): String = files(a) + when {
+        chosen && !granted -> " · Android's permission is off"
+        else -> ""
+    }
+}
+
+/**
+ * What a person can let Linux read as files under `/run/android`: each off until they turn it on here
+ * and Android grants it. One answer covers every container.
+ */
+@Composable
+fun StateAccessContent(
+    chosen: Set<Access>,
+    granted: Set<Access>,
+    /** Whether any image is unsigned, in which case no container sees these files at all. */
+    lowered: Boolean,
+    onChange: (Access, Boolean) -> Unit,
+    onBack: () -> Unit,
+) {
+    var asking by remember { mutableStateOf<Access?>(null) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Column(Modifier.widthIn(max = 840.dp).fillMaxWidth().align(Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Android permissions", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                TextButton(onClick = onBack) { Text("Done") }
+            }
+            MutedText("Each of these adds a few read-only files under /run/android. All are off until you turn them on, " +
+                "and a container runs the same without them.", Modifier.padding(horizontal = 4.dp))
+
+            Group {
+                for (a in Access.entries) {
+                    val on = a in chosen
+                    GroupItem(StateAccessText.title(a),
+                        supporting = StateAccessText.status(a, on, a in granted),
+                        leading = { Icon(SelkieIcons.Device, contentDescription = null) },
+                        trailing = { Switch(checked = on, onCheckedChange = null) },
+                        onClick = { if (on) onChange(a, false) else asking = a },
+                        onClickLabel = if (on) "Turn off" else "Turn on")
+                }
+            }
+            MutedText(if (lowered) "While any image is unsigned, no container is shown these files, whatever is on here."
+                else "One answer covers every container: without root mode they run as the same Android app, " +
+                    "so Selkie can't give a file to one and keep it from another.",
+                Modifier.padding(horizontal = 4.dp))
+            MutedText("Camera, microphone, contacts, calendar and Bluetooth are not here: Selkie has no way to offer " +
+                "them to Linux programs yet, so it doesn't ask for them.", Modifier.padding(horizontal = 4.dp))
+        }
+    }
+    asking?.let { a ->
+        AlertDialog(
+            onDismissRequest = { asking = null },
+            title = { Text(StateAccessText.ask(a)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(StateAccessText.detail(a))
+                    Text("Files: ${StateAccessText.files(a)}. Android asks next; you can turn this off here at any time.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
+            confirmButton = { TextButton(onClick = { asking = null; onChange(a, true) }) { Text("Continue") } },
+            dismissButton = { TextButton(onClick = { asking = null }) { Text("Not now") } },
+        )
+    }
+}
+
+@Composable
+fun StateAccessScreen(service: SessionService, lowered: Boolean, onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    var chosen by remember { mutableStateOf(service.chosenStateAccess()) }
+    fun grantedNow() = Access.entries.filter { StateAccess.granted(ctx, it) }.toSet()
+    var granted by remember { mutableStateOf(grantedNow()) }
+    var denied by remember { mutableStateOf<Access?>(null) }
+    var pending by remember { mutableStateOf<Access?>(null) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        granted = grantedNow()
+        // Android may answer without showing anything once it has been refused twice: say where to go.
+        pending?.let { if (it !in granted) denied = it }
+        pending = null
+        service.stateAccessChanged()
+    }
+    LifecycleResumeEffect(Unit) {
+        granted = grantedNow()
+        service.stateAccessChanged()
+        onPauseOrDispose {}
+    }
+    StateAccessContent(chosen, granted, lowered,
+        onChange = { a, on ->
+            service.setStateAccess(a, on)
+            chosen = service.chosenStateAccess()
+            if (on && a !in granted) {
+                pending = a
+                launcher.launch(StateAccess.permissions(a).toTypedArray())
+            }
+        },
+        onBack = onBack)
+    denied?.let { a ->
+        AlertDialog(
+            onDismissRequest = { denied = null },
+            title = { Text("Android's permission is off") },
+            text = { Text("${StateAccessText.title(a)} stays unreadable in Linux until Android allows it for Selkie. " +
+                "You can allow it in Android's settings for Selkie, under Permissions.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    denied = null
+                    runCatching {
+                        ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", ctx.packageName, null)))
+                    }
+                }) { Text("Open Android's settings") }
+            },
+            dismissButton = { TextButton(onClick = { denied = null }) { Text("Not now") } },
+        )
+    }
+}

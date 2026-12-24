@@ -391,4 +391,53 @@ class AndroidStateTest {
         assertEquals(mapOf("audio/volume" to ""), tree.takeWrites())
         assertEquals("40\n", file.readText())
     }
+
+    // ---------------- the files a permission opens ----------------
+
+    @Test fun every_access_is_refused_until_allowed() {
+        assertEquals(AndroidState.Access.entries.flatMap { it.files }, AndroidState.refused(emptySet()))
+        val left = AndroidState.refused(setOf(AndroidState.Access.Location, AndroidState.Access.WifiDetails))
+        assertTrue(left.none { it.startsWith("location/") || it == "wifi/ssid" })
+        assertTrue("telephony/call_state" in left && "sensors/steps" in left)
+        assertEquals(emptyList<String>(), AndroidState.refused(AndroidState.Access.entries.toSet()))
+    }
+
+    @Test fun location_is_rounded_and_unknown_without_a_fix() {
+        assertEquals(mapOf("location/latitude" to "47.60621", "location/longitude" to "-122.33207", "location/accuracy" to "12"),
+            AndroidState.location(47.6062095, -122.3320708, 12.4f))
+        assertEquals(setOf("unknown"), AndroidState.location(null, null, null).values.toSet())
+        // The same three files as the ones refused: allowing never adds or renames one.
+        assertEquals(AndroidState.Access.Location.files.toSet(), AndroidState.location(null, null, null).keys)
+    }
+
+    @Test fun a_wifi_name_loses_its_quotes_and_androids_placeholder() {
+        assertEquals("wifi/ssid" to "Home Net", AndroidState.wifiSsid("\"Home Net\""))
+        assertEquals("wifi/ssid" to "unknown", AndroidState.wifiSsid("<unknown ssid>"))
+        assertEquals("wifi/ssid" to "unknown", AndroidState.wifiSsid(null))
+        // A name is one line whatever the network calls itself.
+        assertFalse(AndroidState.wifiSsid("\"evil\nname\"").second.contains('\n'))
+    }
+
+    @Test fun telephony_names_states_and_never_a_number() {
+        assertEquals(mapOf("telephony/operator" to "Example Mobile", "telephony/signal" to "3", "telephony/call_state" to "ringing"),
+            AndroidState.telephony("Example Mobile", 3, 1))
+        assertEquals(mapOf("telephony/operator" to "unknown", "telephony/signal" to "unknown", "telephony/call_state" to "unknown"),
+            AndroidState.telephony("", 9, null))
+        assertEquals("idle", AndroidState.telephony(null, null, 0)["telephony/call_state"])
+        assertEquals("offhook", AndroidState.telephony(null, null, 2)["telephony/call_state"])
+        assertEquals(AndroidState.Access.PhoneStatus.files.toSet(), AndroidState.telephony(null, null, null).keys)
+    }
+
+    @Test fun selkies_switch_and_androids_answer_are_both_needed() {
+        val fine = android.Manifest.permission.ACCESS_FINE_LOCATION
+        val coarse = android.Manifest.permission.ACCESS_COARSE_LOCATION
+        // Approximate location is enough for a position, but not for the network's name.
+        assertTrue(StateAccess.granted(AndroidState.Access.Location) { it == coarse })
+        assertFalse(StateAccess.granted(AndroidState.Access.WifiDetails) { it == coarse })
+        assertTrue(StateAccess.granted(AndroidState.Access.WifiDetails) { it == fine })
+        assertFalse(StateAccess.granted(AndroidState.Access.PhoneStatus) { false })
+        assertTrue(StateAccess.granted(AndroidState.Access.BodySensors) { it == android.Manifest.permission.ACTIVITY_RECOGNITION })
+        assertEquals(setOf(AndroidState.Access.Location), StateAccess.decode(setOf("location", "made-up")))
+        assertEquals(emptySet<AndroidState.Access>(), StateAccess.decode(null))
+    }
 }
