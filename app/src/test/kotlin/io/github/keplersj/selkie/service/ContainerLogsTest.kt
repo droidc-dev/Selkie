@@ -39,4 +39,40 @@ class ContainerLogsTest {
     @Test fun sharing_says_what_the_text_is() {
         assertEquals("Selkie log · default · Session\n\nline", ContainerLogs.shared("default", Tab.Session, "line"))
     }
+
+    @Test fun earlier_runs_are_kept_for_a_week() {
+        val day = 24L * 60 * 60 * 1000
+        val now = 1_798_000_000_000L
+        val f = log("desktop.log", "first")
+        f.setLastModified(now - 3 * day)
+        ContainerLogs.begin(listOf(f), now - 3 * day)
+        f.writeText("second"); f.setLastModified(now)
+        ContainerLogs.begin(listOf(f), now)
+        f.writeText("third")
+        // Another container's log beside it isn't one of its runs.
+        log("desktop-dev.log", "other")
+        assertEquals(listOf("second", "first"), ContainerLogs.earlier(f).map { it.second.readText() })
+        val text = ContainerLogs.text(listOf(Source(Tab.Session, "Desktop session", f)), Tab.Session, zone = java.time.ZoneOffset.UTC)
+        assertEquals("== Desktop session ==\nthird\n\n== Desktop session, until 23 Dec 04:26 ==\nsecond\n\n" +
+            "== Desktop session, until 20 Dec 04:26 ==\nfirst", text)
+        ContainerLogs.prune(f, now + 5 * day)
+        assertEquals(listOf("second"), ContainerLogs.earlier(f).map { it.second.readText() })
+    }
+
+    @Test fun terminal_notes_drop_old_lines() {
+        val f = File(tmp.root, "terminals.log")
+        val t = java.time.Instant.parse("2026-12-10T10:00:00Z")
+        ContainerLogs.note(f, "Session 1 opened", t)
+        ContainerLogs.note(f, "Session 1 ended,\nstatus 0", t.plusSeconds(60))
+        assertEquals(listOf("2026-12-10T10:00:00Z Session 1 opened", "2026-12-10T10:01:00Z Session 1 ended,status 0"), ContainerLogs.tail(f))
+        ContainerLogs.note(f, "Session 2 opened", t.plusSeconds(8 * 24 * 3600))
+        assertEquals(listOf("2026-12-18T10:00:00Z Session 2 opened"), ContainerLogs.tail(f))
+    }
+
+    @Test fun the_ongoing_notification_names_what_runs() {
+        assertEquals("Selkie", runningTitle(emptyList()))
+        assertEquals("default is running", runningTitle(listOf("default")))
+        assertEquals("default and dev are running", runningTitle(listOf("default", "dev")))
+        assertEquals("default and 2 more are running", runningTitle(listOf("default", "dev", "work")))
+    }
 }

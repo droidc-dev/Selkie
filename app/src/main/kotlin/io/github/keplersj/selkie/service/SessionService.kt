@@ -158,6 +158,9 @@ class SessionService : Service() {
         override fun onTitleChanged(s: TerminalSession) { uiSessionClient?.onTitleChanged(s); publishSessions() }
         override fun onSessionFinished(s: TerminalSession) {
             noticeKilledTerminal(s)
+            terminals.values.firstOrNull { it.session === s }?.let { t ->
+                noteTerminal(t.container, "${s.mSessionName} ended, status ${s.exitStatus}")
+            }
             uiSessionClient?.onSessionFinished(s); publishSessions()
         }
         override fun onCopyTextToClipboard(s: TerminalSession, text: String?) { uiSessionClient?.onCopyTextToClipboard(s, text) }
@@ -610,6 +613,7 @@ class SessionService : Service() {
     ) {
         if (_state.value.operation is Operation.Running) return
         val container = _state.value.container
+        ContainerLogs.begin(listOf(newEnv(container).droidcLog))
         val creating = kind == OpKind.SWITCH && _state.value.status?.current == null
         if (kind in setOf(OpKind.SWITCH, OpKind.UPGRADE, OpKind.ROLLBACK)) {
             operationNotifications?.start(UUID.randomUUID().toString())
@@ -880,6 +884,7 @@ class SessionService : Service() {
             _state.update { it.copy(closed = it.closed.filterNot { c -> c.container == container }) }
             val n = terminals.values.count { it.container == container }
             session.mSessionName = if (env.isDefaultContainer) "Session $n" else "$container $n"
+            noteTerminal(container, "${session.mSessionName} opened")
             startForegroundService(Intent(this, SessionService::class.java))
             publishSessions()
             updateForeground(force = true)
@@ -925,6 +930,7 @@ class SessionService : Service() {
     }
 
     fun closeSession(s: TerminalSession) {
+        if (s.isRunning) containerOf(s)?.let { noteTerminal(it, "${s.mSessionName} closed in Selkie") }
         s.finishIfRunning()
         terminals.entries.firstOrNull { it.value.session === s }?.key?.let { stopRoot(it) }
         terminals.values.removeAll { it.session === s }
@@ -1046,6 +1052,12 @@ class SessionService : Service() {
     }
 
     /** A terminal Selkie didn't close (still listed) that ended with SIGKILL. */
+    /** The Terminals log: when one opened and how it ended, never its text. */
+    private fun noteTerminal(container: String, text: String) {
+        val file = newEnv(container).terminalsLog
+        scope.launch(Dispatchers.IO) { synchronized(ContainerLogs) { ContainerLogs.note(file, text) } }
+    }
+
     private fun noticeKilledTerminal(s: TerminalSession) {
         if (destroying) return
         val t = terminals.values.firstOrNull { it.session === s } ?: return
@@ -1298,6 +1310,7 @@ class SessionService : Service() {
                         val owner = env.container
                         it.setClipboardListener(GuestClipboard.writer(this@SessionService, it) { allows(owner, Bridge.Clipboard) })
                     }
+                    ContainerLogs.begin(listOf(env.desktopLog))
                     val pb = ProcessBuilder(inv.argv).redirectErrorStream(true)
                         .redirectOutput(env.desktopLog)
                     pb.environment().apply { clear(); putAll(inv.env) }
@@ -2312,6 +2325,7 @@ class SessionService : Service() {
             }
             // Before the spawner starts, so its log in the guest's /run is created after the clear.
             GuestRuntime.clearForBoot(env, servicesRunning = cur != null)
+            ContainerLogs.begin(listOf(env.userServicesLog, env.hostLinkLog, env.audioLog, env.mediaLog))
             val b = prepare()
             // After the clear, which empties the guest's /run. An image nobody vouched for gets an empty
             // directory: what the phone is doing is for images the user chose to trust.
@@ -2366,6 +2380,12 @@ class SessionService : Service() {
                         }
                     }
                     scope.launch { updateRootNotification() }
+                    if (e is SpawnerEvent.Asked) scope.launch {
+                        // Nobody came: the command isn't run, and the program that asked is told so.
+                        delay(ROOT_WAIT_MS)
+                        if (_state.value.rootRequests.any { it.container == container && it.id == e.request.id })
+                            answerRootRequest(e.request, RootChoice.Deny)
+                    }
                 },
                 onEnd = {
                     // Only the spawner that asked them can answer them; a newer one for the container asks its own.
@@ -2908,6 +2928,7 @@ class SessionService : Service() {
         val b = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(io.github.keplersj.selkie.R.drawable.ic_tile)
             .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open)
+            .addAction(0, "Back to Selkie", open)
             .addAction(0, "Stop", stop)
         val text = if (op is Operation.Running && (Build.VERSION.SDK_INT < 36 ||
                 op.kind !in setOf(OpKind.SWITCH, OpKind.UPGRADE, OpKind.ROLLBACK))) {
@@ -2923,9 +2944,12 @@ class SessionService : Service() {
             io.github.keplersj.selkie.ui.copyingText(c)
         } else {
             val n = runningSessions()
-            b.setContentTitle("Selkie")
+            val st = _state.value
+            b.setContentTitle(runningTitle(io.github.keplersj.selkie.ui.summaries(st).filter { it.running }.map { it.name }))
+            val apps = if (desktopActive()) (if (st.desktopApp != null) 1 else 0) + st.besideApps.size else 0
             listOfNotNull(
-                "Desktop running".takeIf { desktopActive() },
+                "Desktop running".takeIf { desktopActive() && st.desktopApp == null },
+                "$apps app${if (apps == 1) "" else "s"}".takeIf { apps > 0 },
                 "$n terminal${if (n == 1) "" else "s"} running".takeIf { n > 0 },
                 ForegroundUse.text(micInUse(), cameraInUse(), screen != null)
                     ?.let { use -> _state.value.desktopContainer?.let { "$use by $it" } ?: use },

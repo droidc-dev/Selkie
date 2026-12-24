@@ -40,14 +40,21 @@ internal class GuestChannels(private val manager: NotificationManager) {
         }
     }
 
+    /** The installed app a notification names, by its ID, or by its name when only one app has it. */
+    @Synchronized
+    fun entry(container: String, appId: String?, appName: String?): AppEntry? {
+        val entries = apps[container].orEmpty()
+        val id = appId?.removeSuffix(".desktop")?.takeIf(::usableId)
+        return if (id != null) entries.firstOrNull { it.id.removeSuffix(".desktop") == id }
+        else entries.filter { it.name == appName && usableId(it.id.removeSuffix(".desktop")) }.singleOrNull()
+    }
+
     @Synchronized
     fun channel(container: String, appId: String?, appName: String?, priority: String, job: Boolean = false): String {
         if (container.isBlank()) return GuestNotification.channelFor(priority)
         val group = "guest/$container"
-        val entries = apps[container].orEmpty()
         val id = appId?.removeSuffix(".desktop")?.takeIf(::usableId)
-        val entry = if (id != null) entries.firstOrNull { it.id.removeSuffix(".desktop") == id }
-        else entries.filter { it.name == appName && usableId(it.id.removeSuffix(".desktop")) }.singleOrNull()
+        val entry = entry(container, appId, appName)
         val resolvedId = id ?: entry?.id?.removeSuffix(".desktop")
         val base = when {
             job -> "$group/~jobs"

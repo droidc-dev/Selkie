@@ -16,6 +16,9 @@ import java.io.Writer
 import java.nio.file.Files
 import java.nio.file.LinkOption
 
+/** How long a root request waits for an answer. After that it is refused. */
+const val ROOT_WAIT_MS = 10 * 60 * 1000L
+
 /**
  * A guest command waiting to run as root: the container's sudo, su or pkexec asked `droidc spawn-server`,
  * which asked Selkie and waits for the answer.

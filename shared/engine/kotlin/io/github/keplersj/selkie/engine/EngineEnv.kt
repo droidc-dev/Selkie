@@ -194,6 +194,8 @@ data class EngineEnv(
     val cameraLog: File get() = File(cacheDir, logName("camera-in"))
     /** Status and errors of `droidc host-link`, the desktop's channel to Android (appearance and the like). */
     val hostLinkLog: File get() = File(cacheDir, logName("host-link"))
+    /** When this container's terminals were opened and how they ended. Never what was typed or printed. */
+    val terminalsLog: File get() = File(cacheDir, logName("terminals"))
     /** Status and errors of `droidc media`, which shows the desktop's media players on Android. */
     val mediaLog: File get() = File(cacheDir, logName("media"))
     /**

@@ -1,5 +1,6 @@
 package io.github.keplersj.selkie.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,6 +17,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -50,7 +52,9 @@ fun CoverList(containers: List<ContainerSummary>, onTerminal: (String) -> Unit) 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(Cover.title(containers.count { it.running }), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
         if (containers.isEmpty()) MutedText("No containers yet. Open the phone to make one.")
-        for (c in containers) SelkieCard(Modifier.fillMaxWidth(), tone = CardTone.Low) {
+        // The whole card opens the terminal, the one thing that works folded.
+        for (c in containers) SelkieCard(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.extraLarge)
+            .clickable(onClickLabel = "Open a terminal in ${c.name}") { onTerminal(c.name) }, tone = CardTone.Low) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Column(Modifier.weight(1f)) {
                     Text(c.name, style = MaterialTheme.typography.titleMedium)
@@ -81,7 +85,8 @@ fun CoverHidden(name: String, onShow: () -> Unit, onBack: () -> Unit) {
 fun CoverRoot(container: String, onDeny: () -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("$container wants to run a command as root", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-        MutedText("Open and unlock the phone to see it. It can't be allowed from here.")
+        MutedText("Open and unlock the phone to see it. It can't be allowed from here, and isn't run " +
+            "if nobody answers in ${io.github.keplersj.selkie.service.ROOT_WAIT_MS / 60_000} minutes.")
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             Button(onClick = onDeny) { Text("Don't run") }
         }

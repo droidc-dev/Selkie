@@ -105,7 +105,7 @@ fun RootRequestScreen(
                     enabled = ready, shape = RoundedCornerShape(small, small, big, big)) { Text("Don't run") }
             }
             MutedText("\"While $c is running\" lets every root command in $c run without asking until its " +
-                "terminals and desktop stop.")
+                "terminals and desktop stop. A request nobody answers for ${io.github.keplersj.selkie.service.ROOT_WAIT_MS / 60_000} minutes isn't run.")
         }
     }
 }

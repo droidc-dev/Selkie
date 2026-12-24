@@ -108,7 +108,7 @@ internal fun signer(subject: String?): String? = subject?.let {
     Regex("^https://github\\.com/([^/]+)/").find(it)?.groupValues?.get(1) ?: it.takeIf { s -> s.length <= 40 }
 }
 
-private fun plural(n: Int, one: String) = "$n $one" + if (n == 1) "" else "s"
+internal fun plural(n: Int, one: String) = "$n $one" + if (n == 1) "" else "s"
 
 /**
  * Home: the containers. On a phone it is the list, and a container opens on its own screen with tabs.
@@ -300,7 +300,7 @@ private class DetailActions(
 )
 
 /** The desktop belongs to another container. Selkie runs one desktop at a time. */
-private fun desktopElsewhere(state: ServiceState): String? =
+internal fun desktopElsewhere(state: ServiceState): String? =
     state.desktopContainer?.takeIf { it != state.container && state.desktop !is DesktopState.Stopped }
 
 // ---------------------------------------------------------------- list

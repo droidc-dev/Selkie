@@ -6,13 +6,13 @@ import org.junit.Test
 
 class CarModelTest {
     @Test fun withADesktopTheDrivingScreenSaysItComesBack() = assertEquals(
-        "default and dev keep running in the background. The desktop comes back when you park.",
+        "Selkie is trying to keep default and dev running. The desktop comes back when you park. If Android closed it meanwhile, Selkie says so then.",
         carDrivingLine(Fixtures.homeContainers))
 
     @Test fun oneContainerWithTerminalsOnly() {
         val s = Fixtures.homeContainers.copy(desktop = DesktopState.Stopped, desktopContainer = null,
             sessions = Fixtures.homeContainers.sessions.filter { it.container == "dev" })
-        assertEquals("dev keeps running in the background. Its terminals come back when you park.", carDrivingLine(s))
+        assertEquals("Selkie is trying to keep dev running. Its terminals come back when you park. If Android closed it meanwhile, Selkie says so then.", carDrivingLine(s))
     }
 
     @Test fun nothingRunning() = assertEquals("Nothing is running. Selkie comes back when you park.",

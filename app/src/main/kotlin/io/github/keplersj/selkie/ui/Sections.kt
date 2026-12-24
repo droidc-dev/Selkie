@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
@@ -58,6 +59,8 @@ fun SectionScaffold(
     railFooter: (@Composable () -> Unit)? = null,
     /** On a headset in Full Space: navigation floats beside the panel ([XrNavigationOrbiter]), not inside it. */
     orbiter: Boolean = false,
+    /** What the navigation offers; the car has three. */
+    sections: List<Section> = Section.entries,
     content: @Composable (rail: Boolean) -> Unit,
 ) {
     val book = LocalFold.current?.book == true
@@ -67,19 +70,24 @@ fun SectionScaffold(
         // branches would start it over, and Home would lose the container it had just opened.
         Row(Modifier.fillMaxSize()) {
             if (showNavigation && orbiter) XrNavigationOrbiter(section, onSection, onNewContainer, railFooter)
-            else if (showNavigation && rail) SectionRail(section, onSection, onNewContainer, railFooter)
+            else if (showNavigation && rail) SectionRail(section, onSection, onNewContainer, railFooter, sections)
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 Box(Modifier.weight(1f).fillMaxWidth()) { content(rail) }
-                if (showNavigation && !rail && !orbiter) SectionBar(section, onSection)
+                if (showNavigation && !rail && !orbiter) {
+                    // Open like a book, the bar keeps to the list's half: nothing is placed across the hinge.
+                    val hinge = LocalFold.current?.takeIf { it.book }?.start
+                    if (hinge != null && hinge > 0.dp) Box(Modifier.width(hinge)) { SectionBar(section, onSection, sections) }
+                    else SectionBar(section, onSection, sections)
+                }
             }
         }
     }
 }
 
 @Composable
-fun SectionBar(section: Section, onSection: (Section) -> Unit) {
+fun SectionBar(section: Section, onSection: (Section) -> Unit, sections: List<Section> = Section.entries) {
     NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-        for (s in Section.entries) NavigationBarItem(
+        for (s in sections) NavigationBarItem(
             selected = s == section,
             onClick = { onSection(s) },
             icon = { Icon(s.icon, contentDescription = null) },
@@ -90,7 +98,7 @@ fun SectionBar(section: Section, onSection: (Section) -> Unit) {
 
 @Composable
 fun SectionRail(section: Section, onSection: (Section) -> Unit, onNewContainer: () -> Unit,
-                footer: (@Composable () -> Unit)? = null) {
+                footer: (@Composable () -> Unit)? = null, sections: List<Section> = Section.entries) {
     NavigationRail(
         Modifier.fillMaxHeight().padding(vertical = 12.dp),
         containerColor = MaterialTheme.colorScheme.surface,
@@ -103,7 +111,7 @@ fun SectionRail(section: Section, onSection: (Section) -> Unit, onNewContainer: 
         },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            for (s in Section.entries) NavigationRailItem(
+            for (s in sections) NavigationRailItem(
                 selected = s == section,
                 onClick = { onSection(s) },
                 icon = { Icon(s.icon, contentDescription = null) },

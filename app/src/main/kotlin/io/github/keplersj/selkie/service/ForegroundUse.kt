@@ -30,3 +30,11 @@ object ForegroundUse {
         else -> null
     }
 }
+
+/** `default is running`, `default and dev are running`: the ongoing notification's title. */
+internal fun runningTitle(containers: List<String>): String = when (containers.size) {
+    0 -> "Selkie"
+    1 -> "${containers[0]} is running"
+    2 -> "${containers[0]} and ${containers[1]} are running"
+    else -> "${containers[0]} and ${containers.size - 1} more are running"
+}

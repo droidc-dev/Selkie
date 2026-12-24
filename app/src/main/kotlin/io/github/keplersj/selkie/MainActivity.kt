@@ -482,7 +482,8 @@ class MainActivity : ComponentActivity() {
                     onCleanUp = { done -> service.cleanUpImages(onDone = done) })
                 screen == "terminal" -> {
                     BackHandler { screen = "auto"; openSession = null; service.refreshStatus() }
-                    TerminalScreen(service, onBack = { screen = "auto"; openSession = null; service.refreshStatus() }, initialSession = openSession)
+                    TerminalScreen(service, onBack = { screen = "auto"; openSession = null; service.refreshStatus() }, initialSession = openSession,
+                        onRootRequest = { r -> laterRoot = laterRoot - (r.container to r.id) })
                 }
                 // The desktop handles Back itself: the first press shows its controls.
                 screen == "desktop" -> DesktopScreen(service,
@@ -691,6 +692,12 @@ class MainActivity : ComponentActivity() {
                                 onOpenApp = openApp,
                                 preview = io.github.keplersj.selkie.display.SessionPreview.last.collectAsState().value
                                     ?.let { b -> remember(b) { b.asImageBitmap() } })
+                            else if (car) io.github.keplersj.selkie.ui.CarHome(state,
+                                onDesktop = { name -> if (name == state.container) openDesktop() else placeAsk.value = Place(name, true, null) },
+                                onTerminal = { name -> if (name == state.container) openTerminal() else placeAsk.value = Place(name, false, null) },
+                                onStop = { service.stopContainer(it) },
+                                onNewContainer = newContainer,
+                                notices = { if (state.closed.isNotEmpty()) closedNotices() })
                             else HomeScreen(state,
                                 onOpenTerminal = openTerminal,
                                 onOpenDesktop = openDesktop,
@@ -720,12 +727,7 @@ class MainActivity : ComponentActivity() {
                                 newInList = !rail,
                                 onDetailShown = { homeDetail = it },
                                 openDetail = detailRequest,
-                                listNote = if (car || state.closed.isNotEmpty()) ({
-                                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        if (car) CarParkedNote()
-                                        closedNotices()
-                                    }
-                                }) else null)
+                                listNote = if (state.closed.isNotEmpty()) ({ closedNotices() }) else null)
                             Section.Images -> ImagesScreen(state, rail,
                                 onNewContainer = { ref -> newRef = ref; screen = "new" },
                                 onCleanUp = { done -> service.cleanUpImages(forgetPulled = true, onDone = done) },
@@ -792,7 +794,8 @@ class MainActivity : ComponentActivity() {
                         TvScaffold(section, onSection = { section = it }, inputs = inputs, onNewContainer = newContainer) { body(true) }
                     } else SectionScaffold(section, onSection = { section = it }, onNewContainer = newContainer,
                         showNavigation = !(section == Section.Containers && homeDetail),
-                        railFooter = if (xr) ({ XrSpaceRailItem(full, setSpace) }) else null, orbiter = full) { rail -> body(rail) }
+                        railFooter = if (xr) ({ XrSpaceRailItem(full, setSpace) }) else null, orbiter = full,
+                        sections = if (car) io.github.keplersj.selkie.ui.CAR_SECTIONS else Section.entries) { rail -> body(rail) }
                 }
             }
         } }

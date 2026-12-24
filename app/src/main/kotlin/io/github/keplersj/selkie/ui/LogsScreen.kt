@@ -65,8 +65,9 @@ fun LogsContent(
                 when {
                     text == null -> MutedText("Reading…")
                     text.isEmpty() -> MutedText(when (tab) {
-                        ContainerLogs.Tab.Session -> "No desktop session has run in $container since Selkie last cleared its cache."
-                        ContainerLogs.Tab.Services -> "Nothing of $container has started since Selkie last cleared its cache."
+                        ContainerLogs.Tab.Session -> "No desktop session has run in $container lately."
+                        ContainerLogs.Tab.Terminals -> "No terminal has been open in $container lately."
+                        ContainerLogs.Tab.Services -> "Nothing of $container has started lately."
                         ContainerLogs.Tab.Engine -> "Nothing has been installed or updated in $container lately."
                     })
                     else -> SelectionContainer {
@@ -74,8 +75,9 @@ fun LogsContent(
                     }
                 }
             }
-            MutedText("Each log is of the last run, and shows its last ${ContainerLogs.MAX_LINES} lines. Logs can include " +
-                "paths and user names; read them before you share.")
+            MutedText("Kept on this device for ${ContainerLogs.KEEP_DAYS} days, the last ${ContainerLogs.MAX_LINES} lines of each run. " +
+                (if (tab == ContainerLogs.Tab.Terminals) "What you type in a terminal, and what it prints, is never logged. " else "") +
+                "Logs can include paths and user names; read them before you share.")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onCopy, enabled = !text.isNullOrEmpty()) { Text("Copy") }
                 OutlinedButton(onClick = onShare, enabled = !text.isNullOrEmpty()) { Text("Share…") }
@@ -90,7 +92,9 @@ fun LogsScreen(service: SessionService, container: String, onBack: () -> Unit) {
     var tab by rememberSaveable { mutableStateOf(ContainerLogs.Tab.Session) }
     val text by produceState<String?>(null, container, tab) {
         value = null
-        value = withContext(Dispatchers.IO) { ContainerLogs.text(service.logSources(container), tab) }
+        value = withContext(Dispatchers.IO) { 
+            service.logSources(container).let { l -> l.forEach { ContainerLogs.prune(it.file) }; ContainerLogs.text(l, tab) }
+        }
     }
     LogsContent(container, tab, text, onTab = { tab = it },
         onCopy = {

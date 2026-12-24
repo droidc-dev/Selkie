@@ -277,6 +277,7 @@ class GuestNotifier(private val context: Context, private val isVisible: (String
             .setContentText(if (n.job) "Running" else "New notification")
             .setContentIntent(tap)
         if (n.job) public.setProgress(100, n.progress ?: 0, n.progress == null)
+        val icon = channels.entry(container, n.appId, n.appName)?.icon
         val b = branding.notification(NotificationCompat.Builder(context, channel), n.source)
             .setContentTitle(n.title)
             .setContentIntent(tap)
@@ -286,6 +287,9 @@ class GuestNotifier(private val context: Context, private val isVisible: (String
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .extend(NotificationCompat.WearableExtender().setDismissalId(n.key))
+        // The app's own icon beside its words; the small one stays Selkie's.
+        icon?.hostPath?.let { io.github.keplersj.selkie.ui.loadAppIcon(it, icon.format, 192) }?.let { b.setLargeIcon(it) }
+        if (n.job) b.setProgress(100, n.progress ?: 0, n.progress == null)
         if (n.priority == "low" || GuestNotification.splitScopedKey(n.key)?.first?.let(isVisible) == true) b.setSilent(true)
         if (n.body.isNotEmpty()) {
             val body = if (n.bodyMarkup) Html.fromHtml(n.body, Html.FROM_HTML_MODE_COMPACT).toString() else n.body

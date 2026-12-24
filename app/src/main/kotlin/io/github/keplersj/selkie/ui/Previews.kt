@@ -470,10 +470,10 @@ private val previewTabs = listOf(
 )
 
 @Composable
-private fun Terminal(error: String? = null) = TerminalLayout(
+private fun Terminal(error: String? = null, rootAsker: String? = null) = TerminalLayout(
     tabs = previewTabs, selected = 0, onSelect = {}, onBack = noop, onNew = noop, onClose = noop, onPaste = noop,
     onShowKeyboard = noop, error = error, ctrlOn = true, altOn = false, onCtrl = noop, onAlt = noop, send = {},
-    appCursor = { false },
+    appCursor = { false }, rootAsker = rootAsker,
 ) { m ->
     val t = SelkieTheme.terminal
     Text(
@@ -766,6 +766,10 @@ fun SettingsPreview() = SettingsSection(PhantomProcessCheck.State.OK, suFound = 
 @PhonePreviews
 @Composable
 fun SettingsRestrictedPreview() = SettingsSection(PhantomProcessCheck.State.RESTRICTED, suFound = true, notifications = false)
+
+@PhonePreviews
+@Composable
+fun TerminalRootPreview() = PreviewFrame { Terminal(rootAsker = "sudo") }
 
 @PhonePreviews @TabletPreview
 @Composable
@@ -1112,14 +1116,12 @@ fun TvNewContainerInputsPreview() = PreviewFrame {
     uiMode = Configuration.UI_MODE_NIGHT_YES or Configuration.UI_MODE_TYPE_CAR)
 annotation class CarPreview
 
-/** Parked: the tablet layout with what driving does, above the containers. */
+/** Parked: two columns of large cards, three destinations. */
 @CarPreview
 @Composable
 fun CarHomePreview() = PreviewFrame {
-    SectionScaffold(Section.Containers, onSection = {}, onNewContainer = noop) { rail ->
-        HomeScreen(Fixtures.homeContainers, onOpenTerminal = noop, onOpenDesktop = noop, onConfigureDesktop = noop,
-            onUpgrade = noop, onRollback = noop, onSwitch = noop, onRefresh = noop, newInList = !rail, free = FREE,
-            listNote = { CarParkedNote() })
+    SectionScaffold(Section.Containers, onSection = {}, onNewContainer = noop, sections = CAR_SECTIONS) {
+        CarHome(Fixtures.homeContainers, onDesktop = {}, onTerminal = {}, onStop = {}, onNewContainer = noop)
     }
 }
 
