@@ -116,6 +116,12 @@ fun DesktopScreen(service: SessionService, onTerminal: () -> Unit = {}, onBack: 
     val keyFocus = remember { FocusRequester() }
     // Asked again once the session runs: the first request can come before the focus target is attached.
     LaunchedEffect(desktop is DesktopState.Running) { runCatching { keyFocus.requestFocus() } }
+    // A controller's sticks come to the window's focused view, which is Compose's, not the Linux screen's.
+    val window = androidx.compose.ui.platform.LocalView.current
+    DisposableEffect(window) {
+        window.setOnGenericMotionListener { _, e -> service.gamepadMotion(e) }
+        onDispose { window.setOnGenericMotionListener(null) }
+    }
     Box(Modifier.fillMaxSize().background(Color.Black).onSizeChanged {
         if (it.width > 0 && it.height > 0) {
             if (size == null) size = it.width to it.height
@@ -125,6 +131,8 @@ fun DesktopScreen(service: SessionService, onTerminal: () -> Unit = {}, onBack: 
         AndroidView(
             factory = { c ->
                 CompositorView(c) { service.compositor() }.also { v ->
+                    v.gamepadKey = service::gamepadKey
+                    v.gamepadMotion = service::gamepadMotion
                     v.clipboardAllowed = {
                         service.state.value.desktopContainer?.let { service.allows(it, Bridge.Clipboard) } == true
                     }

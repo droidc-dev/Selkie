@@ -1,5 +1,7 @@
 package io.github.keplersj.selkie.service
 
+import io.github.keplersj.selkie.platform.Gamepads
+import io.github.keplersj.selkie.platform.Gamepads.Reply
 import android.app.ActivityManager
 import android.app.ApplicationExitInfo
 import android.app.Notification
@@ -2200,6 +2202,143 @@ class SessionService : Service() {
     private fun stopCompositor() {
         compositor?.stop()
         compositor = null
+        closeGamepads()
+    }
+
+    // ---------------- game controllers (root mode) ----------------
+
+    private val padWork = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "gamepads").apply { isDaemon = true } }
+    // Touched on padWork only.
+    private val padLines = Gamepads.Lines()
+    private var padProcess: Process? = null
+    private var padOut: java.io.Writer? = null
+    private var padContainer: String? = null
+    /** The container whose controllers couldn't be passed on, so each input doesn't ask again. */
+    @Volatile private var padRefused: String? = null
+
+    private val padGone = object : android.hardware.input.InputManager.InputDeviceListener {
+        override fun onInputDeviceAdded(deviceId: Int) {}
+        override fun onInputDeviceChanged(deviceId: Int) {}
+        override fun onInputDeviceRemoved(deviceId: Int) { padWork.execute { padLines.remove(deviceId)?.let { padWrite(listOf(it)) } } }
+    }
+
+    /** The container a controller's input goes to now: the root-mode one on screen, if any. */
+    private fun padTarget(): String? =
+        _state.value.desktopContainer?.takeIf { it != padRefused && guestVisibility.isShown(it) && io.github.keplersj.selkie.engine.rootModeEnabled(this, it) }
+
+    /** Starts `droidc gamepad` as root for [container]. On padWork. */
+    private fun padStart(container: String): Boolean {
+        val env = newEnv(container)
+        val su = env.su?.takeIf { env.useRoot } ?: return false
+        if (Gamepads.FEATURE !in featuresOf(env).orEmpty()) return false
+        // The device's node goes into the container its keeper made.
+        if (synchronized(services) { services[container] } == null) return false
+        val args = io.github.keplersj.selkie.engine.DroidcArgs.global(env, json = false) +
+            listOf("gamepad", "--join", File(env.rootSessions, "keeper.pid").path)
+        val engineEnv = linkedMapOf("HOME" to env.filesDir.path, "TMPDIR" to env.cacheDir.path, "PATH" to "/system/bin")
+            .apply { putAll(env.droidcLaunchEnv) }
+        val p = runCatching {
+            ProcessBuilder(io.github.keplersj.selkie.engine.RootShell.su(su, args, engineEnv)).apply {
+                environment().clear()
+                environment().putAll(io.github.keplersj.selkie.engine.RootShell.suEnv(env.filesDir))
+            }.start()
+        }.getOrNull() ?: return false
+        padProcess = p
+        padOut = p.outputStream.bufferedWriter()
+        padContainer = container
+        kotlin.concurrent.thread(isDaemon = true, name = "gamepads-log") {
+            runCatching { p.errorStream.bufferedReader().forEachLine { android.util.Log.w(TAG, "gamepad: $it") } }
+        }
+        kotlin.concurrent.thread(isDaemon = true, name = "gamepads-replies") {
+            runCatching { p.inputStream.bufferedReader().forEachLine { line -> Gamepads.reply(line)?.let(::padReply) } }
+            // It ended (no root, no uinput, the container stopped): don't start it for every input.
+            padWork.execute { if (padProcess === p) { padRefused = container; padClose() } }
+        }
+        runCatching { getSystemService(android.hardware.input.InputManager::class.java)?.registerInputDeviceListener(padGone, android.os.Handler(android.os.Looper.getMainLooper())) }
+        return true
+    }
+
+    private fun padWrite(lines: List<String>) {
+        val out = padOut ?: return
+        if (lines.isEmpty()) return
+        runCatching { for (l in lines) { out.write(l); out.write("\n") }; out.flush() }.onFailure { padClose() }
+    }
+
+    /** Ends the engine's side: with its input closed it removes the devices it made. On padWork. */
+    private fun padClose() {
+        runCatching { getSystemService(android.hardware.input.InputManager::class.java)?.unregisterInputDeviceListener(padGone) }
+        runCatching { padOut?.close() }
+        padProcess?.let { p -> runCatching { p.destroy() } }
+        padProcess = null; padOut = null; padContainer = null
+        padLines.clear()
+    }
+
+    private fun closeGamepads() {
+        padRefused = null
+        padWork.execute { padClose() }
+    }
+
+    /** Rumble a game played, on the motors of the controller it was played on. */
+    private fun padReply(reply: Reply) {
+        val (id, rumble) = when (reply) {
+            is Reply.Rumble -> reply.id to reply
+            is Reply.Stop -> reply.id to null
+            is Reply.Failed -> { android.util.Log.w(TAG, "gamepad ${reply.id}: ${reply.why}"); return }
+            is Reply.Ready -> return
+        }
+        runCatching {
+            val device = android.view.InputDevice.getDevice(id) ?: return
+            @Suppress("DEPRECATION")
+            val motor = if (android.os.Build.VERSION.SDK_INT >= 31) device.vibratorManager.defaultVibrator else device.vibrator
+            val hard = rumble?.let { Gamepads.amplitude(it.strong, it.weak) }
+            if (rumble == null || hard == null) motor.cancel()
+            else motor.vibrate(android.os.VibrationEffect.createOneShot(Gamepads.duration(rumble.ms), hard))
+        }
+    }
+
+    /** Passes [lines] for the controller [device] to [container]'s engine, starting it if need be. */
+    private fun padSend(container: String, id: Int, vendor: Int, product: Int, name: String?, lines: (Gamepads.Lines) -> List<String>) {
+        padWork.execute {
+            if (padContainer != null && padContainer != container) padClose()
+            if (padProcess == null && !padStart(container)) { padRefused = container; return@execute }
+            padWrite(listOfNotNull(padLines.add(id, vendor, product, name)) + lines(padLines))
+        }
+    }
+
+    /**
+     * A key from a game controller while a root-mode container is on screen: true when it was passed
+     * to that container as a controller's button, and so isn't also a key for the Linux screen.
+     */
+    fun gamepadKey(e: android.view.KeyEvent): Boolean {
+        val pads = Gamepads
+        if (e.source and android.view.InputDevice.SOURCE_GAMEPAD != android.view.InputDevice.SOURCE_GAMEPAD) return false
+        val button = pads.button(e.keyCode)
+        val hat = pads.hatKey(e.keyCode)
+        if (button == null && hat == null) return false
+        val container = padTarget() ?: return false
+        val device = e.device ?: return false
+        // The device root made for a controller, seen by Android as one more: never passed back.
+        if (pads.ours(device.name) || e.repeatCount > 0) return true
+        val down = e.action == android.view.KeyEvent.ACTION_DOWN
+        padSend(container, e.deviceId, device.vendorId, device.productId, device.name) { l ->
+            if (button != null) l.key(e.deviceId, button, down)
+            else l.axes(e.deviceId, mapOf(hat!!.first to if (down) hat.second else 0))
+        }
+        return true
+    }
+
+    /** A controller's sticks, triggers and D-pad, as [gamepadKey]. */
+    fun gamepadMotion(e: android.view.MotionEvent): Boolean {
+        val pads = Gamepads
+        if (e.source and android.view.InputDevice.SOURCE_JOYSTICK != android.view.InputDevice.SOURCE_JOYSTICK ||
+            e.actionMasked != android.view.MotionEvent.ACTION_MOVE) return false
+        val container = padTarget() ?: return false
+        val device = e.device ?: return false
+        if (pads.ours(device.name)) return true
+        // Read now: Android takes the event back when this returns.
+        val now = pads.axes { e.getAxisValue(it) }
+        padSend(container, e.deviceId, device.vendorId, device.productId, device.name) { it.axes(e.deviceId, now) }
+        return true
     }
 
     private fun logTail(env: EngineEnv, lines: Int = 40): String = try {
