@@ -202,6 +202,7 @@ class SessionService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) { stopEverything(); return START_NOT_STICKY }
+        if (intent?.action == ACTION_BOOT) startChosenAtBoot()
         if (intent?.action == OperationNotifications.ACTION_DISMISSED) {
             operationNotifications?.dismiss(intent.data?.lastPathSegment)
             operationNotifications?.update(_state.value.operation)
@@ -641,9 +642,28 @@ class SessionService : Service() {
 
     // ---------------- terminal sessions ----------------
 
+    /**
+     * The phone started: one background terminal for each container chosen to start with it, which
+     * brings its services up. A container that is gone, has no image or is in root mode is skipped.
+     */
+    private fun startChosenAtBoot() {
+        val chosen = io.github.keplersj.selkie.platform.StartAtBoot.chosen(prefs)
+        scope.launch {
+            for (name in chosen) {
+                if (!EngineEnv.isValidContainerName(name) || terminals.values.any { it.container == name }) continue
+                if (newEnv(name).useRoot) continue
+                runCatching { openSession(name) }
+                    .onFailure { android.util.Log.w(TAG, "$name did not start with the phone", it) }
+            }
+            // Nothing started: don't stay in the foreground with nothing to show for it.
+            updateForeground(force = true)
+            if (runningSessions() == 0 && !desktopActive()) { foreground = false; stopForeground(STOP_FOREGROUND_REMOVE) }
+        }
+    }
+
     /** Starts a new proot shell session. Runs `shell-spec` first, so call off the main thread's critical path. */
-    suspend fun openSession(): TerminalSession {
-        val env = newEnv()
+    suspend fun openSession(of: String? = null): TerminalSession {
+        val env = if (of == null) newEnv() else newEnv(of)
         val container = env.container
         // Until the terminal is in [terminals], keep this container's services from looking idle.
         starting[container] = (starting[container] ?: 0) + 1
@@ -2016,6 +2036,7 @@ class SessionService : Service() {
         private const val NOT_CONNECTED = "Selkie isn't connected to Android. Turn that on in Selkie's settings."
         private const val CPU_GROUP_REFRESH_MS = 5_000L
         const val ACTION_STOP = "io.github.keplersj.selkie.STOP"
+        const val ACTION_BOOT = "io.github.keplersj.selkie.BOOT"
         const val ACTION_MEDIA = "io.github.keplersj.selkie.MEDIA"
         const val EXTRA_VERB = "verb"
         const val ACTION_DENY_ROOT = "io.github.keplersj.selkie.DENY_ROOT"

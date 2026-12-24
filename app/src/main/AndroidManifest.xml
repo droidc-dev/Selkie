@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <!-- Android's own prompt for fingerprint, face or screen lock before a root request is allowed, when turned on. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- "Start with the phone": only containers the person chose, after the first unlock. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Hides other apps' floating windows while Selkie asks about root or the camera. -->
     <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
     <!-- Lets Selkie appear under Android's "Do Not Disturb access", so a container may set it once the person allows it there. -->
@@ -78,6 +80,11 @@
 
         <uses-library android:name="android.car" android:required="false" />
 
+        <receiver android:name=".platform.BootReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
         <receiver android:name=".platform.ShortcutUpgradeReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />

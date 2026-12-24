@@ -41,4 +41,10 @@ class BesideAppsTest {
         assertEquals(false, RootConfirm.needed(RootChoice.Once, enabled = true, secure = false))
         assertEquals("One command in work", RootConfirm.subtitle("work", RootChoice.Once))
     }
+
+    @Test fun only_containers_switched_on_start_with_the_phone() {
+        val all = mapOf("boot.work" to true, "boot.default" to true, "boot.old" to false, "boot." to true,
+            "root.confirm" to true, "boot.n" to "yes")
+        assertEquals(listOf("default", "work"), io.github.keplersj.selkie.platform.StartAtBoot.chosen(all))
+    }
 }

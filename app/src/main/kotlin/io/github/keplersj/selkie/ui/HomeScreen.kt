@@ -150,7 +150,14 @@ fun HomeScreen(
         detail = true
     }
     val terminal: (String) -> Unit = { name -> if (name != state.container) onSelectContainer(name); onOpenTerminal() }
+    val bootContext = androidx.compose.ui.platform.LocalContext.current
+    val bootPrefs = remember { bootContext.getSharedPreferences(io.github.keplersj.selkie.service.SessionService.PREFS, android.content.Context.MODE_PRIVATE) }
+    var startAtBoot by remember(state.container) {
+        mutableStateOf(io.github.keplersj.selkie.platform.StartAtBoot.enabled(bootPrefs, state.container))
+    }
     val actions = DetailActions(
+        startAtBoot = startAtBoot,
+        onStartAtBoot = { io.github.keplersj.selkie.platform.StartAtBoot.set(bootPrefs, state.container, it); startAtBoot = it },
         onOpenTerminal = onOpenTerminal, onOpenDesktop = onOpenDesktop, onConfigureDesktop = onConfigureDesktop,
         onUpgrade = onUpgrade, onRollback = onRollback, onChangeImage = onSwitch,
         onRemove = { removing = state.container }, onRootMode = onRootMode, onRefresh = onRefresh,
@@ -224,6 +231,9 @@ private class DetailActions(
     val onAndroidState: () -> Unit = {},
     val onLogs: () -> Unit = {},
     val onAccess: () -> Unit = {},
+    /** Whether the selected container starts with the phone, and the switch for it. */
+    val startAtBoot: Boolean = false,
+    val onStartAtBoot: (Boolean) -> Unit = {},
 )
 
 /** The desktop belongs to another container. Selkie runs one desktop at a time. */
@@ -700,6 +710,14 @@ private fun Settings(state: ServiceState, a: DetailActions) {
             leading = { Icon(SelkieIcons.Logs, contentDescription = null) },
             trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
             onClick = a.onLogs)
+    }
+    Group {
+        GroupItem("Start with the phone",
+            supporting = if (state.rootMode) "Not in root mode"
+                else "After the phone starts and is unlocked, a terminal opens in the background so this container's services run",
+            leading = { Icon(SelkieIcons.Device, contentDescription = null) },
+            trailing = { androidx.compose.material3.Switch(checked = a.startAtBoot && !state.rootMode,
+                onCheckedChange = a.onStartAtBoot, enabled = !state.rootMode) })
     }
     if (state.suFound || state.rootMode) {
         SectionTitle("Administrator (root)")
