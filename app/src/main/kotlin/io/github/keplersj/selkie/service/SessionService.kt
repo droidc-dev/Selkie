@@ -735,6 +735,7 @@ class SessionService : Service() {
         prefs.edit().apply { if (recs.isEmpty()) remove(KEY_RUNNING) else putString(KEY_RUNNING, enc) }.apply()
         io.github.keplersj.selkie.platform.ContainerTileService.refresh(this)
         io.github.keplersj.selkie.platform.ContainerWidget.refresh(this)
+        io.github.keplersj.selkie.files.ContainerDocuments.refresh(this)
     }
 
     /** A new process that finds sessions recorded as running: the previous one ended without stopping them. */
@@ -1383,6 +1384,7 @@ class SessionService : Service() {
         applyTrust(members, Trust.prune(readChoices(), members))
         // The list of containers may have changed with it.
         io.github.keplersj.selkie.platform.ContainerWidget.refresh(this)
+        io.github.keplersj.selkie.files.ContainerDocuments.refresh(this)
     }
 
     /**

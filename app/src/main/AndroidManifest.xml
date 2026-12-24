@@ -123,6 +123,20 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
+        <!-- Each container's home folder in Android's Files app and in apps' open and save choosers
+             (ContainerDocuments). Only Android's own picker may ask it; an app gets the document a
+             person picked and nothing else. -->
+        <provider
+            android:name=".files.ContainerDocuments"
+            android:authorities="${applicationId}.documents"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
+
         <!-- Home screen widgets (ContainerWidget): a list of containers, and one container. They show
              names and state only, and are redrawn when what runs changes. -->
         <receiver
