@@ -3,6 +3,7 @@ package io.github.keplersj.selkie.ui
 import io.github.keplersj.selkie.engine.ContainerDeployment
 import io.github.keplersj.selkie.engine.ContainerInfo
 import io.github.keplersj.selkie.engine.Deployment
+import io.github.keplersj.selkie.engine.GraphicalSession
 import io.github.keplersj.selkie.engine.StatusData
 import io.github.keplersj.selkie.service.DesktopState
 import io.github.keplersj.selkie.service.ServiceState
@@ -14,6 +15,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HomeModelTest {
+    @Test fun aCardOffersTheDesktopItsContainerWasLastSeenToHave() {
+        val s = ServiceState(container = "a", statusLoaded = true, graphical = GraphicalSession(name = "GNOME", configured = true),
+            desktopNames = mapOf("a" to "Old", "b" to "Plasma"))
+        assertEquals("GNOME", desktopOffered(s, "a"))
+        assertEquals("Plasma", desktopOffered(s, "b"))
+        assertEquals(null, desktopOffered(s, "c"))
+        // What was just read wins over what was remembered.
+        assertEquals(null, desktopOffered(s.copy(graphical = null), "a"))
+        // One desktop at a time: only the card of the container it runs in keeps the button.
+        val open = s.copy(desktop = DesktopState.Starting, desktopContainer = "b")
+        assertEquals(null, desktopOffered(open, "a"))
+        assertEquals("Plasma", desktopOffered(open, "b"))
+    }
+
     @Test fun summariesSkipContainersWithNothingInstalled() {
         val s = ServiceState(container = "default", containers = listOf(
             ContainerInfo("default"),
