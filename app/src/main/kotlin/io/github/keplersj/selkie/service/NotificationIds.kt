@@ -18,5 +18,8 @@ object NotificationIds {
     /** User-initiated container operation, distinct from the session service. */
     const val OPERATION = 6
 
-    val ALL = listOf(SESSION, ROOT_PROMPT, ADB_PAIRING, MEDIA, USB_PROMPT, OPERATION)
+    /** [UpdateCheckJob]'s "Update available". */
+    const val IMAGE_UPDATES = 7
+
+    val ALL = listOf(SESSION, ROOT_PROMPT, ADB_PAIRING, MEDIA, USB_PROMPT, OPERATION, IMAGE_UPDATES)
 }

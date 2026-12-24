@@ -128,6 +128,8 @@ internal object PinnipedCatalog {
             anyDevice = recommended.anyDevice,
             signed = true,
             terminalOnly = recommended.session == "none",
+            // The factory's catalog says what is published, not what runs here; that is Selkie's own list.
+            starts = knownVariant?.starts ?: true,
             alternateTags = tags.drop(1),
         )
     }

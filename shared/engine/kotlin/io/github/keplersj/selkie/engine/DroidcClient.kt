@@ -28,6 +28,13 @@ object DroidcArgs {
     fun pull(ref: String): List<String> = listOf("pull", ref)
     /** `gc` that also forgets the images [pull] downloaded. */
     val gcPulled: List<String> = listOf("gc", "--pulled")
+    /** What an engine that can say ahead of a clean-up what it frees lists among its features. */
+    const val GC_PLAN = "gc-plan"
+    /** Says what `gc` would remove, removing nothing. Only for an engine with [GC_PLAN]. */
+    fun gcPlan(pulled: Boolean = false, dropPrevious: Boolean = false): List<String> =
+        listOfNotNull("gc", "--dry-run", "--pulled".takeIf { pulled }, "--drop-previous".takeIf { dropPrevious })
+    /** `gc` that also removes the version the container could go back to. Only for an engine with [GC_PLAN]. */
+    val gcDropPrevious: List<String> = listOf("gc", "--drop-previous")
     fun global(env: EngineEnv, json: Boolean): List<String> = buildList {
         addAll(env.droidcCommand)
         add("--root"); add(env.droidcRoot.path)

@@ -75,7 +75,7 @@ class TvNewContainerFocusTest {
         card("Monk").assertIsFocused()
         press(Key.DirectionDown)
         // The second row; which card depends on how the rows line up.
-        val second = listOf(ImageCatalog.known[0].title, ImageCatalog.known[1].title)
+        val second = ImageCatalog.known.map { it.title } + listOf("Pocketblue", "TunaOS")
         assertTrue(second.any { title ->
             runCatching { card(title).assertIsFocused() }.isSuccess
         })

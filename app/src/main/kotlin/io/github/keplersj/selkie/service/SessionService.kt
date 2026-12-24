@@ -203,6 +203,8 @@ class SessionService : Service() {
             packageManager.hasSystemFeature("android.software.xr.api.spatial")
         }.takeIf { it.start() }
         refreshRootSession()
+        _state.update { it.copy(news = ImageNews.decode(prefs.getString(ImageNews.KEY, null)),
+            history = History.decode(prefs.getString(History.KEY, null))) }
         noticeRestart()
         refreshStatus()
         usbBridge = UsbBridge(this, env).apply { start() }
@@ -375,10 +377,10 @@ class SessionService : Service() {
      * and gets its own deployments, /var, /home and desktop session. If the first install fails the
      * container never appears, and Home goes back to the default one.
      */
-    fun createContainer(name: String, ref: String, insecure: Boolean) {
+    fun createContainer(name: String, ref: String, insecure: Boolean, waitForWifi: Boolean = false) {
         if (!EngineEnv.isValidContainerName(name) || _state.value.operation is Operation.Running) return
         showContainer(name)
-        switchTo(ref, insecure)
+        switchTo(ref, insecure, waitForWifi)
     }
 
     /**
@@ -429,11 +431,80 @@ class SessionService : Service() {
 
     // ---------------- operations ----------------
 
-    fun switchTo(ref: String, insecure: Boolean) =
-        start(OpKind.SWITCH, ref, insecure) { c -> c.switch(ref, insecure) }
+    fun switchTo(ref: String, insecure: Boolean, waitForWifi: Boolean = false) =
+        start(OpKind.SWITCH, ref, insecure, waitForWifi = waitForWifi) { c -> c.switch(ref, insecure) }
 
     /** Downloads [ref] and checks its signature, for a container made from it later. */
-    fun pullImage(ref: String) = start(OpKind.PULL, ref, false, onSuccess = { refreshPulled() }) { it.pull(ref) }
+    fun pullImage(ref: String, waitForWifi: Boolean = false) =
+        start(OpKind.PULL, ref, false, waitForWifi, onSuccess = { refreshPulled() }) { it.pull(ref) }
+
+    // ---------------- newer versions ----------------
+
+    private var checking = false
+
+    /**
+     * Asks the registries whether the installed images have a newer version. By itself at most once a day and
+     * only on a network that costs nothing; [now] when the person asked.
+     */
+    fun checkForUpdates(now: Boolean = false) {
+        if (checking) return
+        val last = _state.value.news.values.maxOfOrNull { it.checkedAt } ?: 0L
+        if (!now && (!UpdateCheckJob.enabled(prefs) || System.currentTimeMillis() - last in 0 until ImageNews.INTERVAL_MS ||
+                io.github.keplersj.selkie.ui.metered(this))) return
+        checking = true
+        _state.update { it.copy(checkingUpdates = true) }
+        scope.launch {
+            val news = withContext(Dispatchers.IO) { UpdateCheckJob.check(prefs) }
+            checking = false
+            _state.update { it.copy(news = news, checkingUpdates = false) }
+        }
+    }
+
+    fun backgroundUpdateChecks(): Boolean = UpdateCheckJob.enabled(prefs)
+
+    fun setBackgroundUpdateChecks(on: Boolean) {
+        prefs.edit().putBoolean(ImageNews.KEY_BACKGROUND, on).apply()
+        UpdateCheckJob.schedule(this, prefs)
+    }
+
+    private fun remember(e: HistoryEntry) {
+        val l = History.add(_state.value.history, e)
+        prefs.edit().putString(History.KEY, History.encode(l)).apply()
+        _state.update { it.copy(history = l) }
+    }
+
+    fun clearHistory() {
+        prefs.edit().remove(History.KEY).apply()
+        _state.update { it.copy(history = emptyList()) }
+    }
+
+    /** What the running operation has written to its log so far. */
+    fun operationLog(): String = opClient?.stderrTail().orEmpty()
+
+    private var opClient: DroidcClient? = null
+    private var goOnMetered: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+
+    /** Stops waiting for Wi-Fi: the person said to download on this network. */
+    fun downloadAnyway() { goOnMetered?.complete(Unit) }
+
+    /** Returns once a network that isn't metered works, or [downloadAnyway] was asked for. */
+    private suspend fun waitForUnmetered() {
+        val go = kotlinx.coroutines.CompletableDeferred<Unit>().also { goOnMetered = it }
+        val cm = getSystemService(android.net.ConnectivityManager::class.java)
+        val callback = object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: android.net.Network) { go.complete(Unit) }
+        }
+        try {
+            cm.registerNetworkCallback(android.net.NetworkRequest.Builder()
+                .addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                .addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED).build(), callback)
+            go.await()
+        } finally {
+            runCatching { cm.unregisterNetworkCallback(callback) }
+            goOnMetered = null
+        }
+    }
 
     private var pullAsked = false
 
@@ -453,8 +524,8 @@ class SessionService : Service() {
     }
 
     /** An image installed without a check is updated without one too, and the progress screen says so. */
-    fun upgrade() = start(OpKind.UPGRADE, _state.value.status?.current?.imageRef,
-        uncheckedUpdate()) { it.upgrade() }
+    fun upgrade(waitForWifi: Boolean = false) = start(OpKind.UPGRADE, _state.value.status?.current?.imageRef,
+        uncheckedUpdate(), waitForWifi) { it.upgrade() }
 
     /** As the engine decides it: an image nobody on its list covers. One it covers by now is checked after all. */
     private fun uncheckedUpdate(): Boolean {
@@ -527,6 +598,7 @@ class SessionService : Service() {
 
     private fun start(
         kind: OpKind, ref: String?, insecure: Boolean,
+        waitForWifi: Boolean = false,
         onSuccess: () -> Unit = {},
         flow: (DroidcClient) -> kotlinx.coroutines.flow.Flow<DroidcEvent>,
     ) {
@@ -541,9 +613,16 @@ class SessionService : Service() {
         startForegroundService(Intent(this, SessionService::class.java))
         updateForeground(force = true)
         val c = client(container)
+        opClient = c
         opJob = scope.launch {
             var result: DroidcEvent.Result? = null
             try {
+                if (waitForWifi) {
+                    _state.update { it.copy(operation = Operation.Running(kind, ref, Operation.WAITING, message = "Waiting for Wi-Fi",
+                        container = container, insecure = insecure, creating = creating)) }
+                    updateForeground(force = true)
+                    waitForUnmetered()
+                }
                 yieldEngineUpdate()
                 flow(c).collect { ev ->
                     when (ev) {
@@ -576,6 +655,7 @@ class SessionService : Service() {
                     else Operation.Failed(kind, ref, insecure,
                         r?.error ?: DroidcError(ErrorKind.INTERNAL, "no result"), c.stderrTail(), container, creating))
                 }
+                History.of(_state.value.operation, System.currentTimeMillis())?.let(::remember)
                 updateForeground(force = true)
                 refreshStatus()
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -585,6 +665,40 @@ class SessionService : Service() {
                 throw e
             }
         }.apply { invokeOnCompletion { scope.launch { activateEngineIfIdle() } } }
+    }
+
+    private fun freed(o: DroidcOutcome): Long? = ((o as? DroidcOutcome.Success)?.data as? kotlinx.serialization.json.JsonObject)
+        ?.get("bytes_freed")?.let { it as? kotlinx.serialization.json.JsonPrimitive }?.content?.toLongOrNull()
+
+    /** What a clean-up would free, or null where the engine can't say or an operation is running. */
+    suspend fun cleanUpPlan(forgetPulled: Boolean = false, dropPreviousOf: String? = null): Long? {
+        if (_state.value.operation is Operation.Running) return null
+        engineUsers++
+        return try {
+            withContext(Dispatchers.IO) {
+                val env = newEnv(dropPreviousOf ?: _state.value.container)
+                if (io.github.keplersj.selkie.engine.DroidcArgs.GC_PLAN !in featuresOf(env).orEmpty()) null
+                else freed(DroidcClient(env).run(io.github.keplersj.selkie.engine.DroidcArgs.gcPlan(forgetPulled, dropPreviousOf != null), env.useRoot))
+            }
+        } finally { engineUsers-- }
+    }
+
+    /** Removes the version [container] could go back to; [onDone] is told why it couldn't, or null. */
+    fun dropPrevious(container: String, onDone: (String?) -> Unit) {
+        if (_state.value.operation is Operation.Running) return onDone("Something else is being installed")
+        scope.launch {
+            engineUsers++
+            val outcome = try {
+                yieldEngineUpdate()
+                withContext(Dispatchers.IO) {
+                    val env = newEnv(container)
+                    DroidcClient(env).run(io.github.keplersj.selkie.engine.DroidcArgs.gcDropPrevious, env.useRoot)
+                }
+            } finally { engineUsers-- }
+            onDone((outcome as? DroidcOutcome.Failure)?.error?.message)
+            refreshStatus()
+            activateEngineIfIdle()
+        }
     }
 
     /**
@@ -865,6 +979,7 @@ class SessionService : Service() {
         val closed = closedAfterRestart(left, kind, at, bootCount()) { c -> logTail(newEnv(c)) }
         android.util.Log.i(TAG, "previous run ended ($kind) with ${left.size} container(s) running")
         if (closed.isNotEmpty()) _state.update { it.copy(closed = closed) }
+        closed.forEach { remember(History.of(it, System.currentTimeMillis())) }
     }
 
     @android.annotation.SuppressLint("InlinedApi")
@@ -903,6 +1018,7 @@ class SessionService : Service() {
     private fun noteKilled(k: Closed) {
         android.util.Log.w(TAG, "Android closed ${k.container}: desktop=${k.desktop} terminals=${k.terminals} cause=${k.cause}")
         _state.update { it.copy(closed = addKilled(it.closed, k)) }
+        remember(History.of(k, System.currentTimeMillis()))
     }
 
     /** A terminal Selkie didn't close (still listed) that ended with SIGKILL. */
@@ -1210,6 +1326,8 @@ class SessionService : Service() {
                     else if (code == 0 || killed) DesktopState.Stopped
                     else DesktopState.Failed("${app?.name ?: "The session"} exited with status $code", logTail(env)),
                     desktopContainer = null, desktopSession = null, desktopSessionId = null, desktopApp = if (code == 0 || killed) null else app) }
+                if (code == 0 && app == null) remember(HistoryEntry(System.currentTimeMillis(),
+                    "${sessionName ?: "The desktop"} in ${env.container} ended", "closed by itself", true))
                 updateForeground(force = true)
                 stopIdleServices()
             }
@@ -1912,6 +2030,9 @@ class SessionService : Service() {
     /** Keeps the list Android's backup carries in step with what is installed; see [ContainerMemo]. */
     private fun rememberContainers(listed: List<io.github.keplersj.selkie.engine.ContainerInfo>) {
         refreshPulled()
+        prefs.edit().putString(ImageNews.KEY_INSTALLED, ImageNews.encodeInstalled(
+            listed.mapNotNull { c -> c.current?.let { d -> d.imageRef?.let { Triple(c.name, it, d.id) } } })).apply()
+        UpdateCheckJob.schedule(this, prefs)
         val installed = listed.mapNotNull { c -> c.current?.imageRef?.let { ContainerMemo.Entry(c.name, it) } }
         val before = ContainerMemo.decode(memoPrefs.getString(ContainerMemo.KEY, null))
         val memo = ContainerMemo.remember(before, installed)
@@ -2692,7 +2813,7 @@ class SessionService : Service() {
             .addAction(0, "Stop", stop)
         val text = if (op is Operation.Running && (Build.VERSION.SDK_INT < 36 ||
                 op.kind !in setOf(OpKind.SWITCH, OpKind.UPGRADE, OpKind.ROLLBACK))) {
-            b.setContentTitle("${op.kind.label} ${op.ref ?: ""}".trim())
+            b.setContentTitle(io.github.keplersj.selkie.ui.runningTitle(op.kind, op.container, op.creating))
             val total = op.total
             if (total != null && total > 0) b.setProgress(100, (op.current * 100 / total).toInt().coerceIn(0, 100), false)
             else b.setProgress(0, 0, true)

@@ -14,6 +14,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -25,7 +27,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.keplersj.selkie.service.Operation
 import io.github.keplersj.selkie.service.DesktopState
 import io.github.keplersj.selkie.service.RootRequest
 import io.github.keplersj.selkie.service.ServiceState
@@ -60,6 +65,17 @@ internal fun activityItems(state: ServiceState): ActivityItems {
     )
 }
 
+/** One container with something open: what, and so what Stop closes. */
+internal data class ActiveContainer(val name: String, val desktop: Boolean, val app: String?, val terminals: Int) {
+    val text: String get() = listOfNotNull(app ?: if (desktop) "Desktop" else null,
+        if (terminals == 0) null else if (terminals == 1) "1 terminal" else "$terminals terminals").joinToString(", ")
+}
+
+internal fun activeContainers(items: ActivityItems): List<ActiveContainer> =
+    (listOfNotNull(items.desktop) + items.terminals.map { it.container }).distinct().map { c ->
+        ActiveContainer(c, items.desktop == c, items.app.takeIf { items.desktop == c }, items.terminals.count { it.container == c })
+    }
+
 /** Activity: everything Selkie keeps alive, with a way back to each and a way to stop it. */
 @Composable
 fun ActivityScreen(
@@ -74,9 +90,17 @@ fun ActivityScreen(
     onDismissDesktopError: () -> Unit,
     /** Shows a waiting root request again. */
     onOpenRootRequest: (RootRequest) -> Unit = {},
+    onStopContainer: (String) -> Unit = {},
+    onCloseTerminal: (SessionInfo) -> Unit = {},
+    /** Opens the running operation's own screen. */
+    onOpenTask: () -> Unit = {},
+    onClearHistory: () -> Unit = {},
+    now: Long = android.os.SystemClock.elapsedRealtime(),
 ) {
     val items = activityItems(state)
     var stopping by remember { mutableStateOf<String?>(null) }
+    var stoppingContainer by remember { mutableStateOf<ActiveContainer?>(null) }
+    var closing by remember { mutableStateOf<SessionInfo?>(null) }
     var stoppingAll by remember { mutableStateOf(false) }
     val failed = state.desktop as? DesktopState.Failed
 
@@ -86,7 +110,7 @@ fun ActivityScreen(
     ) {
         Column(Modifier.widthIn(max = 840.dp).fillMaxWidth().align(Alignment.CenterHorizontally),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            SectionHeader("Activity", "Everything Selkie is keeping alive", rail, action = {
+            SectionHeader("Activity", "What is running now. It uses battery even when idle, and Android may close it while Selkie is in the background.", rail, action = {
                 if (!items.empty) TextButton(onClick = { stoppingAll = true }) { Text("Stop all…") }
             })
 
@@ -129,7 +153,7 @@ fun ActivityScreen(
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(items.app ?: listOfNotNull("Desktop", items.desktopName).joinToString(" · "),
                                 style = MaterialTheme.typography.titleMedium)
-                            MutedText("$container · ${if (items.desktopStarting) "starting" else "running"}")
+                            MutedText("$container · ${if (items.desktopStarting) "starting" else tvRunningFor(state.desktopStartedAt, now)}")
                         }
                     }
                     Row(Modifier.fillMaxWidth().padding(top = 12.dp),
@@ -148,14 +172,44 @@ fun ActivityScreen(
                     Modifier.padding(horizontal = 4.dp))
             }
 
+            val active = activeContainers(items)
+            if (active.isNotEmpty()) {
+                SectionTitle("Containers", Modifier.padding(top = 12.dp))
+                Group {
+                    for (c in active) GroupItem(c.name, supporting = c.text,
+                        leading = { ContainerMark(c.name, size = 40.dp) },
+                        trailing = { TextButton(onClick = { stoppingContainer = c },
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                            modifier = Modifier.semantics { contentDescription = "Stop ${c.name}" }) { Text("Stop…") } })
+                }
+                MutedText("A container's background services stop with the last thing open in it.", Modifier.padding(horizontal = 4.dp))
+            }
+
             if (items.terminals.isNotEmpty()) {
                 SectionTitle("Terminals", Modifier.padding(top = 12.dp))
                 Group {
                     for (t in items.terminals) GroupItem(t.title,
                         supporting = t.container,
                         leading = { Icon(SelkieIcons.Terminal, contentDescription = null) },
-                        trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
+                        trailing = { IconButton(onClick = { closing = t }) { Icon(SelkieIcons.Close, contentDescription = "Close ${t.title}") } },
                         onClick = { onOpenTerminal(t) })
+                }
+            }
+
+            val task = state.operation as? Operation.Running
+            if (task != null || state.history.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    SectionTitle("Tasks", Modifier.weight(1f))
+                    if (state.history.isNotEmpty()) TextButton(onClick = onClearHistory) { Text("Clear history") }
+                }
+                Group {
+                    task?.let { GroupItem(runningTitle(it.kind, it.container, it.creating), supporting = taskText(it),
+                        leading = { Icon(SelkieIcons.Download, contentDescription = null) },
+                        trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) }, onClick = onOpenTask) }
+                    for (h in state.history) GroupItem(h.title,
+                        supporting = listOf(whenText(h.at), h.detail).filter { it.isNotEmpty() }.joinToString(" · "),
+                        leading = { Icon(if (h.ok) SelkieIcons.Check else SelkieIcons.Warn, contentDescription = if (h.ok) null else "Didn't finish",
+                            tint = if (h.ok) LocalContentColor.current else MaterialTheme.colorScheme.error) })
                 }
             }
         }
@@ -163,6 +217,27 @@ fun ActivityScreen(
 
     stopping?.let { container ->
         StopDesktopDialog(container, app = items.app, onDismiss = { stopping = null }, onConfirm = { stopping = null; onStopDesktop() })
+    }
+    stoppingContainer?.let { c ->
+        AlertDialog(
+            onDismissRequest = { stoppingContainer = null },
+            icon = { Icon(SelkieIcons.Stop, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("Stop ${c.name}?") },
+            text = { Text("Closes ${c.text.replaceFirstChar { it.lowercase() }} and its background services. Anything unsaved is lost. The container and its files stay.") },
+            confirmButton = { TextButton(onClick = { stoppingContainer = null; onStopContainer(c.name) },
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Stop") } },
+            dismissButton = { TextButton(onClick = { stoppingContainer = null }) { Text("Cancel") } },
+        )
+    }
+    closing?.let { t ->
+        AlertDialog(
+            onDismissRequest = { closing = null },
+            title = { Text("Close this terminal?") },
+            text = { Text("${t.title} in ${t.container} stops, with whatever is running in it.") },
+            confirmButton = { TextButton(onClick = { closing = null; onCloseTerminal(t) },
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Close") } },
+            dismissButton = { TextButton(onClick = { closing = null }) { Text("Cancel") } },
+        )
     }
     if (stoppingAll) {
         val n = items.terminals.size
@@ -182,4 +257,13 @@ fun ActivityScreen(
             dismissButton = { TextButton(onClick = { stoppingAll = false }) { Text("Cancel") } },
         )
     }
+}
+
+/** `Downloading · 2.2 of 3.8 GB`, for the task's line. */
+internal fun taskText(op: Operation.Running): String = when {
+    op.phase == Operation.WAITING -> "Waiting for Wi-Fi"
+    op.phase == "download" && (op.total ?: 0L) > 0 -> "Downloading · ${formatBytes(op.current)} of ${formatBytes(op.total ?: 0L)}"
+    op.phase == "download" -> "Downloading"
+    op.phase == "unpack" -> "Unpacking"
+    else -> "Under way"
 }

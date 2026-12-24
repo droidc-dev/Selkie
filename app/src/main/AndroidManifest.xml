@@ -333,6 +333,10 @@
                 android:value="Runs a user-chosen Linux environment and its terminal sessions" />
         </service>
         <service
+            android:name=".service.UpdateCheckJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <service
             android:name=".service.AdbPairingService"
             android:exported="false"
             android:foregroundServiceType="specialUse">

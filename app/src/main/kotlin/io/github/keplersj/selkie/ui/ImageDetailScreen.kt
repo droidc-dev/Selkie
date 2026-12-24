@@ -15,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,7 +71,17 @@ fun ImageDetailContent(
     onNewContainer: () -> Unit,
     onPublishers: () -> Unit,
     onBack: () -> Unit,
+    onChangeImage: (String) -> Unit = {},
+    /** What a registry said last, and asking it again. */
+    news: io.github.keplersj.selkie.service.ImageNews? = null,
+    checking: Boolean = false,
+    onCheck: () -> Unit = {},
+    /** What removing each container's kept version frees; a container that isn't in it can't be asked. */
+    dropping: Map<String, Long> = emptyMap(),
+    onDrop: (String) -> Unit = {},
+    dropError: String? = null,
 ) {
+    var drop by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
     val cs = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
         Column(Modifier.widthIn(max = 840.dp).fillMaxWidth().align(Alignment.CenterHorizontally),
@@ -81,9 +92,11 @@ fun ImageDetailContent(
             }
             Text(entry.ref, style = MonoStyle, color = cs.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
             val unsigned = entry.unsigned || publisher == null
-            Row(Modifier.padding(horizontal = 4.dp)) {
+            val known = ImageCatalog.tunedForRef(entry.ref)
+            Row(Modifier.padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StatusChip(ImageDetailText.signer(publisher, entry.unsigned), tone = if (unsigned) ChipTone.Bad else ChipTone.Ok,
                     icon = if (unsigned) SelkieIcons.Warn else SelkieIcons.Shield)
+                StatusChip(if (known != null) "Made for Selkie" else "Not tuned")
             }
 
             SectionTitle("On this device", Modifier.padding(top = 8.dp))
@@ -94,6 +107,15 @@ fun ImageDetailContent(
                     trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
                     onClick = { onOpenContainer(name) }, onClickLabel = "Open the container")
             }
+            if (entry.versions.isNotEmpty()) Group {
+                for (v in entry.versions) GroupItem(
+                    (shortDate(v.deployment.created) ?: "Version " + v.deployment.shortDigest) + if (v.current) ", in use" else ", kept",
+                    supporting = if (v.current) "${v.container} runs it" else "Kept so ${v.container} can go back",
+                    leading = { Icon(if (v.current) SelkieIcons.Check else SelkieIcons.Rollback, contentDescription = null) },
+                    trailing = if (v.current || v.container !in dropping) null else ({
+                        TextButton(onClick = { drop = v.container }, enabled = enabled) { Text("Remove…") } }))
+            }
+            dropError?.let { MutedText("Couldn't remove it: $it", Modifier.padding(horizontal = 4.dp)) }
             MutedText("Each container keeps its running version and one to go back to. Downloaded layers are stored once " +
                 "however many containers use them.", Modifier.padding(horizontal = 4.dp))
 
@@ -103,6 +125,20 @@ fun ImageDetailContent(
                     leading = { Icon(SelkieIcons.Plus, contentDescription = null) },
                     trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
                     onClick = if (enabled) onNewContainer else null)
+                GroupItem("Check for a newer version",
+                    supporting = when {
+                        checking -> "Asking the registry…"
+                        news == null -> "Installs nothing"
+                        entry.versions.any { it.current && news.differsFrom(it.deployment.manifestDigest) } ->
+                            "A newer version was published. Update it from the container's Updates tab."
+                        else -> "You have the newest version · checked ${whenText(news.checkedAt).replaceFirstChar { it.lowercase() }}"
+                    },
+                    leading = { Icon(SelkieIcons.Upgrade, contentDescription = null) },
+                    onClick = if (checking) null else onCheck)
+                for (name in entry.usedBy) GroupItem("Change $name's image",
+                    leading = { Icon(SelkieIcons.ChangeImage, contentDescription = null) },
+                    trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
+                    onClick = if (enabled) ({ onChangeImage(name) }) else null)
                 GroupItem(ImageDetailText.cantRemove(entry.usedBy),
                     supporting = "Remove the container, or change its image, and Clean up frees what nothing uses.",
                     leading = { Icon(SelkieIcons.Info, contentDescription = null) })
@@ -118,24 +154,44 @@ fun ImageDetailContent(
             }
         }
     }
+    drop?.let { name ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { drop = null },
+            title = { Text("Remove the version $name can go back to?") },
+            text = { Text("Frees ${formatBytes(dropping[name] ?: 0)}. If the version it runs now breaks, $name can't go back until it is updated again. Its files stay.") },
+            confirmButton = { TextButton(onClick = { drop = null; onDrop(name) },
+                colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = cs.error)) { Text("Remove") } },
+            dismissButton = { TextButton(onClick = { drop = null }) { Text("Cancel") } })
+    }
 }
 
 @Composable
 fun ImageDetailScreen(state: ServiceState, ref: String, onOpenContainer: (String) -> Unit, onNewContainer: (String) -> Unit,
-                      onPublishers: () -> Unit, onBack: () -> Unit) {
+                      onPublishers: () -> Unit, onBack: () -> Unit, onChangeImage: (String) -> Unit = {}, onCheck: () -> Unit = {},
+                      plan: suspend (String) -> Long? = { null }, onDrop: (String, (String?) -> Unit) -> Unit = { _, _ -> }) {
     val ctx = LocalContext.current
-    val entry = imageEntries(state).firstOrNull { it.ref == ref }
+    var round by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var dropError by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    val records by produceState(emptyList<io.github.keplersj.selkie.storage.KeptVersion>(), ref, round, state.status) {
+        value = withContext(Dispatchers.IO) { io.github.keplersj.selkie.storage.ImageRecords.read(engineEnvFrom(ctx, dns = emptyList()).droidcRoot) }
+    }
+    val dropping by produceState(emptyMap<String, Long>(), records) {
+        value = records.filter { !it.current && it.deployment.imageRef == ref }.mapNotNull { v -> plan(v.container)?.let { v.container to it } }.toMap()
+    }
+    val entry = imageEntries(state, records).firstOrNull { it.ref == ref }
     if (entry == null) {
         // Its last container was removed while this was open.
         androidx.compose.runtime.LaunchedEffect(Unit) { onBack() }
         return
     }
-    val loaded by produceState<Pair<Publishers.Entry?, Map<String, ContainerUse>>?>(null, ref) {
+    val loaded by produceState<Pair<Publishers.Entry?, Map<String, ContainerUse>>?>(null, ref, round) {
         value = withContext(Dispatchers.IO) {
             val root = engineEnvFrom(ctx, dns = emptyList()).droidcRoot
             Publishers.covering(Publishers.read(root), ref) to StorageUsage.measure(root, null).containers.associateBy { it.name }
         }
     }
     ImageDetailContent(entry, loaded?.first, loaded?.second, enabled = state.operation !is Operation.Running,
-        onOpenContainer = onOpenContainer, onNewContainer = { onNewContainer(ref) }, onPublishers = onPublishers, onBack = onBack)
+        onOpenContainer = onOpenContainer, onNewContainer = { onNewContainer(ref) }, onPublishers = onPublishers, onBack = onBack,
+        onChangeImage = onChangeImage, news = state.news[ref], checking = state.checkingUpdates, onCheck = onCheck,
+        dropping = dropping, onDrop = { name -> dropError = null; onDrop(name) { dropError = it; round++ } }, dropError = dropError)
 }

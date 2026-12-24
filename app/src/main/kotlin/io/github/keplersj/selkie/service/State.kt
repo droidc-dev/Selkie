@@ -20,6 +20,11 @@ enum class OpKind(val label: String) {
 }
 
 sealed interface Operation {
+    companion object {
+        /** The phase of an operation that hasn't begun: it waits for a network that isn't metered. */
+        const val WAITING = "waiting"
+    }
+
     data object Idle : Operation
     data class Running(
         val kind: OpKind,
@@ -137,6 +142,11 @@ data class ServiceState(
     val rootMessage: String? = null,
     /** Guest commands waiting for the person to allow them as root, oldest first. */
     val rootRequests: List<RootRequest> = emptyList(),
+    /** What the registries said last about the installed images, by address. */
+    val news: Map<String, ImageNews> = emptyMap(),
+    val checkingUpdates: Boolean = false,
+    /** Tasks that ended and sessions that closed by themselves, newest first. */
+    val history: List<HistoryEntry> = emptyList(),
     /** Containers whose sessions Android closed, until dismissed. */
     val closed: List<Closed> = emptyList(),
 )

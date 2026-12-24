@@ -208,6 +208,13 @@ class MainActivity : ComponentActivity() {
             }
         }
         val tunedVariants = catalog ?: ImageCatalog.tuned
+        val onMetered = io.github.keplersj.selkie.ui.rememberMetered()
+        var moreImages by remember { mutableStateOf(false) }
+        val listed = tunedVariants.filter { it.ready }.mapNotNull { it.ref } + if (moreImages) ImageCatalog.listed.map { it.ref } else emptyList()
+        val sizes = if (pickingImage) io.github.keplersj.selkie.ui.rememberSizes(listed.distinct()) else emptyMap()
+        // Hidden while it goes on; anything it has to say afterwards shows again.
+        var opHidden by rememberSaveable { mutableStateOf(false) }
+        if (state.operation !is Operation.Running && opHidden) opHidden = false
         // After a failed create, choosing another image keeps the name that was typed.
         var retryName by rememberSaveable { mutableStateOf<String?>(null) }
         var imageShown by rememberSaveable { mutableStateOf<String?>(null) }
@@ -324,6 +331,7 @@ class MainActivity : ComponentActivity() {
         LifecycleResumeEffect(Unit) {
             phantom = check.check(); limited = batteryLimited()
             service.refreshStatus()
+            service.checkForUpdates()
             onPauseOrDispose {}
         }
 
@@ -372,11 +380,13 @@ class MainActivity : ComponentActivity() {
         // "Show it here anyway" lasts until the phone is opened.
         var coverShow by remember { mutableStateOf(false) }
         if (!cover && coverShow) coverShow = false
+        // A hidden task leaves the rest of Selkie usable.
+        val opShown = op !is Operation.Idle && !opHidden
         val needPhantom = (phantom == PhantomProcessCheck.State.RESTRICTED || phantom == PhantomProcessCheck.State.UNVERIFIED) && !acknowledged
 
         val phoneDesktop = screen == "desktop" && state.desktopApp == null &&
             ShapeChange.shapeOf(LocalConfiguration.current) == "phone" &&
-            rootRequest == null && !needPhantom && op is Operation.Idle
+            rootRequest == null && !needPhantom && !opShown
         val main: @Composable () -> Unit = { Box(
             if (phoneDesktop) Modifier.fillMaxSize() else Modifier.fillMaxSize().safeDrawingPadding()
         ) {
@@ -385,10 +395,10 @@ class MainActivity : ComponentActivity() {
                 // hidden until asked for, and everything but terminals waits for the phone to be opened.
                 cover && rootRequest != null -> CoverRoot(rootRequest.container,
                     onDeny = { service.answerRootRequest(rootRequest, io.github.keplersj.selkie.service.RootChoice.Deny) })
-                cover && !needPhantom && op is Operation.Idle && screen == "desktop" && !coverShow ->
+                cover && !needPhantom && !opShown && screen == "desktop" && !coverShow ->
                     CoverHidden(state.desktopApp?.name ?: state.graphical?.name ?: "The desktop",
                         onShow = { coverShow = true }, onBack = { screen = "auto" })
-                cover && !needPhantom && op is Operation.Idle && screen != "desktop" && screen != "terminal" ->
+                cover && !needPhantom && !opShown && screen != "desktop" && screen != "terminal" ->
                     CoverList(summaries(state), onTerminal = { name ->
                         if (name != state.container) service.selectContainer(name)
                         openTerminal()
@@ -415,7 +425,11 @@ class MainActivity : ComponentActivity() {
                     onFixWithRoot = if (state.suFound) ({
                         service.disablePhantomKillerWithRoot { phantom = check.check() }
                     }) else null)
-                op !is Operation.Idle -> ProgressScreen(op,
+                op !is Operation.Idle && !opHidden -> ProgressScreen(op,
+                    onHide = { opHidden = true; screen = "auto" },
+                    onDownloadAnyway = { service.downloadAnyway() },
+                    log = { service.operationLog() },
+                    needs = (op as? Operation.Failed)?.ref?.let { sizes[it] ?: state.news[it]?.published?.bytes },
                     unsignedLowers = unsignedLowersHere,
                     onCancel = { service.cancelOperation() },
                     onRetry = { f -> service.retry(f, f.insecure) },
@@ -505,6 +519,10 @@ class MainActivity : ComponentActivity() {
                         onOpenContainer = { c -> service.selectContainer(c); section = Section.Containers; screen = "auto" },
                         onNewContainer = { ref -> newRef = ref; screen = "new" },
                         onPublishers = { screen = "publishers" },
+                        onChangeImage = { c -> if (c != state.container) service.selectContainer(c); screen = "change" },
+                        onCheck = { service.checkForUpdates(now = true) },
+                        plan = { c -> service.cleanUpPlan(dropPreviousOf = c) },
+                        onDrop = { c, done -> service.dropPrevious(c, done) },
                         onBack = { screen = "auto" })
                 }
                 screen == "access" -> {
@@ -557,11 +575,11 @@ class MainActivity : ComponentActivity() {
                 screen == "new" -> {
                     BackHandler { screen = "auto" }
                     val existing = summaries(state).map { it.name }
-                    val create = { name: String, ref: String, insecure: Boolean ->
+                    val create = { name: String, ref: String, insecure: Boolean, wait: Boolean ->
                         screen = "auto"; retryName = null; newRef = null; section = Section.Containers
-                        service.createContainer(name, ref, insecure)
+                        service.createContainer(name, ref, insecure, wait)
                     }
-                    if (tv) TvNewContainerScreen(existing, create, initialName = retryName, initialRef = newRef,
+                    if (tv) TvNewContainerScreen(existing, { n, r, i -> create(n, r, i, false) }, initialName = retryName, initialRef = newRef,
                         inputs = inputs, variants = tunedVariants, unsignedLowers = unsignedLowers)
                     else NewContainerScreen(
                         existing = existing,
@@ -570,7 +588,10 @@ class MainActivity : ComponentActivity() {
                         initialRef = newRef,
                         onCreate = create,
                         onClose = { screen = "auto"; retryName = null; newRef = null },
-                        variants = tunedVariants, unsignedLowers = unsignedLowers)
+                        variants = tunedVariants, unsignedLowers = unsignedLowers,
+                        connected = state.trustMembers.filter { !it.root }.takeIf { it.isNotEmpty() }
+                            ?.let { l -> l.any { Trust.level(it.name, state.trustMembers, state.trustChoices) == TrustLevel.Connected } },
+                        metered = onMetered, sizes = sizes, onMore = { moreImages = true })
                 }
                 screen == "change" -> {
                     BackHandler { screen = "auto" }
@@ -581,7 +602,8 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     ChangeImageScreen(state.container, state.status?.current?.imageRef,
-                        onChange = { ref, insecure -> screen = "auto"; service.switchTo(ref, insecure) },
+                        onChange = { ref, insecure, wait -> screen = "auto"; service.switchTo(ref, insecure, wait) },
+                        metered = onMetered, sizes = sizes, onMore = { moreImages = true },
                         onBack = { screen = "auto" }, variants = tunedVariants, unsignedLowers = unsignedLowersHere,
                         signer = shownMember?.signer,
                         publisherOf = { ref -> io.github.keplersj.selkie.trust.Publishers.publisherOf(entries, ref) },
@@ -618,7 +640,10 @@ class MainActivity : ComponentActivity() {
                                 onOpenTerminal = openTerminal,
                                 onOpenDesktop = openDesktop,
                                 onConfigureDesktop = { screen = "session" },
-                                onUpgrade = { service.upgrade() },
+                                onUpgrade = { service.upgrade(waitForWifi = onMetered) },
+                                onCheckUpdates = { service.checkForUpdates(now = true) },
+                                backgroundChecks = service.backgroundUpdateChecks(),
+                                onBackgroundChecks = { service.setBackgroundUpdateChecks(it) },
                                 onRollback = { service.rollback() },
                                 onSwitch = { screen = "change" },
                                 onRefresh = { service.refreshStatus() },
@@ -649,10 +674,22 @@ class MainActivity : ComponentActivity() {
                             Section.Images -> ImagesScreen(state, rail,
                                 onNewContainer = { ref -> newRef = ref; screen = "new" },
                                 onCleanUp = { done -> service.cleanUpImages(forgetPulled = true, onDone = done) },
-                                onDownload = { ref -> service.pullImage(ref) },
+                                onDownload = { ref, wait -> service.pullImage(ref, wait) },
+                                records = androidx.compose.runtime.produceState(emptyList<io.github.keplersj.selkie.storage.KeptVersion>(), state.status, state.containers) {
+                                    value = withContext(Dispatchers.IO) { io.github.keplersj.selkie.storage.ImageRecords.read(
+                                        io.github.keplersj.selkie.engine.engineEnvFrom(this@MainActivity, dns = emptyList()).droidcRoot) }
+                                }.value,
+                                toFree = androidx.compose.runtime.produceState<Long?>(null, state.pulled, state.containers, op) {
+                                    value = service.cleanUpPlan(forgetPulled = true)
+                                }.value,
+                                variants = tunedVariants, metered = onMetered, sizes = io.github.keplersj.selkie.ui.rememberSizes(listed.distinct()),
                                 onPublishers = { screen = "publishers" },
                                 onOpenImage = { ref -> imageShown = ref; screen = "image" })
                             Section.Activity -> ActivityScreen(state, rail,
+                                onStopContainer = { service.stopContainer(it) },
+                                onCloseTerminal = { t -> service.terminalSession(t.id)?.let(service::closeSession) },
+                                onOpenTask = { opHidden = false },
+                                onClearHistory = { service.clearHistory() },
                                 onOpenRootRequest = { r -> laterRoot = laterRoot - (r.container to r.id) },
                                 onReturnToDesktop = { c -> if (c != state.container) service.selectContainer(c); openDesktop() },
                                 onStopDesktop = { service.stopDesktop() },

@@ -39,7 +39,19 @@ data class ImageEntry(
     /** "Signed by projectbluefin" or "Unsigned", where the selected container's status says; else null. */
     val signature: String?,
     val unsigned: Boolean,
+    /** What was downloaded for it, 0 if unknown. */
+    val bytes: Long = 0,
+    /** Every version of it that a container keeps. */
+    val versions: List<io.github.keplersj.selkie.storage.KeptVersion> = emptyList(),
 )
+
+/** `2 versions kept · newest 18 Nov`, or null when nothing was read. */
+internal fun versionsText(l: List<io.github.keplersj.selkie.storage.KeptVersion>): String? {
+    val different = l.distinctBy { it.deployment.manifestDigest }
+    if (different.isEmpty()) return null
+    val newest = different.mapNotNull { it.deployment.created }.maxOrNull()?.let(::shortDate)
+    return (if (different.size == 1) "1 version kept" else "${different.size} versions kept") + (newest?.let { " · newest $it" } ?: "")
+}
 
 /** The title Selkie gives an image: its catalog name, else the last part of its address without the tag. */
 internal fun imageTitle(ref: String): String =
@@ -51,19 +63,24 @@ internal fun imageTitle(ref: String): String =
  * The images the containers use, one entry per address, in the containers' order. droidc stores layers once
  * however many containers use an image, which is why the screen groups by image and not by container.
  */
-fun imageEntries(state: ServiceState): List<ImageEntry> {
+fun imageEntries(state: ServiceState, records: List<io.github.keplersj.selkie.storage.KeptVersion> = emptyList()): List<ImageEntry> {
     val selected = state.status?.current
     return summaries(state).filter { it.imageRef != null }.groupBy { it.imageRef!! }.map { (ref, users) ->
-        // Only the selected container's status carries a signature; show it for the image that container uses.
+        // The selected container's status is the freshest; the records droidc keeps answer for the others.
+        val kept = records.filter { it.deployment.imageRef == ref }
         val mine = selected?.takeIf { s -> s.imageRef == ref && users.any { it.name == state.container } }
-        val unsigned = mine != null && (mine.insecure || mine.signature?.verified == false)
+            ?: kept.firstOrNull { it.current }?.deployment
+        // One unchecked copy is enough to say so.
+        val unsigned = listOfNotNull(mine).plus(kept.filter { it.current }.map { it.deployment })
+            .any { it.insecure || it.signature?.verified == false }
         val signature = when {
             mine == null -> null
             unsigned -> "Unsigned"
             mine.signature?.verified == true -> signer(mine.signature.subject)?.let { "Signed by $it" } ?: "Signed"
             else -> null
         }
-        ImageEntry(ref, imageTitle(ref), users.map { it.name }, signature, unsigned)
+        ImageEntry(ref, imageTitle(ref), users.map { it.name }, signature, unsigned,
+            kept.distinctBy { it.deployment.manifestDigest }.filter { it.current }.maxOfOrNull { it.bytes } ?: 0, kept)
     }
 }
 
@@ -80,12 +97,19 @@ fun ImagesScreen(
     onPublishers: () -> Unit = {},
     onOpenImage: (ref: String) -> Unit = {},
     /** Downloads an image no container uses yet. Offered only when the engine can ([ServiceState.canPull]). */
-    onDownload: (ref: String) -> Unit = {},
+    onDownload: (ref: String, waitForWifi: Boolean) -> Unit = { _, _ -> },
+    records: List<io.github.keplersj.selkie.storage.KeptVersion> = emptyList(),
+    /** What cleaning up frees now; null when it can't be told. */
+    toFree: Long? = null,
+    publishers: String? = null,
+    device: DeviceClass = deviceClassOf(androidx.compose.ui.platform.LocalConfiguration.current),
+    variants: List<TunedVariant> = ImageCatalog.tuned,
+    metered: Boolean = false,
+    sizes: Map<String, Long> = emptyMap(),
 ) {
-    val entries = imageEntries(state)
+    val entries = imageEntries(state, records)
     val waiting = io.github.keplersj.selkie.engine.Pulled.waiting(state.pulled, entries.map { it.ref })
     var asking by remember { mutableStateOf(false) }
-    var address by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf(false) }
     var cleaning by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
@@ -98,6 +122,10 @@ fun ImagesScreen(
         Column(Modifier.widthIn(max = 840.dp).fillMaxWidth().align(Alignment.CenterHorizontally),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SectionHeader("Images", "Downloaded once, shared by every container that uses it", rail)
+            if (state.canPull) FilledTonalButton(onClick = { asking = true }, enabled = !busy) {
+                Icon(SelkieIcons.Download, contentDescription = null, Modifier.size(18.dp))
+                Text("Download image", Modifier.padding(start = 8.dp))
+            }
             if (entries.isEmpty()) SelkieCard(Modifier.fillMaxWidth(), tone = CardTone.Outlined) {
                 Text("No images yet", style = MaterialTheme.typography.titleMedium)
                 MutedText("A container's image shows here once it is installed. Make one from the Containers section.")
@@ -117,22 +145,19 @@ fun ImagesScreen(
             SectionTitle("Store", Modifier.padding(top = 12.dp))
             Group {
                 GroupItem("Trusted publishers",
-                    supporting = "Who Selkie accepts image signatures from",
+                    supporting = publishers ?: "Who Selkie accepts image signatures from",
                     leading = { Icon(SelkieIcons.Shield, contentDescription = null) },
                     trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
                     onClick = onPublishers)
-                if (state.canPull) GroupItem("Download an image",
-                    supporting = "Have it ready before you make a container from it",
-                    leading = { Icon(SelkieIcons.Download, contentDescription = null) },
-                    trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
-                    onClick = if (busy) null else ({ asking = true }))
                 GroupItem("Free up space",
-                    supporting = result ?: if (waiting.isEmpty()) "Removes downloaded layers no container uses"
+                    supporting = result ?: if (toFree == 0L) "Nothing to remove: a container uses every layer"
+                        else if (toFree != null) "Removes ${formatBytes(toFree)} no container uses"
+                        else if (waiting.isEmpty()) "Removes downloaded layers no container uses"
                         else "Removes downloaded layers and images no container uses",
                     leading = { Icon(SelkieIcons.Storage, contentDescription = null) },
                     trailing = {
                         if (cleaning) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
-                        else TextButton(onClick = { confirm = true }, enabled = !busy) { Text("Clean up…") }
+                        else TextButton(onClick = { confirm = true }, enabled = !busy && toFree != 0L) { Text("Clean up…") }
                     })
             }
         }
@@ -155,24 +180,37 @@ fun ImagesScreen(
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
     )
 
-    if (asking) AlertDialog(
-        onDismissRequest = { asking = false },
-        icon = { Icon(SelkieIcons.Download, contentDescription = null) },
-        title = { Text("Download an image") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                androidx.compose.material3.OutlinedTextField(address, { address = it.trim() }, singleLine = true,
-                    label = { Text("Image address") }, placeholder = { Text("ghcr.io/owner/image:tag") },
-                    modifier = Modifier.fillMaxWidth())
-                MutedText("Selkie downloads it and checks its signature. Only images from a trusted publisher can be " +
-                    "downloaded ahead; an unsigned one is asked about when you make a container from it.")
+    if (asking) DownloadImageDialog(device, variants, sizes, metered, onDismiss = { asking = false },
+        onDownload = { ref, wait -> asking = false; onDownload(ref, wait) })
+}
+
+/** Choosing an image to have ready (canvas: Phone-Catalog): the same picker as a new container's. */
+@Composable
+private fun DownloadImageDialog(device: DeviceClass, variants: List<TunedVariant>, sizes: Map<String, Long>, metered: Boolean,
+                                onDismiss: () -> Unit, onDownload: (String, Boolean) -> Unit) {
+    var selection by remember { mutableStateOf<ImageSelection>(ImageCatalog.defaultSelection(device, variants)) }
+    var custom by remember { mutableStateOf("") }
+    var wait by remember { mutableStateOf(true) }
+    val chosen = ImageCatalog.resolve(selection, custom, variants)
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        androidx.compose.material3.Surface(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(16.dp), shape = MaterialTheme.shapes.extraLarge) {
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Download image", style = MaterialTheme.typography.headlineSmall)
+                MutedText("Have it ready before you make a container from it. Only images from a trusted publisher can be " +
+                    "downloaded ahead; an unsigned one is asked about when you make a container.")
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ImagePicker(selection, { selection = it }, custom, { custom = it }, device = device, variants = variants, sizes = sizes)
+                    if (metered && chosen != null) MobileDataCard(sizes[chosen.ref], wait) { wait = it }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                    TextButton(onClick = onDismiss) { Text("Cancel") }
+                    FilledTonalButton(onClick = { chosen?.let { onDownload(it.ref, metered && wait) } },
+                        enabled = chosen != null && chosen.signed && downloadable(chosen.ref)) { Text("Download") }
+                }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = { asking = false; onDownload(address) }, enabled = downloadable(address)) { Text("Download") }
-        },
-        dismissButton = { TextButton(onClick = { asking = false }) { Text("Cancel") } },
-    )
+        }
+    }
 }
 
 /** Whether [address] names an image well enough to try: a registry or owner, and a name. */
@@ -189,20 +227,23 @@ internal fun downloadedText(p: io.github.keplersj.selkie.engine.Pulled): String 
 private fun ImageCard(e: ImageEntry, enabled: Boolean, onNewContainer: () -> Unit, onOpen: () -> Unit) {
     SelkieCard(Modifier.fillMaxWidth()) {
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            ContainerMark(e.title, size = 48.dp)
+            ImageBadge(e.title, size = 48.dp)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(e.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(e.ref, style = MonoStyle, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
-        Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        androidx.compose.foundation.layout.FlowRow(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
             e.signature?.let {
                 StatusChip(it, tone = if (e.unsigned) ChipTone.Bad else ChipTone.Ok,
                     icon = if (e.unsigned) SelkieIcons.Warn else SelkieIcons.Shield)
             }
+            if (e.bytes > 0) StatusChip("${formatBytes(e.bytes)} downloaded")
             StatusChip("Used by ${e.usedBy.joinToString(", ")}")
         }
+        versionsText(e.versions)?.let { MutedText(it, Modifier.padding(top = 8.dp)) }
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
             TextButton(onClick = onOpen, modifier = Modifier.semantics { contentDescription = "Details of ${e.title}" }) { Text("Details") }
             FilledTonalButton(onClick = onNewContainer, enabled = enabled,

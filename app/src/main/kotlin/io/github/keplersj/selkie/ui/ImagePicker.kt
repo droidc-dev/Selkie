@@ -20,16 +20,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,9 +69,10 @@ fun deviceClassForWidth(widthDp: Int): DeviceClass = when {
 }
 
 /**
- * The image picker: droidc-tuned Pinniped OS variants, the featured distros that run on this device's [arch], other
- * bootc images Selkie knows, and any other address. The
- * cards are one radio group, so TalkBack reads each as "radio button, selected/not selected, n of m".
+ * The image picker: the image Selkie recommends for this device, the others that work here, and a closed "More
+ * images" with the ones that aren't ready, the featured distros that run on this device's [arch], other bootc
+ * images Selkie knows, and any other address. The cards of a group are one radio group, so TalkBack reads each as
+ * "radio button, selected/not selected, n of m".
  */
 @Composable
 fun ImagePicker(
@@ -80,18 +84,24 @@ fun ImagePicker(
     device: DeviceClass = currentDeviceClass(),
     variants: List<TunedVariant> = ImageCatalog.tuned,
     arch: String? = Arch.of(Build.SUPPORTED_ABIS.toList()),
+    /** Download sizes by address, as the registries say; an image not in it shows none. */
+    sizes: Map<String, Long> = emptyMap(),
+    /** How many cards sit side by side, where the picker shares the width with something else. */
+    columns: Int? = null,
+    /** Whether "More images" starts open; it always does when the choice is in there. */
+    all: Boolean = false,
+    onMore: () -> Unit = {},
 ) {
-    val cols = ImageCatalog.columns(device)
+    val cols = columns ?: ImageCatalog.columns(device)
+    val groups = ImageCatalog.groups(device, variants)
+    val tuned = selection as? ImageSelection.Tuned
+    val inMore = tuned == null || groups.notReady.any { it.name == tuned.name }
+    var opened by rememberSaveable { mutableStateOf(all || inMore) }
+    val open = opened || inMore
+    LaunchedEffect(open) { if (open) onMore() }
+
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            SectionTitle("droidc-tuned", Modifier.padding(end = 8.dp))
-            Spacer(Modifier.weight(1f))
-            Text("Pinniped OS, built for Selkie", style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        val ordered = ImageCatalog.orderedFor(device, variants)
-        val tuned = selection as? ImageSelection.Tuned
-        val selectedVariant = ordered.firstOrNull { it.name == tuned?.name }
+        val selectedVariant = variants.firstOrNull { it.name == tuned?.name }
         val unavailable = tuned != null && selectedVariant?.availableRef(tuned.ref) == null
         if (unavailable) {
             val tag = tuned.ref?.substringAfterLast(':')
@@ -100,80 +110,133 @@ fun ImagePicker(
                 else "Choose another image."
             MutedText("$label is unavailable in this catalog. $action")
         }
-        Grid(cols, ordered) { v ->
+        val card: @Composable (TunedVariant) -> Unit = { v ->
             val selected = tuned?.name == v.name
+            val recommended = v == groups.recommended
             PickerCard(
                 title = v.name, subtitle = v.summary, mono = false, selected = selected, enabled = v.ready,
+                size = v.ref?.takeIf { v.ready }?.let { sizes[it] },
                 onClick = { if (!selected || unavailable || tuned.ref == null) onSelect(ImageSelection.Tuned(v.name, v.ref)) },
                 chips = {
                     if (device in v.fits) StatusChip("Fits this device", tone = ChipTone.Ok)
                     StatusChip(v.forText)
-                    if (!v.ready) PlannedChip("Coming later")
-                    else if (!v.signed) StatusChip("Unsigned", tone = ChipTone.Bad)
+                    when {
+                        v.ref == null -> PlannedChip("Coming later")
+                        !v.starts -> StatusChip("Doesn't start here yet", tone = ChipTone.Bad)
+                        !v.signed -> StatusChip("Unsigned", tone = ChipTone.Bad)
+                        else -> {
+                            StatusChip("Signed", icon = SelkieIcons.Shield)
+                            if (recommended) StatusChip("Starts on this kind of device", icon = SelkieIcons.Check)
+                        }
+                    }
                 },
             )
             if (selected && !unavailable) {
                 val existingTag = tuned.ref?.substringAfterLast(':')
                 val choices = (v.tagChoices + listOfNotNull(existingTag)).distinct()
-                if (choices.size > 1) {
-                    ImageTagPicker(choices, existingTag) { tag ->
-                        v.refForTag(tag)?.let { onSelect(ImageSelection.Tuned(v.name, it)) }
-                    }
+                if (choices.size > 1) ImageTagPicker(choices, existingTag) { tag ->
+                    v.refForTag(tag)?.let { onSelect(ImageSelection.Tuned(v.name, it)) }
                 }
             }
+        }
+
+        groups.recommended?.let { rec ->
+            PickerHeading("Recommended for this ${deviceNoun(device)}", "Pinniped OS, built for Selkie")
+            Grid(1, listOf(rec)) { card(it) }
+        }
+        MutedText(ImageCatalog.recommendation(device, variants), Modifier.padding(horizontal = 4.dp))
+        if (groups.also.isNotEmpty()) {
+            SectionTitle("Also works here", Modifier.padding(top = 8.dp))
+            Grid(cols, groups.also) { card(it) }
         }
 
         val featured = ImageCatalog.featuredFor(device, arch)
-        if (featured.isNotEmpty()) {
-            Row(
-                Modifier.fillMaxWidth().padding(top = 8.dp, start = 4.dp, end = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                SectionTitle("Featured distros", Modifier.padding(end = 8.dp))
-                Spacer(Modifier.weight(1f))
-                Text("Pocketblue and TunaOS", style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (!open) Group {
+            GroupItem("More images",
+                supporting = listOfNotNull(
+                    groups.notReady.takeIf { it.isNotEmpty() }
+                        ?.let { "Not ready yet: " + ImageCatalog.shortNames(it.map(TunedVariant::name)) },
+                    if (featured.isEmpty()) null else "Pocketblue and TunaOS",
+                    ImageCatalog.known.joinToString { it.title }, "or any address").joinToString(" · "),
+                leading = { Icon(SelkieIcons.Images, contentDescription = null) },
+                trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
+                onClick = { opened = true }, onClickLabel = "Show more images")
+        } else {
+            if (groups.notReady.isNotEmpty()) {
+                PickerHeading("Pinniped OS, not ready yet", "Can't be chosen")
+                Grid(cols, groups.notReady) { card(it) }
             }
-            Grid(cols, featured) { k -> KnownCard(k, selection, onSelect, fits = device in k.fits) }
+            if (featured.isNotEmpty()) {
+                PickerHeading("Featured distros", "Pocketblue and TunaOS")
+                Grid(cols, featured) { k -> KnownCard(k, selection, onSelect, fits = device in k.fits, size = sizes[k.ref]) }
+            }
+
+            SectionTitle("Other bootc images", Modifier.padding(top = 8.dp))
+            Grid(cols, ImageCatalog.known) { k -> KnownCard(k, selection, onSelect, fits = false, size = sizes[k.ref]) }
+
+            SectionTitle("Any other image", Modifier.padding(top = 8.dp))
+            AnyImage(selection, onSelect, customRef, onCustomRef)
         }
+    }
+}
 
-        SectionTitle("Other bootc images", Modifier.padding(top = 8.dp))
-        Grid(cols, ImageCatalog.known) { k -> KnownCard(k, selection, onSelect, fits = false) }
+/** "phone", for "Recommended for this phone". */
+internal fun deviceNoun(d: DeviceClass): String = when (d) {
+    DeviceClass.Phone -> "phone"
+    DeviceClass.Foldable -> "foldable"
+    DeviceClass.Tablet -> "tablet"
+    DeviceClass.Desktop -> "window"
+    DeviceClass.Xr -> "headset"
+    DeviceClass.Tv -> "TV"
+    DeviceClass.Car -> "car"
+    DeviceClass.Watch -> "watch"
+}
 
-        SectionTitle("Any other image", Modifier.padding(top = 8.dp))
-        val customSelected = selection == ImageSelection.Custom
-        Column {
-            OutlinedTextField(
-                value = customRef,
-                onValueChange = { onCustomRef(it); if (it.isNotBlank()) onSelect(ImageSelection.Custom) },
-                modifier = Modifier.fillMaxWidth().onFocusChanged {
-                    if (it.isFocused && customRef.isNotBlank()) onSelect(ImageSelection.Custom)
-                },
-                label = { Text("Container image address") },
-                placeholder = { Text("registry.example/name:tag", style = MonoStyle) },
-                textStyle = MonoStyle.copy(fontSize = MaterialTheme.typography.bodyLarge.fontSize),
-                singleLine = true,
-                shape = MaterialTheme.shapes.small,
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false,
-                    keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
-                supportingText = {
-                    Text(if (customSelected) "Selected. Its signature is checked before anything is downloaded."
-                        else "Any bootc image. Its signature is checked before anything is downloaded.")
-                },
-            )
-            // A watch has no keyboard worth the name: its New container screen can wait for an address from here.
-            val address = WatchImages.address(customRef)
-            if (WatchLink.SUPPORTED && address != null) {
-                val ctx = LocalContext.current
-                var sent by remember(address) { mutableStateOf<String?>(null) }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = {
-                        WatchLink.sendImage(ctx, address) { n ->
-                            sent = if (n == 0) "No watch in reach." else "Sent. The watch takes it while its Send from phone screen is open."
-                        }
-                    }) { Text("Send to watch") }
-                    sent?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                }
+/** The note goes under the title where both don't fit on one line, as on a phone. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PickerHeading(title: String, note: String) {
+    FlowRow(Modifier.fillMaxWidth().padding(top = 8.dp, start = 4.dp, end = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
+        SectionTitle(title, Modifier.padding(end = 8.dp))
+        Text(note, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun AnyImage(selection: ImageSelection, onSelect: (ImageSelection) -> Unit, customRef: String, onCustomRef: (String) -> Unit) {
+    val customSelected = selection == ImageSelection.Custom
+    Column {
+        OutlinedTextField(
+            value = customRef,
+            onValueChange = { onCustomRef(it); if (it.isNotBlank()) onSelect(ImageSelection.Custom) },
+            modifier = Modifier.fillMaxWidth().onFocusChanged {
+                if (it.isFocused && customRef.isNotBlank()) onSelect(ImageSelection.Custom)
+            },
+            label = { Text("Container image address") },
+            placeholder = { Text("registry.example/name:tag", style = MonoStyle) },
+            textStyle = MonoStyle.copy(fontSize = MaterialTheme.typography.bodyLarge.fontSize),
+            singleLine = true,
+            shape = MaterialTheme.shapes.small,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false,
+                keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
+            supportingText = {
+                Text(if (customSelected) "Selected. Its signature is checked before anything is downloaded."
+                    else "Any bootc image. Its signature is checked before anything is downloaded.")
+            },
+        )
+        // A watch has no keyboard worth the name: its New container screen can wait for an address from here.
+        val address = WatchImages.address(customRef)
+        if (WatchLink.SUPPORTED && address != null) {
+            val ctx = LocalContext.current
+            var sent by remember(address) { mutableStateOf<String?>(null) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = {
+                    WatchLink.sendImage(ctx, address) { n ->
+                        sent = if (n == 0) "No watch in reach." else "Sent. The watch takes it while its Send from phone screen is open."
+                    }
+                }) { Text("Send to watch") }
+                sent?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
         }
     }
@@ -200,13 +263,14 @@ private fun ImageTagPicker(tags: List<String>, selectedTag: String?, onSelect: (
 }
 
 @Composable
-private fun KnownCard(k: KnownImage, selection: ImageSelection, onSelect: (ImageSelection) -> Unit, fits: Boolean) {
+private fun KnownCard(k: KnownImage, selection: ImageSelection, onSelect: (ImageSelection) -> Unit, fits: Boolean, size: Long?) {
     PickerCard(
         title = k.title, subtitle = k.ref, mono = true, selected = selection == ImageSelection.Known(k.id),
-        enabled = true, onClick = { onSelect(ImageSelection.Known(k.id)) },
+        enabled = true, size = size, badge = k.title, onClick = { onSelect(ImageSelection.Known(k.id)) },
         chips = {
             if (fits) StatusChip("Fits this device", tone = ChipTone.Ok)
             for (c in k.chips) StatusChip(c, tone = if (c == "Unsigned") ChipTone.Bad else ChipTone.Neutral)
+            k.madeFor?.let { StatusChip("Made for $it") }
         },
     )
 }
@@ -227,7 +291,7 @@ private fun <T> Grid(cols: Int, items: List<T>, cell: @Composable (T) -> Unit) {
 @Composable
 private fun PickerCard(
     title: String, subtitle: String, mono: Boolean, selected: Boolean, enabled: Boolean,
-    onClick: () -> Unit, chips: @Composable () -> Unit,
+    onClick: () -> Unit, chips: @Composable () -> Unit, size: Long? = null, badge: String = title,
 ) {
     val shape = RoundedCornerShape(20.dp)
     SelkieCard(
@@ -241,7 +305,9 @@ private fun PickerCard(
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleMedium)
                 MutedText(subtitle, style = if (mono) MonoStyle else MaterialTheme.typography.bodyMedium)
+                if (size != null) MutedText("${formatBytes(size)} to download")
             }
+            ImageBadge(badge, size = 48.dp)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { chips() }
     }

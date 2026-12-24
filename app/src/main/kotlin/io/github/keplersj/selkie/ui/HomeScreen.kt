@@ -74,6 +74,8 @@ data class ContainerSummary(
     val desktop: Boolean,
     /** Its image was installed without a signature check. */
     val insecure: Boolean = false,
+    /** Its registry has another version of the image than this one. */
+    val update: Boolean = false,
 ) {
     val running: Boolean get() = terminals > 0 || desktop
 }
@@ -89,6 +91,8 @@ fun summaries(state: ServiceState): List<ContainerSummary> = state.containers.ma
         terminals = state.sessions.count { it.container == c.name && it.running },
         desktop = state.desktopContainer == c.name &&
             (state.desktop is DesktopState.Running || state.desktop is DesktopState.Starting),
+        update = (c.current?.id?.ifEmpty { null } ?: state.status?.current?.manifestDigest?.takeIf { selected })
+            .let { state.news[ref]?.differsFrom(it) == true },
         insecure = if (selected && state.status?.current != null) state.status.current.insecure
             else state.trustLoaded && state.trustMembers.any { it.name == c.name && it.trusted == false },
     )
@@ -157,7 +161,11 @@ fun HomeScreen(
     pinned: (String) -> Int = { 0 },
     /** Each new value puts the cursor in the list's search (Ctrl+F). */
     searchRequest: Int = 0,
+    onCheckUpdates: () -> Unit = {},
+    backgroundChecks: Boolean = true,
+    onBackgroundChecks: (Boolean) -> Unit = {},
 ) {
+    var checksOn by remember { mutableStateOf(backgroundChecks) }
     var detail by rememberSaveable { mutableStateOf(initialDetail) }
     LaunchedEffect(openDetail) { if (openDetail > 0) detail = true }
     var tab by rememberSaveable { mutableStateOf(initialTab) }
@@ -189,6 +197,8 @@ fun HomeScreen(
         onRemove = { removing = state.container }, onRootMode = onRootMode, onRefresh = onRefresh,
         onOpenApp = onOpenApp, onStorage = onStorage, onAndroidState = onAndroidState, onLogs = onLogs, onAccess = onAccess,
         onStop = { stopping = state.container }, onBackup = onBackup,
+        onCheck = onCheckUpdates, onUpdatesTab = { tab = ContainerTab.Updates },
+        backgroundChecks = checksOn, onBackgroundChecks = { checksOn = it; onBackgroundChecks(it) },
         onBrowse = onBrowse?.let { browse -> { browse(state.container) } },
         use = androidx.compose.runtime.produceState<io.github.keplersj.selkie.storage.ContainerUse?>(null, state.container, state.status, detail) {
             value = use(state.container)
@@ -283,6 +293,10 @@ private class DetailActions(
     /** Whether Android's apps are listed in the selected container's app grid. */
     val androidApps: Boolean = false,
     val onAndroidApps: (Boolean) -> Unit = {},
+    val onCheck: () -> Unit = {},
+    val onUpdatesTab: () -> Unit = {},
+    val backgroundChecks: Boolean = true,
+    val onBackgroundChecks: (Boolean) -> Unit = {},
 )
 
 /** The desktop belongs to another container. Selkie runs one desktop at a time. */
@@ -416,6 +430,7 @@ private fun ContainerCard(
         val chips = buildList {
             if (c.desktop) add(Triple(graphical?.name ?: "Desktop", SelkieIcons.Desktop, ChipTone.Neutral))
             if (c.terminals > 0) add(Triple(plural(c.terminals, "terminal"), SelkieIcons.Terminal, ChipTone.Neutral))
+            if (c.update) add(Triple("Update available", SelkieIcons.Upgrade, ChipTone.Secondary))
             if (c.insecure) add(Triple("Unsigned image", SelkieIcons.Warn, ChipTone.Bad))
         }
         if (chips.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -654,6 +669,11 @@ private fun Overview(state: ServiceState, a: DetailActions, wide: Boolean) {
             onClick = a.onOpenTerminal)
     }
 
+    if (summaries(state).any { it.name == state.container && it.update }) Group {
+        GroupItem("Update available", supporting = "A newer ${imageTitle(cur.imageRef)} was published",
+            leading = { Icon(SelkieIcons.Upgrade, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+            trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) }, onClick = a.onUpdatesTab)
+    }
     val status: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SectionTitle("Status")
@@ -785,6 +805,15 @@ private fun Updates(state: ServiceState, a: DetailActions) {
     val clipboard = LocalClipboardManager.current
     var confirmRollback by remember { mutableStateOf(false) }
     val busy = state.operation is Operation.Running
+    val news = cur?.let { state.news[it.imageRef] }
+
+    if (cur != null && news?.differsFrom(cur.manifestDigest) == true) SelkieCard(Modifier.fillMaxWidth(), tone = CardTone.Selected) {
+        Text("Update available", style = MaterialTheme.typography.titleLarge)
+        Text("${imageTitle(cur.imageRef)} published a newer version" + (shortDate(news.published.created)?.let { " on $it" } ?: "") +
+            ". Your files and settings are kept. If something breaks you can go back to the version you have now.")
+        if (news.published.bytes > 0) MutedText("At most ${formatBytes(news.published.bytes)} to download. Parts you already have are skipped.")
+        Button(onClick = a.onUpgrade, Modifier.fillMaxWidth().heightIn(min = 56.dp), enabled = !busy) { Text("Update") }
+    }
 
     SectionTitle("Versions on this device")
     Group {
@@ -807,10 +836,28 @@ private fun Updates(state: ServiceState, a: DetailActions) {
     Group {
         if (cur != null) {
             DetailItem("Follows", cur.imageRef, mono = true)
-            GroupItem("Update",
-                supporting = "Get the newest version of this image. Your files are kept, and you can go back.",
+            GroupItem("Check for updates",
+                supporting = when {
+                    state.checkingUpdates -> "Asking the registry…"
+                    '@' in cur.imageRef -> "This image is pinned to one version, so it never changes"
+                    news == null -> "Not checked yet"
+                    else -> (if (news.differsFrom(cur.manifestDigest)) "" else "You have the newest version · ") +
+                        "last checked ${whenText(news.checkedAt).replaceFirstChar { it.lowercase() }}"
+                },
                 leading = { Icon(SelkieIcons.Upgrade, contentDescription = null) },
-                trailing = { FilledTonalButton(onClick = a.onUpgrade, enabled = !busy) { Text("Update") } })
+                trailing = {
+                    if (state.checkingUpdates) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
+                    else TextButton(onClick = a.onCheck, enabled = '@' !in cur.imageRef) { Text("Check now") }
+                })
+            GroupItem("Check every day",
+                supporting = "For every container, on Wi-Fi. Selkie tells you, and never updates by itself.",
+                leading = { Icon(SelkieIcons.Bell, contentDescription = null) },
+                trailing = { Switch(checked = a.backgroundChecks, onCheckedChange = a.onBackgroundChecks) })
+            // Works without a check too: a registry that couldn't be asked, or an engine that knows better.
+            if (news?.differsFrom(cur.manifestDigest) != true) GroupItem("Update anyway",
+                supporting = "Asks the registry again and installs what it has. Your files are kept, and you can go back.",
+                leading = { Icon(SelkieIcons.Download, contentDescription = null) },
+                trailing = { TextButton(onClick = a.onUpgrade, enabled = !busy) { Text("Update") } })
             if (cur.insecure) GroupItem("Updates aren't checked",
                 supporting = "This image was installed without a signature check, so Selkie can't tell who made an update to it.",
                 leading = { Icon(SelkieIcons.Warn, contentDescription = null, tint = MaterialTheme.colorScheme.error) })

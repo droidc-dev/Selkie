@@ -1,0 +1,51 @@
+package io.github.keplersj.selkie.service
+
+import io.github.keplersj.selkie.engine.DroidcError
+import io.github.keplersj.selkie.engine.ErrorKind
+import io.github.keplersj.selkie.engine.Published
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ImageNewsTest {
+    private val digest = "sha256:" + "ab".repeat(32)
+    private val news = ImageNews(Published(digest, 1_200, "2026-11-24T08:00:00Z"), 99)
+
+    @Test fun a_version_is_compared_in_full_or_by_droidcs_short_id() {
+        assertFalse(news.differsFrom(digest))
+        assertFalse(news.differsFrom("ab".repeat(8)))
+        assertTrue(news.differsFrom("cd".repeat(8)))
+        // Nothing to compare with is not an update.
+        for (none in listOf(null, "", "ab")) assertFalse(news.differsFrom(none))
+    }
+
+    @Test fun kept_answers_survive_and_damaged_ones_are_dropped() {
+        val m = mapOf("ghcr.io/a/b:c" to news, "quay.io/d/e:f" to news.copy(published = news.published.copy(created = null)))
+        assertEquals(m, ImageNews.decode(ImageNews.encode(m)))
+        assertEquals(emptyMap<String, ImageNews>(), ImageNews.decode("ghcr.io/a/b:c\tx\ty"))
+    }
+
+    @Test fun each_new_version_is_told_once() {
+        val here = listOf(Triple("default", "a", "cd".repeat(8)), Triple("dev", "a", "ab".repeat(8)), Triple("lab", "b", "cd".repeat(8)))
+        assertEquals(listOf("default"), ImageNews.fresh(here, mapOf("a" to news)))
+        assertEquals(emptyList<String>(), ImageNews.fresh(here, mapOf("a" to news), told = setOf(digest)))
+        assertEquals(here, ImageNews.decodeInstalled(ImageNews.encodeInstalled(here)))
+    }
+
+    @Test fun history_keeps_the_newest_and_no_line_breaks() {
+        var l = emptyList<HistoryEntry>()
+        for (i in 1..30) l = History.add(l, HistoryEntry(i.toLong(), "a\tb\n$i", "", true))
+        assertEquals(History.MAX, l.size)
+        assertEquals("a b 30", l.first().title)
+        assertEquals(l, History.decode(History.encode(l)))
+    }
+
+    @Test fun history_says_what_failed() {
+        val f = Operation.Failed(OpKind.SWITCH, "x/y", false, DroidcError(ErrorKind.SIGNATURE, "long technical text"), "", "lab", creating = true)
+        assertEquals(HistoryEntry(5, "Couldn't create lab", "the signature check failed", false), History.of(f, 5))
+        assertNull(History.of(Operation.Cancelled(OpKind.SWITCH), 5))
+        assertEquals("Android closed default", History.of(Closed("default", 3, desktop = true), 5).title)
+    }
+}

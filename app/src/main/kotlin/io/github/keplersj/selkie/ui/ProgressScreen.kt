@@ -27,7 +27,7 @@ internal enum class InstallStep(val title: String) {
     companion object {
         /** droidc's phases: resolve, verify, download, unpack, etc-merge, deploy, gc (and ownership in root mode). */
         fun of(phase: String): InstallStep = when (phase) {
-            "starting", "resolve", "verify" -> Signature
+            "starting", "resolve", "verify", Operation.WAITING -> Signature
             "download" -> Download
             "unpack" -> Unpack
             else -> Activate
@@ -90,6 +90,16 @@ fun ProgressScreen(
     unsignedLowers: List<String>? = null,
     /** `droidc gc`; reports an error message, or null. */
     onCleanUp: ((done: (String?) -> Unit) -> Unit)? = null,
+    /** Leaves this screen while the work goes on; it is then under Activity. */
+    onHide: (() -> Unit)? = null,
+    /** Stops waiting for Wi-Fi. */
+    onDownloadAnyway: () -> Unit = {},
+    /** What the engine wrote so far, for Show log. */
+    log: () -> String = { "" },
+    /** How long the current step has run and what came in that time; null reads the clock. */
+    pace: Pair<Long, Long>? = null,
+    /** What the image needs to download, where a registry said. */
+    needs: Long? = null,
 ) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(
@@ -98,8 +108,8 @@ fun ProgressScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             when (op) {
-                is Operation.Running -> Running(op, creating, onCancel)
-                is Operation.Failed -> Failed(op, free, creating, onRetry, onRetryInsecure, onDismiss, onChooseImage, onCleanUp, unsignedLowers)
+                is Operation.Running -> Running(op, creating, onCancel, onHide, onDownloadAnyway, log, pace)
+                is Operation.Failed -> Failed(op, free, creating, onRetry, onRetryInsecure, onDismiss, onChooseImage, onCleanUp, unsignedLowers, needs)
                 is Operation.Done -> Finished(
                     title = when (op.kind) {
                         OpKind.SWITCH -> if (creating) "${op.container} is ready" else "${op.container} has its new image"
@@ -138,14 +148,21 @@ private fun Header(title: String, supporting: String?) {
 }
 
 @Composable
-private fun Running(op: Operation.Running, creating: Boolean, onCancel: () -> Unit) {
+private fun Running(op: Operation.Running, creating: Boolean, onCancel: () -> Unit, onHide: (() -> Unit)?,
+                    onDownloadAnyway: () -> Unit, log: () -> String, pace: Pair<Long, Long>?) {
+    var showLog by rememberSaveable { mutableStateOf(false) }
+    val waiting = op.phase == Operation.WAITING
+    // Measured from when this step was first seen, so a download that resumed isn't thought to be fast.
+    val began = remember(op.phase, op.total) { android.os.SystemClock.elapsedRealtime() to op.current }
+    val (elapsed, came) = pace ?: (android.os.SystemClock.elapsedRealtime() - began.first to op.current - began.second)
     var confirmCancel by remember { mutableStateOf(false) }
     val step = InstallStep.of(op.phase)
     val total = op.total?.takeIf { it > 0 }
     val fraction = total?.let { (op.current.toFloat() / it).coerceIn(0f, 1f) }
 
     Header(runningTitle(op.kind, op.container, creating),
-        if (op.kind.stepped) "Step ${step.ordinal + 1} of ${InstallStep.entries.size} · ${step.title}" else op.message)
+        if (waiting) "Waiting for Wi-Fi"
+        else if (op.kind.stepped) "Step ${step.ordinal + 1} of ${InstallStep.entries.size} · ${step.title}" else op.message)
 
     SelkieCard(Modifier.fillMaxWidth()) {
         if (fraction != null) {
@@ -154,11 +171,16 @@ private fun Running(op: Operation.Running, creating: Boolean, onCancel: () -> Un
                 MutedText(amount(op.current, total, op.unit), Modifier.padding(bottom = 6.dp))
             }
             LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth().height(8.dp))
+            if (op.phase == "download") timeLeft(elapsed, came, total - op.current)?.let { MutedText(it) }
         } else {
             if (op.current > 0) Text(amount(op.current, null, op.unit), style = MaterialTheme.typography.titleLarge)
             LinearProgressIndicator(Modifier.fillMaxWidth().height(8.dp))
         }
         op.ref?.let { Text(it, style = MonoStyle, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        if (waiting) {
+            MutedText("Nothing is downloaded on mobile data. It starts by itself when this device is on Wi-Fi.")
+            OutlinedButton(onClick = onDownloadAnyway) { Text("Download anyway") }
+        }
     }
 
     if (op.kind.stepped) Group {
@@ -172,9 +194,15 @@ private fun Running(op: Operation.Running, creating: Boolean, onCancel: () -> Un
         }
     }
 
-    MutedText("You can leave this screen or lock the device. Progress stays in the notification.")
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+    MutedText("You can leave this screen or lock the device. Progress stays in the notification and under Activity.")
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+        TextButton(onClick = { showLog = !showLog }) { Text(if (showLog) "Hide log" else "Show log") }
         OutlinedButton(onClick = { confirmCancel = true }) { Text("Cancel…") }
+        if (onHide != null) Button(onClick = onHide) { Text("Hide") }
+    }
+    if (showLog) SelkieCard(Modifier.fillMaxWidth(), tone = CardTone.Low) {
+        // Read again whenever progress moves, which is what redraws this.
+        Text(log().takeLast(4000).ifBlank { "Nothing in the log yet." }, style = MonoStyle)
     }
 
     if (confirmCancel) AlertDialog(
@@ -200,7 +228,8 @@ private fun StepItem(s: InstallStep, state: StepState, op: Operation.Running) {
         }
         InstallStep.Download -> (if (state == StepState.Done) "Downloaded" else "Downloading layers") to
             "Resumes if the connection drops"
-        InstallStep.Unpack -> (if (state == StepState.Done) "Unpacked" else s.title) to null
+        InstallStep.Unpack -> (if (state == StepState.Done) "Unpacked" else s.title) to
+            (if (state == StepState.Now && op.unit != null && op.unit != "bytes") amount(op.current, op.total, op.unit) else null)
         InstallStep.Activate -> s.title to "Keeps your files, then switches in one step"
     }
     GroupItem(
@@ -248,6 +277,7 @@ private fun Failed(
     onChooseImage: ((Operation.Failed) -> Unit)?,
     onCleanUp: ((done: (String?) -> Unit) -> Unit)?,
     unsignedLowers: List<String>?,
+    needs: Long?,
 ) {
     val e = op.error
     val ctx = LocalContext.current
@@ -264,7 +294,8 @@ private fun Failed(
         ErrorKind.NETWORK -> "The download stopped" to
             "Selkie lost the connection. What was downloaded is kept, so trying again picks up from there."
         ErrorKind.STORAGE -> "Not enough space" to
-            "This device has ${formatBytes(free)} free, and unpacking needs more. Nothing in the container was changed."
+            "This device has ${formatBytes(free)} free. " + (if (needs != null) "The image is a ${formatBytes(needs)} download " +
+                "and takes more than that unpacked. " else "Unpacking needs more. ") + "Nothing in the container was changed."
         ErrorKind.NOT_FOUND -> "Selkie couldn't find this image" to
             "Check the address and tag. Nothing was changed."
         ErrorKind.LOCKED -> "Something else is changing this container" to

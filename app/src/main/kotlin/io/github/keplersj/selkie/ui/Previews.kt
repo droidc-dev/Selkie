@@ -314,36 +314,44 @@ private val unsignedVariants = ImageCatalog.tuned.map { it.copy(signed = false) 
 @PhonePreviews @TabletPreview
 @Composable
 fun NewContainerPreview() = PreviewFrame {
-    NewContainerScreen(existing = listOf("default"), onCreate = { _, _, _ -> }, onClose = noop, free = 96_636_764_160,
+    NewContainerScreen(existing = listOf("default"), onCreate = { _, _, _, _ -> }, onClose = noop, free = 96_636_764_160,
         device = deviceClassForWidth(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp))
 }
 
 @PhonePreviews @TabletPreview
 @Composable
 fun NewContainerUnsignedPreview() = PreviewFrame {
-    NewContainerScreen(existing = listOf("default"), onCreate = { _, _, _ -> }, onClose = noop, free = 96_636_764_160,
+    NewContainerScreen(existing = listOf("default"), onCreate = { _, _, _, _ -> }, onClose = noop, free = 96_636_764_160,
         device = deviceClassForWidth(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp),
         variants = unsignedVariants)
 }
 
 @PhonePreviews
 @Composable
+fun NewContainerMobileDataPreview() = PreviewFrame {
+    NewContainerScreen(existing = listOf("default"), onCreate = { _, _, _, _ -> }, onClose = noop, free = 96_636_764_160,
+        initialName = "work", device = DeviceClass.Phone, metered = true, connected = true,
+        sizes = mapOf(PinnipedOs.droidcRef("monk") to 412_000_000L, PinnipedOs.droidcRef("harbor") to 1_900_000_000L))
+}
+
+@PhonePreviews
+@Composable
 fun FirstContainerPreview() = PreviewFrame {
-    NewContainerScreen(existing = emptyList(), initialName = "default", onCreate = { _, _, _ -> }, onClose = noop,
+    NewContainerScreen(existing = emptyList(), initialName = "default", onCreate = { _, _, _, _ -> }, onClose = noop,
         free = 48_318_382_080, device = DeviceClass.Phone)
 }
 
 @PhonePreviews @TabletPreview
 @Composable
 fun ChangeImagePreview() = PreviewFrame {
-    ChangeImageScreen("default", Images.BLUEFIN, onChange = { _, _ -> }, onBack = noop,
+    ChangeImageScreen("default", Images.BLUEFIN, onChange = { _, _, _ -> }, onBack = noop,
         device = deviceClassForWidth(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp))
 }
 
 @PhonePreviews
 @Composable
 fun ChangeImageCustomPreview() = PreviewFrame {
-    ChangeImageScreen("dev", "ghcr.io/example/my-bootc:latest", onChange = { _, _ -> }, onBack = noop,
+    ChangeImageScreen("dev", "ghcr.io/example/my-bootc:latest", onChange = { _, _, _ -> }, onBack = noop,
         device = DeviceClass.Phone)
 }
 
@@ -679,6 +687,7 @@ fun ImagesDownloadedPreview() = InSection(Section.Images) { rail ->
 @Composable
 fun ImagesEmptyPreview() = InSection(Section.Images) { rail -> ImagesScreen(Fixtures.homeEmpty, rail, onNewContainer = {}, onCleanUp = {}) }
 
+private const val HISTORY_AT = 0L
 private val activityState = Fixtures.homeInstalled.copy(sessions = listOf(
     SessionInfo("1", "bash", true), SessionInfo("2", "htop", true), SessionInfo("3", "kepler@dev: ~/src", true, container = "dev")))
 
@@ -691,6 +700,16 @@ private fun Activity(state: ServiceState) = InSection(Section.Activity) { rail -
 @PhonePreviews @TabletPreview
 @Composable
 fun ActivityPreview() = Activity(activityState)
+
+@PhonePreviews
+@Composable
+fun ActivityTasksPreview() = Activity(activityState.copy(
+    operation = io.github.keplersj.selkie.service.Operation.Running(io.github.keplersj.selkie.service.OpKind.SWITCH, Images.BLUEFIN,
+        "download", 2_200_000_000, 3_800_000_000, "bytes", container = "work", creating = true),
+    history = listOf(
+        io.github.keplersj.selkie.service.HistoryEntry(HISTORY_AT, "Couldn't create lab", "the signature check failed", false),
+        io.github.keplersj.selkie.service.HistoryEntry(HISTORY_AT, "Android closed default", "while Selkie was in the background", false),
+        io.github.keplersj.selkie.service.HistoryEntry(HISTORY_AT, "Created dev", "", true))))
 
 @PhonePreviews
 @Composable
@@ -1094,7 +1113,7 @@ fun CarDrivingRootRequestPreview() = PreviewFrame {
 @CarPreview
 @Composable
 fun CarNewContainerPreview() = PreviewFrame {
-    NewContainerScreen(existing = listOf("default"), onCreate = { _, _, _ -> }, onClose = {}, free = FREE,
+    NewContainerScreen(existing = listOf("default"), onCreate = { _, _, _, _ -> }, onClose = {}, free = FREE,
         device = DeviceClass.Car)
 }
 
