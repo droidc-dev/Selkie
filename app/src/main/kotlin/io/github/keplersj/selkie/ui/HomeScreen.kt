@@ -559,7 +559,8 @@ private fun ContainerDetail(
                     else MutedText(imageTitle(cur?.imageRef) + " · " + if (running) "running" else "stopped")
                 }
                 if (wide) MoreActions(running, actions, busy = state.operation is Operation.Running)
-                if (wide) OutlinedButton(onClick = actions.onRemove, enabled = state.operation !is Operation.Running,
+                // On a foldable's half there's no room beside the name; it stays under More.
+                if (wide && LocalFold.current?.book != true) OutlinedButton(onClick = actions.onRemove, enabled = state.operation !is Operation.Running,
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
                     Icon(SelkieIcons.Trash, contentDescription = null, Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp)); Text("Remove…")
