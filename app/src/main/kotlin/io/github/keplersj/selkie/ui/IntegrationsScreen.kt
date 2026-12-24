@@ -242,7 +242,7 @@ fun IntegrationsContent(
             }
 
             Group {
-                GroupItem("Android permissions", supporting = "Location, Wi-Fi network name, phone status, steps and heart rate",
+                GroupItem("Android permissions", supporting = "Location, Wi-Fi network names, phone status, steps and heart rate",
                     leading = { Icon(SelkieIcons.Shield, contentDescription = null) },
                     trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
                     onClick = onPermissions)

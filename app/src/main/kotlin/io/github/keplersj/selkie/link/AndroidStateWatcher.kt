@@ -206,6 +206,7 @@ class AndroidStateWatcher(
 
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_BATTERY_CHANGED)
+            addAction(android.net.wifi.WifiManager.SCAN_RESULTS_AVAILABLE_ACTION)
             // Sent to Selkie only once it holds the Bluetooth permission; harmless before.
             addAction(android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED)
             addAction(android.bluetooth.BluetoothDevice.ACTION_BOND_STATE_CHANGED)
@@ -443,6 +444,17 @@ class AndroidStateWatcher(
             @Suppress("DEPRECATION")
             val ssid = runCatching { context.getSystemService(android.net.wifi.WifiManager::class.java)?.connectionInfo?.ssid }.getOrNull()
             put(AndroidState.wifiSsid(ssid).first, AndroidState.wifiSsid(ssid).second)
+            // What Android's own last scan heard: Selkie never starts one.
+            val wifi = context.getSystemService(android.net.wifi.WifiManager::class.java)
+            val heard = runCatching {
+                @Suppress("MissingPermission") // WifiDetails is only allowed with precise location granted.
+                wifi?.scanResults.orEmpty().map { r ->
+                    @Suppress("DEPRECATION")
+                    AndroidState.NearbyNetwork(r.SSID.orEmpty(), android.net.wifi.WifiManager.calculateSignalLevel(r.level, 5),
+                        AndroidState.wifiSecured(r.capabilities))
+                }
+            }.getOrDefault(emptyList())
+            put(AndroidState.wifiNearby(heard).first, AndroidState.wifiNearby(heard).second)
         }
         if (AndroidState.Access.PhoneStatus in allowed) {
             val tm = context.getSystemService(android.telephony.TelephonyManager::class.java)

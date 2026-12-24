@@ -261,7 +261,7 @@ object AndroidState {
      * root mode they are one Android app, and Android grants a permission to the app.
      */
     enum class Access(val key: String, val files: List<String>) {
-        WifiDetails("wifi", listOf("wifi/ssid")),
+        WifiDetails("wifi", listOf("wifi/ssid", WIFI_NEARBY)),
         PhoneStatus("phone", listOf("telephony/operator", "telephony/signal", "telephony/call_state")),
         BodySensors("body", listOf("sensors/steps", "sensors/heart_rate")),
         Location("location", listOf("location/latitude", "location/longitude", "location/accuracy")),
@@ -372,6 +372,30 @@ object AndroidState {
         "location/accuracy" to (accuracyMetres?.takeIf { it >= 0f }?.let { Math.round(it).toString() } ?: UNKNOWN),
     )
 
+    const val WIFI_NEARBY = "wifi/nearby"
+    /** The most networks [WIFI_NEARBY] lists: the strongest. */
+    const val WIFI_NEARBY_MOST = 30
+
+    /** A network Android's last scan heard: its name, strength from 0 to 4, and whether it asks for a password. */
+    data class NearbyNetwork(val ssid: String, val level: Int, val secured: Boolean)
+
+    /** Whether a scan result's capabilities (`[WPA2-PSK-CCMP][ESS]`) name any protection. */
+    fun wifiSecured(capabilities: String?): Boolean =
+        capabilities.orEmpty().let { c -> listOf("WEP", "PSK", "EAP", "SAE", "OWE").any { it in c } }
+
+    /**
+     * The networks nearby, strongest first, a line each as `strength<TAB>open or secured<TAB>name`.
+     * Hidden networks are left out, and a network heard from several access points is listed once.
+     * Read only: joining one stays in Android.
+     */
+    fun wifiNearby(all: List<NearbyNetwork>): Pair<String, String> = WIFI_NEARBY to all.asSequence()
+        .map { it.copy(ssid = it.ssid.removeSurrounding("\"").filter { c -> c >= ' ' && c != '\u007f' }.trim().take(64)) }
+        .filter { it.ssid.isNotEmpty() && it.ssid != "<unknown ssid>" }
+        .sortedByDescending { it.level }
+        .distinctBy { it.ssid }
+        .take(WIFI_NEARBY_MOST)
+        .joinToString("\n") { "${it.level.coerceIn(0, 4)}\t${if (it.secured) "secured" else "open"}\t${it.ssid}" }
+
     /** The network's name as Android gives it: in quotes, or a placeholder when it won't say. */
     fun wifiSsid(raw: String?): Pair<String, String> = "wifi/ssid" to
         (raw?.takeIf { it != "<unknown ssid>" && it.isNotEmpty() }?.removeSurrounding("\"")?.let(::oneLine) ?: UNKNOWN)
@@ -459,7 +483,8 @@ object AndroidState {
         thermal/    status: none, light, moderate, severe, critical, emergency, shutdown
         power/      saver, charging, plugged (no, ac, usb, wireless, dock)
         network/    state (connected, limited, portal, disconnected), type, metered, vpn, roaming
-        wifi/       signal (dBm); ssid needs the Wi-Fi network name allowed
+        wifi/       signal (dBm); ssid, and nearby (strength 0-4, open or secured, name a line, tabs
+                    between), need Wi-Fi network names allowed
         telephony/  operator, signal (0-4), call_state (idle, ringing, offhook): need phone status allowed
         display/    brightness (0-255), rotation (degrees), refresh_rate (Hz), hdr, density (dpi), cutout,
                     recording (yes while the desktop is in a screen recording; Android 15 and later)

@@ -30,7 +30,7 @@ import kotlinx.coroutines.withContext
 
 /** What a refused file shows in place of a value, by its directory. */
 internal fun refusedReason(dir: String): String = when (dir) {
-    "wifi" -> "Wi-Fi network name is off"
+    "wifi" -> "Wi-Fi network names is off"
     "telephony" -> "Phone status is off"
     "sensors" -> "Steps and heart rate is off"
     "location" -> "Location is off"

@@ -38,7 +38,7 @@ import io.github.keplersj.selkie.service.SessionService
 internal object StateAccessText {
     fun title(a: Access): String = when (a) {
         Access.Location -> "Location"
-        Access.WifiDetails -> "Wi-Fi network name"
+        Access.WifiDetails -> "Wi-Fi network names"
         Access.PhoneStatus -> "Phone status"
         Access.BodySensors -> "Steps and heart rate"
         Access.Contacts -> "Contacts"
@@ -54,7 +54,7 @@ internal object StateAccessText {
 
     fun ask(a: Access): String = when (a) {
         Access.Location -> "Let Linux read where this phone is?"
-        Access.WifiDetails -> "Let Linux read the name of your Wi-Fi network?"
+        Access.WifiDetails -> "Let Linux read the names of your Wi-Fi network and those nearby?"
         Access.PhoneStatus -> "Let Linux read your mobile network and whether you are on a call?"
         Access.BodySensors -> "Let Linux read your steps and heart rate?"
         Access.Contacts -> "Let Linux read your contacts?"
@@ -68,7 +68,8 @@ internal object StateAccessText {
         Access.Location -> "Every program in every container can read the phone's position while a container runs, " +
             "including when Selkie is in the background."
         Access.WifiDetails -> "A network's name often says where you are, so Android asks for precise location " +
-            "before giving it. Selkie writes only the name."
+            "before giving it. Linux gets the name of your network, and the names, strength and open or secured of " +
+            "the networks Android last heard nearby. Selkie never scans itself, and joining one stays in Android."
         Access.PhoneStatus -> "Linux gets the operator's name, signal strength from 0 to 4, and idle, ringing or " +
             "offhook. Never a phone number."
         Access.BodySensors -> "Linux gets the step count since the phone started and, on a device that measures it, " +
