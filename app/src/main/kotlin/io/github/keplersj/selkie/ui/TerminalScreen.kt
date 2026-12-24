@@ -140,6 +140,12 @@ fun TerminalScreen(service: SessionService, onBack: () -> Unit, initialSession: 
         } catch (e: Exception) { error = e.message }
     }
     LaunchedEffect(Unit) { if (current == null) open() }
+    // Shared files' paths, put at the prompt of the terminal that was opened for them.
+    LaunchedEffect(current) {
+        val s = current ?: return@LaunchedEffect
+        while (s.emulator == null) kotlinx.coroutines.delay(100)
+        service.takePaste(s)?.let { s.emulator.paste(it) }
+    }
 
     TerminalLayout(
         tabs = sessions.map { s ->

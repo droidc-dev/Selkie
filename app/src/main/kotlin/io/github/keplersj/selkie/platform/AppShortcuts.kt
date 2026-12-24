@@ -77,6 +77,43 @@ object AppShortcuts {
         runCatching { ShortcutManagerCompat.pushDynamicShortcut(context, info(context, container, app)) }
     }
 
+    /** Marks the shortcuts Android's share sheet offers as places to share to (res/xml/shortcuts.xml). */
+    const val SHARE_CATEGORY = "io.github.keplersj.selkie.category.SHARE"
+    private const val KEY_SHARED = "shared_to"
+
+    /** [app] was shared to: from now on Android's share sheet offers it by name. */
+    fun shared(context: Context, container: String, app: AppEntry) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        prefs.edit().putStringSet(KEY_SHARED, prefs.getStringSet(KEY_SHARED, emptySet()).orEmpty() + id(container, app.id)).apply()
+        opened(context, container, app)
+    }
+
+    /** The container and app a share sheet shortcut's id names. */
+    fun fromId(id: String?): Pair<String, String>? {
+        val rest = id?.takeIf { it.startsWith("app:") }?.removePrefix("app:") ?: return null
+        return (rest.substringBefore('/') to rest.substringAfter('/', "")).takeIf { it.first.isNotEmpty() && it.second.isNotEmpty() }
+    }
+
+    private const val PLACES = "place:"
+
+    /** "Terminal in" and "Desktop in" [container], on a long press of Selkie's icon. */
+    fun places(context: Context, container: String?, desktop: Boolean) {
+        runCatching {
+            val old = ShortcutManagerCompat.getDynamicShortcuts(context).map { it.id }.filter { it.startsWith(PLACES) }
+            if (container == null) { if (old.isNotEmpty()) ShortcutManagerCompat.removeDynamicShortcuts(context, old); return }
+            fun place(kind: String, label: String, action: String, rank: Int) = ShortcutInfoCompat.Builder(context, PLACES + kind)
+                .setShortLabel("$label in $container").setLongLabel("$label in $container").setRank(rank)
+                .setIcon(IconCompat.createWithResource(context, io.github.keplersj.selkie.R.drawable.ic_tile_shortcut))
+                .setIntent(Intent(action, null, context, io.github.keplersj.selkie.MainActivity::class.java)
+                    .putExtra(EXTRA_CONTAINER, container).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
+                .build()
+            val want = listOfNotNull(place("terminal", "Terminal", io.github.keplersj.selkie.MainActivity.ACTION_TERMINAL, 0),
+                if (desktop) place("desktop", "Desktop", io.github.keplersj.selkie.MainActivity.ACTION_DESKTOP, 1) else null)
+            (old - want.map { it.id }.toSet()).takeIf { it.isNotEmpty() }?.let { ShortcutManagerCompat.removeDynamicShortcuts(context, it) }
+            for (s in want) ShortcutManagerCompat.pushDynamicShortcut(context, s)
+        }
+    }
+
     /** Replaces shortcuts published by older versions, including pinned shortcuts of other containers. */
     @Synchronized
     fun migrateBranding(context: Context) {
@@ -160,6 +197,10 @@ object AppShortcuts {
             .setLongLabel(branding.label(app.name))
             .setIcon(icon(context, app, branding))
             .setIntent(intent(context, container, app))
+            .apply {
+                val shared = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getStringSet(KEY_SHARED, emptySet()).orEmpty()
+                if (id(container, app.id) in shared) setCategories(setOf(SHARE_CATEGORY)).setLongLived(true)
+            }
             .build()
     }
 

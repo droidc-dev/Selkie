@@ -22,6 +22,57 @@ object OpenWith {
     /** The apps of a container that open [mime], by name. */
     fun apps(all: List<AppEntry>, mime: String?): List<AppEntry> = all.filter { opens(it, mime) }.sortedBy { it.name.lowercase() }
 
+    /** Whether [app] can be started with several files at once, by the field code in its Exec line. */
+    fun takesMany(app: AppEntry): Boolean = "%F" in app.exec || "%U" in app.exec
+
+    /** The apps that open everything in [mimes] in one go, by name. */
+    fun appsForAll(all: List<AppEntry>, mimes: List<String?>): List<AppEntry> =
+        if (mimes.isEmpty()) emptyList()
+        else all.filter { a -> mimes.distinct().all { opens(a, it) } && (mimes.size == 1 || takesMany(a)) }.sortedBy { it.name.lowercase() }
+
+    /** [paths] as one line for a shell prompt: each quoted, nothing that would run or end the line. */
+    fun promptLine(paths: List<String>): String =
+        paths.filter { p -> p.none { it.isISOControl() } }.joinToString(" ") { "'" + it.replace("'", "'\\''") + "'" } + " "
+
+    /** `~/.config/mimeapps.list` under [top], unless a link leads elsewhere or it is oddly large. */
+    fun readDefaults(top: File): String? = runCatching {
+        val f = File(top, ".config/mimeapps.list")
+        f.takeIf { it.isFile && it.length() <= 256 * 1024 && it.canonicalFile == File(top.canonicalFile, ".config/mimeapps.list") }?.readText()
+    }.getOrNull()
+
+    /** The desktop file a person's own settings name for [mime] (`~/.config/mimeapps.list`), or null. */
+    fun defaultApp(mimeapps: String?, mime: String?): String? {
+        if (mimeapps == null || mime == null) return null
+        var on = false
+        for (line in mimeapps.lineSequence().take(5_000)) {
+            val l = line.trim()
+            if (l.startsWith("[")) on = l == "[Default Applications]"
+            else if (on && l.substringBefore('=').trim().equals(mime, ignoreCase = true))
+                return l.substringAfter('=', "").split(';').map { it.trim() }.firstOrNull { it.isNotEmpty() }
+        }
+        return null
+    }
+
+    /** `meeting-notes.md · 4 KB · from Files`, with what isn't known left out. */
+    fun line(what: String, size: Long?, from: String?): String =
+        listOfNotNull(what, size?.takeIf { it > 0 }?.let { io.github.keplersj.selkie.ui.formatBytes(it) }, from?.let { "from $it" }).joinToString(" · ")
+
+    /** The name of the Android app that sent this, for the screen only: the sender chooses what it says. */
+    fun sender(activity: android.app.Activity): String? = runCatching {
+        val pkg = activity.referrer?.takeIf { it.scheme == "android-app" }?.host ?: return null
+        val pm = activity.packageManager
+        pm.getApplicationInfo(pkg, 0).loadLabel(pm).toString().filterNot { it.isISOControl() }.take(40)
+    }.getOrNull()
+
+    /** The bytes in [uris], or null when one of them doesn't say. */
+    fun size(activity: android.app.Activity, uris: List<android.net.Uri>): Long? = runCatching {
+        uris.sumOf { u ->
+            activity.contentResolver.query(u, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null
+            } ?: return null
+        }
+    }.getOrNull()
+
     /**
      * The home folder as programs in the container see it, when [top] is one person's folder directly
      * under the container's `/home` ([homeDir] on disk). Null otherwise: Selkie then can't name the path.
@@ -36,9 +87,9 @@ object OpenWith {
      * Root mode: where the copy root made at [saved] is for the app, when it is in one person's folder
      * under the container's `/home` ([homeDir] on disk). Null otherwise.
      */
-    fun guestPathOf(homeDir: File, saved: File): String? {
+    fun guestPathOf(homeDir: File, saved: File, folder: String = FOLDER): String? {
         val rel = saved.relativeToOrNull(homeDir)?.path?.split(File.separatorChar) ?: return null
-        if (rel.size != 3 || rel[1] != FOLDER || rel.any { !HomeFiles.isShown(it) }) return null
+        if (rel.size != 3 || rel[1] != folder || rel.any { !HomeFiles.isShown(it) }) return null
         return "/home/" + rel.joinToString("/")
     }
 

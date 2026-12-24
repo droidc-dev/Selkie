@@ -865,14 +865,18 @@ fun OpenWithPreview() = PreviewFrame {
         targets = listOf(
             OpenWithTarget("default", AppEntry(id = "org.gnome.TextEditor.desktop", name = "Text Editor", comment = "Edit text files")),
             OpenWithTarget("default", AppEntry(id = "dev.zed.Zed.desktop", name = "Zed", genericName = "Code editor"))),
-        busy = false, problem = null, onOpen = {}, onOpenSelkie = noop, onDone = noop)
+        busy = false, problem = null, onOpen = {}, onOpenSelkie = noop, onDone = noop,
+        line = "meeting-notes.md · 4 KB · from Files", defaults = mapOf("default" to "org.gnome.TextEditor.desktop"),
+        running = { it.app.name == "Text Editor" }, always = false)
 }
 
 @PhonePreviews
 @Composable
 fun SharePreview() = PreviewFrame {
     ShareContent(what = "3 photos", targets = listOf(ShareTarget("default", "Pictures"), ShareTarget("work", "Pictures")),
-        busy = false, result = null, onSave = {}, onOpenSelkie = noop, onDone = noop)
+        busy = false, result = null, onSave = {}, onOpenSelkie = noop, onDone = noop,
+        line = "3 photos · 11 MB · from Gallery",
+        apps = listOf(OpenWithTarget("default", AppEntry(id = "org.gnome.Loupe.desktop", name = "Image Viewer"))))
 }
 
 @PhonePreviews

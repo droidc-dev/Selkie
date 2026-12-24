@@ -68,6 +68,9 @@ class MainActivity : ComponentActivity() {
     private val serviceState = mutableStateOf<SessionService?>(null)
     /** A container a selkie://container/NAME link asked to show, such as the watch's Open on phone. */
     private val linkedContainer = mutableStateOf<String?>(null)
+    /** What an [ACTION_TERMINAL] or [ACTION_DESKTOP] asked for, until it is opened. */
+    private data class Place(val container: String, val desktop: Boolean, val terminal: String?)
+    private val placeAsk = mutableStateOf<Place?>(null)
 
     /** The Quick Settings tile was tapped: the container, and whether to stop it (else start it). */
     private val tileAsk = mutableStateOf<Pair<String, Boolean>?>(null)
@@ -123,6 +126,9 @@ class MainActivity : ComponentActivity() {
             // A row of the home screen widget: just the container.
             ACTION_OPEN_CONTAINER -> intent.getStringExtra(EXTRA_CONTAINER)
                 ?.takeIf { EngineEnv.isValidContainerName(it) }?.let { linkedContainer.value = it }
+            ACTION_TERMINAL, ACTION_DESKTOP -> intent.getStringExtra(EXTRA_CONTAINER)
+                ?.takeIf { EngineEnv.isValidContainerName(it) }
+                ?.let { placeAsk.value = Place(it, intent.action == ACTION_DESKTOP, intent.getStringExtra(EXTRA_TERMINAL)) }
             ACTION_TILE_START, ACTION_TILE_STOP -> intent.getStringExtra(EXTRA_CONTAINER)
                 ?.takeIf { EngineEnv.isValidContainerName(it) }
                 ?.let { tileAsk.value = it to (intent.action == ACTION_TILE_STOP) }
@@ -172,6 +178,11 @@ class MainActivity : ComponentActivity() {
     override fun onStop() { super.onStop(); onScreen = false }
 
     companion object {
+        /** Opens a terminal or the desktop of [EXTRA_CONTAINER]: the long press of Selkie's icon, and shared files. */
+        const val ACTION_TERMINAL = "io.github.keplersj.selkie.action.TERMINAL"
+        const val ACTION_DESKTOP = "io.github.keplersj.selkie.action.DESKTOP"
+        /** With [ACTION_TERMINAL]: the open terminal to show. */
+        const val EXTRA_TERMINAL = "terminal"
         /** Whether Selkie itself is showing, so what it says on screen needn't be a notification too. */
         @Volatile var onScreen = false
             private set
@@ -250,6 +261,11 @@ class MainActivity : ComponentActivity() {
             }
             linkedContainer.value = null
         }
+        val desktopHere = state.graphical?.configured == true
+        LaunchedEffect(state.container, state.statusLoaded, desktopHere) {
+            if (state.statusLoaded) io.github.keplersj.selkie.platform.AppShortcuts.places(this@MainActivity,
+                state.container.takeIf { c -> summaries(state).any { it.name == c } }, desktopHere)
+        }
         LaunchedEffect(storageAsked.value) {
             if (storageAsked.value) { screen = "space"; storageAsked.value = false }
         }
@@ -290,6 +306,21 @@ class MainActivity : ComponentActivity() {
             }
         }
         val openTerminal: () -> Unit = { if (full) xrTerminal = true else screen = "terminal" }
+        val place = placeAsk.value
+        LaunchedEffect(place, state.statusLoaded, state.container) {
+            if (place == null || !state.statusLoaded) return@LaunchedEffect
+            if (summaries(state).none { it.name == place.container }) { placeAsk.value = null; return@LaunchedEffect }
+            // Selecting reads the container first; this runs again once it is the one shown.
+            if (place.container != state.container) { service.selectContainer(place.container); return@LaunchedEffect }
+            section = Section.Containers
+            if (place.desktop) openDesktop()
+            else runCatching {
+                openSession = place.terminal ?: state.sessions.firstOrNull { it.container == place.container && it.running }?.id
+                    ?: service.openTerminalWith(place.container, "")
+                openTerminal()
+            }
+            placeAsk.value = null
+        }
         var logsOf by remember { mutableStateOf<String?>(null) }
         // What an image Selkie can't check would cost the containers already here, for the questions that ask.
         val unsignedLowers = if (state.trustLoaded) Trust.lowers(state.trustMembers, state.trustChoices, trusted = false) else null

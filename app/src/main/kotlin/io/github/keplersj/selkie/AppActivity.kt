@@ -87,6 +87,8 @@ class AppActivity : ComponentActivity() {
     internal companion object {
         /** A file for the app to open, as a path in the container: set only by [OpenWithActivity]. */
         const val EXTRA_FILE = "file"
+        /** Several files for the app to open at once, the same way: set only by [ShareActivity]. */
+        const val EXTRA_FILES = "files"
         /** The Android file the copy was made from, when Android let Selkie write to it. */
         const val EXTRA_SOURCE = "source"
         const val EXTRA_SOURCE_NAME = "source-name"
@@ -194,9 +196,11 @@ class AppActivity : ComponentActivity() {
             }
             // "Open with": the app starts with the copy Selkie just put in the container.
             val file = intent?.getStringExtra(EXTRA_FILE)?.takeIf { it.startsWith("/home/") && ".." !in it.split('/') }
-            val wanted = if (file != null) app.copy(argv = app.argv + file) else app
+            val files = listOfNotNull(file) + intent?.getStringArrayExtra(EXTRA_FILES).orEmpty()
+                .filter { it.startsWith("/home/") && ".." !in it.split('/') }
+            val wanted = if (files.isNotEmpty()) app.copy(argv = app.argv + files) else app
             // Chosen in the app's sheet: the desktop opens, and the app is opened in it.
-            if (file == null && service.state.value.graphical?.configured == true &&
+            if (files.isEmpty() && service.state.value.graphical?.configured == true &&
                 io.github.keplersj.selkie.platform.InsideDesktop.chosen(this@AppActivity, target.container, app.id)) {
                 service.prepareDesktop(); opened = true
                 return@LaunchedEffect

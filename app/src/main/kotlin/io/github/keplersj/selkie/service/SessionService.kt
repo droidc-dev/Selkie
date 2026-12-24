@@ -892,6 +892,21 @@ class SessionService : Service() {
         }
     }
 
+    /** Text to put at a new terminal's prompt once it is on screen, by the terminal's id. Never ends in a new line. */
+    private val waitingPaste = HashMap<String, String>()
+
+    /** Opens a terminal in [container] with [line] waiting at its prompt; returns the terminal's id. */
+    suspend fun openTerminalWith(container: String, line: String): String? {
+        val s = openSession(container)
+        val id = terminals.entries.firstOrNull { it.value.session === s }?.key ?: return null
+        waitingPaste[id] = line.filterNot { it.isISOControl() }
+        return id
+    }
+
+    /** What waits for [s]'s prompt, once. */
+    fun takePaste(s: TerminalSession): String? =
+        terminals.entries.firstOrNull { it.value.session === s }?.key?.let(waitingPaste::remove)
+
     fun terminalSessions(): List<TerminalSession> = terminals.values.map { it.session }
 
     /** The session that [SessionInfo.id] names, while it is open. */

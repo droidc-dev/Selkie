@@ -39,6 +39,18 @@ fun OpenWithContent(
     onOpen: (OpenWithTarget) -> Unit,
     onOpenSelkie: () -> Unit,
     onDone: () -> Unit,
+    /** `meeting-notes.md · 4 KB · from Files`; [name] alone when null. */
+    line: String? = null,
+    /** The app each container's own settings name for this kind of file, by container. */
+    defaults: Map<String, String> = emptyMap(),
+    /** Whether an app is on screen now. */
+    running: (OpenWithTarget) -> Boolean = { false },
+    /** "Always use" is offered when set, and holds the choice before an app is picked. */
+    always: Boolean? = null,
+    onAlways: (Boolean) -> Unit = {},
+    /** The app kept for this kind of file, about to open by itself. */
+    opening: OpenWithTarget? = null,
+    onOther: () -> Unit = {},
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
         Column(Modifier.widthIn(max = 840.dp).fillMaxWidth().align(Alignment.CenterHorizontally),
@@ -56,6 +68,11 @@ fun OpenWithContent(
                     Text(problem, style = MaterialTheme.typography.titleMedium)
                     Text("Nothing was opened.")
                 }
+                opening != null && !busy -> SelkieCard(Modifier.fillMaxWidth()) {
+                    Text("Opening with ${opening.app.name} in ${opening.container}", style = MaterialTheme.typography.titleMedium)
+                    MutedText("You chose to always use it for $kind.")
+                    FilledTonalButton(onClick = onOther, modifier = Modifier.padding(top = 12.dp)) { Text("Choose another app") }
+                }
                 targets == null || busy -> Row(Modifier.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
@@ -68,16 +85,23 @@ fun OpenWithContent(
                     FilledTonalButton(onClick = onOpenSelkie, modifier = Modifier.padding(top = 12.dp)) { Text("Open Selkie") }
                 }
                 else -> {
-                    MutedText(name, Modifier.padding(horizontal = 4.dp))
+                    MutedText(line ?: name, Modifier.padding(horizontal = 4.dp))
                     for ((container, apps) in targets.groupBy { it.container }) {
                         SectionTitle("In $container", Modifier.padding(top = 8.dp))
                         Group {
-                            for (t in apps) GroupItem(t.app.name,
-                                supporting = t.app.comment ?: t.app.genericName,
-                                leading = { ContainerMark(t.app.name, size = 40.dp) },
-                                trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
+                            for (t in apps.sortedByDescending { it.app.id == defaults[container] }) GroupItem(t.app.name,
+                                supporting = if (t.app.id == defaults[container]) "Default for $kind in this container"
+                                    else t.app.comment ?: t.app.genericName,
+                                leading = { AppIconView(t.app, size = 40.dp) },
+                                trailing = { if (running(t)) StatusChip("Running", tone = ChipTone.Ok)
+                                    else Icon(SelkieIcons.Chevron, contentDescription = null) },
                                 onClick = { onOpen(t) })
                         }
+                    }
+                    if (always != null) Group {
+                        GroupItem("Always use the app I choose for $kind", supporting = "It opens by itself next time, with a moment to choose another",
+                            trailing = { androidx.compose.material3.Switch(checked = always, onCheckedChange = null) },
+                            onClick = { onAlways(!always) })
                     }
                     MutedText("Selkie copies this one file into the container's Downloads and opens the copy. Everything " +
                         "in that container can read it. The original changes only if you say so: when the app closes " +

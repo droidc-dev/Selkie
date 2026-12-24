@@ -37,6 +37,14 @@ fun ShareContent(
     onSave: (ShareTarget) -> Unit,
     onOpenSelkie: () -> Unit,
     onDone: () -> Unit,
+    /** `3 photos · 11 MB · from Gallery`; [what] alone when null. */
+    line: String? = null,
+    /** The Linux apps that open all of it. */
+    apps: List<OpenWithTarget> = emptyList(),
+    /** The container and app id picked by name in Android's share sheet, listed first. */
+    suggested: Pair<String, String>? = null,
+    onApp: (OpenWithTarget) -> Unit = {},
+    onTerminal: (container: String) -> Unit = {},
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
         Column(Modifier.widthIn(max = 840.dp).fillMaxWidth().align(Alignment.CenterHorizontally),
@@ -68,15 +76,23 @@ fun ShareContent(
                     }
                 }
                 else -> {
-                    MutedText(what, Modifier.padding(horizontal = 4.dp))
-                    Group {
-                        for (t in targets) GroupItem("Save to ${t.container}'s ${t.folder}",
-                            supporting = "Copies them; nothing opens",
-                            leading = { ContainerMark(t.container, size = 40.dp) },
-                            trailing = { Icon(SelkieIcons.Download, contentDescription = null) },
-                            onClick = { onSave(t) })
+                    MutedText(line ?: what, Modifier.padding(horizontal = 4.dp))
+                    fun picked(t: OpenWithTarget) = suggested == t.container to t.app.id
+                    for (t in targets.sortedByDescending { it.container == suggested?.first }) {
+                        SectionTitle("In ${t.container}", Modifier.padding(top = 8.dp))
+                        Group {
+                            for (a in apps.filter { it.container == t.container }.sortedByDescending(::picked)) GroupItem(a.app.name,
+                                supporting = "Opens the $what", highlighted = picked(a),
+                                leading = { AppIconView(a.app, size = 40.dp) }, onClick = { onApp(a) })
+                            GroupItem("Save to ${t.container}'s ${t.folder}",
+                                supporting = "Copies them; nothing opens",
+                                leading = { Icon(SelkieIcons.Download, contentDescription = null) },
+                                onClick = { onSave(t) })
+                            GroupItem("Terminal", supporting = "Puts the file paths at the prompt. Runs nothing",
+                                leading = { Icon(SelkieIcons.Terminal, contentDescription = null) }, onClick = { onTerminal(t.container) })
+                        }
                     }
-                    MutedText("The container gets these files only, as copies. Every program in it can read them.",
+                    MutedText("The container gets these files only, as copies. Every program in it can read them. An app you share to often appears in Android's share sheet itself.",
                         Modifier.padding(horizontal = 4.dp))
                 }
             }

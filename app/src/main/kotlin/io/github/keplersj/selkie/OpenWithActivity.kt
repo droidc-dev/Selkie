@@ -78,14 +78,23 @@ class OpenWithActivity : ComponentActivity() {
                             else OpenWith.apps(service!!.readApps(c).getOrNull()?.apps.orEmpty(), mime).map { OpenWithTarget(c, it) }
                         }
                     }
-                    OpenWithContent(
-                        name = if (uri == null) null else name,
-                        kind = OpenWith.kind(mime),
-                        targets = targets,
-                        busy = busy,
-                        problem = problem,
-                        onOpen = { t ->
+                    val prefs = remember { getSharedPreferences("open_with", Context.MODE_PRIVATE) }
+                    val known = mime?.takeIf { it != "application/octet-stream" && it.length <= 100 }
+                    var always by remember { mutableStateOf(false) }
+                    var kept by remember { mutableStateOf(known?.let { prefs.getString(it, null) }) }
+                    val opening = targets?.firstOrNull { "${it.container}/${it.app.id}" == kept }
+                    // Each container's own default, where its settings are Selkie's to read.
+                    val defaults by produceState(emptyMap<String, String>(), names) {
+                        value = withContext(Dispatchers.IO) { names.mapNotNull { c ->
+                            if (rootModeEnabled(this@OpenWithActivity, c)) return@mapNotNull null
+                            val top = HomeFiles.top(HomeFiles.homeDir(root, c)) ?: return@mapNotNull null
+                            OpenWith.readDefaults(top)?.let { OpenWith.defaultApp(it, mime) }?.let { c to it }
+                        }.toMap() }
+                    }
+                    val line = remember { OpenWith.line(name, uri?.let { OpenWith.size(this, listOf(it)) }, OpenWith.sender(this)) }
+                    val open: (OpenWithTarget) -> Unit = { t ->
                             busy = true
+                            if (always && known != null) prefs.edit().putString(known, "${t.container}/${t.app.id}").apply()
                             scope.launch {
                                 val copy = withContext(Dispatchers.IO) { copyIn(root, t.container, uri!!, name) }
                                 busy = false
@@ -106,7 +115,26 @@ class OpenWithActivity : ComponentActivity() {
                                     finish()
                                 }
                             }
-                        },
+                    }
+                    androidx.compose.runtime.LaunchedEffect(opening) {
+                        if (opening == null) return@LaunchedEffect
+                        kotlinx.coroutines.delay(1_500)
+                        open(opening)
+                    }
+                    OpenWithContent(
+                        name = if (uri == null) null else name,
+                        kind = OpenWith.kind(mime),
+                        targets = targets,
+                        busy = busy,
+                        problem = problem,
+                        line = line, defaults = defaults,
+                        running = { t -> state != null && state.desktopContainer == t.container &&
+                            (state.desktopApp?.id == t.app.id || state.besideApps.any { it.app.id == t.app.id }) },
+                        always = always.takeIf { known != null }, onAlways = { always = it },
+                        opening = opening,
+                        // Forgets the kept app, so this kind of file asks again.
+                        onOther = { kept = null; known?.let { prefs.edit().remove(it).apply() } },
+                        onOpen = open,
                         onOpenSelkie = {
                             startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                             finish()

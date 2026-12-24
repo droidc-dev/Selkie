@@ -35,7 +35,7 @@ import java.io.File
 
 /**
  * Android's share sheet, after choosing Selkie (canvas: Phone-ShareTo): what was shared is copied into
- * a container's home folder. Nothing is opened or run. Only containers connected to Android are
+ * a container's home folder, and opened there only if the person picks an app or a terminal. Only containers connected to Android are
  * offered, since this is Android handing files to Linux.
  */
 class ShareActivity : ComponentActivity() {
@@ -120,20 +120,60 @@ class ShareActivity : ComponentActivity() {
                                 }
                             })
                     }
+                    // The Linux apps that open everything shared, in the containers that can take it.
+                    val names = targets?.map { it.container }
+                    val apps by androidx.compose.runtime.produceState(emptyList<io.github.keplersj.selkie.ui.OpenWithTarget>(), names) {
+                        value = names.orEmpty().flatMap { c ->
+                            if (!rootModeEnabled(this@ShareActivity, c) && guestHome(root, c) == null) emptyList()
+                            else io.github.keplersj.selkie.files.OpenWith.appsForAll(service!!.readApps(c).getOrNull()?.apps.orEmpty(), items.map { it.mime })
+                                .map { io.github.keplersj.selkie.ui.OpenWithTarget(c, it) }
+                        }
+                    }
+                    // Chosen by name in Android's share sheet. Still a tap away: any app can claim that.
+                    val suggested = remember { io.github.keplersj.selkie.platform.AppShortcuts.fromId(intent?.getStringExtra(Intent.EXTRA_SHORTCUT_ID)) }
+                    val line = remember {
+                        val uris = items.mapNotNull { it.uri }
+                        io.github.keplersj.selkie.files.OpenWith.line(ShareIn.count(items.map { it.mime }),
+                            if (uris.size == items.size) io.github.keplersj.selkie.files.OpenWith.size(this, uris) else null,
+                            io.github.keplersj.selkie.files.OpenWith.sender(this))
+                    }
+                    // Copies everything in, and hands on where the container finds it.
+                    fun bring(container: String, then: suspend (List<String>) -> Unit) {
+                        busy = true
+                        scope.launch {
+                            val files = withContext(Dispatchers.IO) { copyIn(root, container, folder, items) }
+                            busy = false
+                            if (files.size < items.size) {
+                                result = ShareIn.result(files.size, items.size - files.size, ShareIn.count(items.map { it.mime }), container, folder)
+                                return@launch
+                            }
+                            runCatching { then(files) }.onSuccess { finish() }
+                                .onFailure { result = "The files are in $container's $folder, but nothing could be opened: ${it.message}" }
+                        }
+                    }
                     ShareContent(
                         what = if (items.isEmpty()) null else ShareIn.count(items.map { it.mime }),
+                        line = line,
                         targets = targets,
+                        apps = apps,
+                        suggested = suggested,
+                        onApp = { t -> bring(t.container) { files ->
+                            io.github.keplersj.selkie.platform.AppShortcuts.shared(this@ShareActivity, t.container, t.app)
+                            startActivity(io.github.keplersj.selkie.platform.AppShortcuts.intent(this@ShareActivity, t.container, t.app)
+                                .putExtra(AppActivity.EXTRA_FILES, files.toTypedArray()))
+                        } },
+                        onTerminal = { c -> bring(c) { files ->
+                            val id = service?.openTerminalWith(c, io.github.keplersj.selkie.files.OpenWith.promptLine(files))
+                            startActivity(Intent(this@ShareActivity, MainActivity::class.java).setAction(MainActivity.ACTION_TERMINAL)
+                                .putExtra(MainActivity.EXTRA_CONTAINER, c).putExtra(MainActivity.EXTRA_TERMINAL, id)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        } },
                         busy = busy,
                         result = result,
                         onSave = { t ->
                             busy = true
                             scope.launch {
-                                val su = rootSu.takeIf { rootModeEnabled(this@ShareActivity, t.container) }
-                                val top = if (su != null) null else HomeFiles.top(HomeFiles.homeDir(root, t.container))
-                                val saved = withContext(Dispatchers.IO) {
-                                    if (su != null) saveAsRoot(su, HomeFiles.homeDir(root, t.container), t.folder, items)
-                                    else items.count { top != null && save(top, t.folder, it) }
-                                }
+                                val saved = withContext(Dispatchers.IO) { copyFiles(root, t.container, t.folder, items).size }
                                 busy = false
                                 result = ShareIn.result(saved, items.size - saved, ShareIn.count(items.map { it.mime }), t.container, t.folder)
                             }
@@ -150,14 +190,31 @@ class ShareActivity : ComponentActivity() {
 
     private val rootSu: String? by lazy { io.github.keplersj.selkie.engine.RootShell.findSu() }
 
+    private fun guestHome(root: File, container: String): String? = HomeFiles.homeDir(root, container)
+        .let { home -> HomeFiles.top(home)?.let { io.github.keplersj.selkie.files.OpenWith.guestHome(home, it) } }
+
+    private fun copyFiles(root: File, container: String, folder: String, items: List<Item>): List<File> {
+        val home = HomeFiles.homeDir(root, container)
+        rootSu?.takeIf { rootModeEnabled(this, container) }?.let { return saveAsRoot(it, home, folder, items) }
+        val top = HomeFiles.top(home) ?: return emptyList()
+        return items.mapNotNull { save(top, folder, it) }
+    }
+
+    /** [copyFiles], as the paths programs in the container open. */
+    private fun copyIn(root: File, container: String, folder: String, items: List<Item>): List<String> {
+        val home = HomeFiles.homeDir(root, container)
+        return copyFiles(root, container, folder, items)
+            .mapNotNull { io.github.keplersj.selkie.files.OpenWith.guestPathOf(home, it, folder) }
+    }
+
     /**
      * Root mode: the items are copied to Selkie's cache, then by root into the container's home. Returns
-     * how many arrived.
+     * the files that arrived.
      */
-    private fun saveAsRoot(su: String, homeDir: File, folder: String, items: List<Item>): Int {
+    private fun saveAsRoot(su: String, homeDir: File, folder: String, items: List<Item>): List<File> {
         val stage = File(cacheDir, "share-in/${java.util.UUID.randomUUID()}")
         return try {
-            if (!stage.mkdirs()) return 0
+            if (!stage.mkdirs()) return emptyList()
             val staged = items.mapIndexedNotNull { i, item ->
                 runCatching {
                     val input = item.uri?.let { contentResolver.openInputStream(it) } ?: item.text?.byteInputStream() ?: return@runCatching null
@@ -166,20 +223,20 @@ class ShareActivity : ComponentActivity() {
                     f to item.name
                 }.getOrNull()
             }
-            val script = ShareIn.rootScript(homeDir, folder, staged) ?: return 0
-            ShareIn.runRoot(su, script).size
+            val script = ShareIn.rootScript(homeDir, folder, staged) ?: return emptyList()
+            ShareIn.runRoot(su, script)
         } catch (_: Exception) {
-            0
+            emptyList()
         } finally {
             stage.listFiles()?.forEach { it.delete() }
             stage.delete()
         }
     }
 
-    private fun save(top: File, folder: String, item: Item): Boolean = runCatching {
-        val input = item.uri?.let { contentResolver.openInputStream(it) } ?: item.text?.byteInputStream() ?: return false
-        input.use { ShareIn.save(top, folder, item.name, it) != null }
-    }.getOrDefault(false)
+    private fun save(top: File, folder: String, item: Item): File? = runCatching {
+        val input = item.uri?.let { contentResolver.openInputStream(it) } ?: item.text?.byteInputStream() ?: return null
+        input.use { ShareIn.save(top, folder, item.name, it) }
+    }.getOrNull()
 
     private fun items(intent: Intent?): List<Item> {
         if (intent == null) return emptyList()
