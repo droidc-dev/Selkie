@@ -390,6 +390,11 @@ fun ProgressSignatureFailedPreview() = Progress(Fixtures.signatureFailed)
 
 @PhonePreviews
 @Composable
+fun ProgressUpdateSignatureFailedPreview() = Progress(Fixtures.signatureFailed.copy(kind = OpKind.UPGRADE, ref = Images.BLUEFIN,
+    error = DroidcError(ErrorKind.SIGNATURE, "identity does not match policy: certificate subject")))
+
+@PhonePreviews
+@Composable
 fun ProgressStorageFailedPreview() = Progress(Fixtures.storageFailed)
 
 @PhonePreviews

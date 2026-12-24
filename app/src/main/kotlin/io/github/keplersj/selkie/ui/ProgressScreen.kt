@@ -46,6 +46,18 @@ internal fun runningTitle(kind: OpKind, container: String, creating: Boolean): S
     OpKind.UNDO_OWNERSHIP -> "Turning off root mode for $container"
 }
 
+/**
+ * What a failed signature check means, as a title and an explanation. At an update it means the new
+ * version isn't from the publisher the installed one came from (canvas: Phone-TrustAsk-Signer).
+ */
+internal fun signatureFailure(kind: OpKind, container: String): Pair<String, String> = when (kind) {
+    OpKind.UPGRADE -> "This update isn't signed by the image's publisher" to
+        "$container stays on the version it has, and nothing was downloaded. Either someone else published this " +
+        "update, or it was changed on the way. Selkie doesn't install an update it can't check."
+    else -> "This image's signature didn't check out" to
+        "Nothing was downloaded or unpacked. Either the image isn't signed by anyone Selkie trusts, or it was changed on the way."
+}
+
 internal fun failedTitle(kind: OpKind, container: String, creating: Boolean): String = when (kind) {
     OpKind.SWITCH -> if (creating) "Couldn't create $container" else "Couldn't change $container's image"
     OpKind.UPGRADE -> "Couldn't update $container"
@@ -241,8 +253,7 @@ private fun Failed(
     val offerInsecure = e.kind == ErrorKind.SIGNATURE && !op.insecure && op.ref != null && !Images.isKnown(op.ref)
 
     val (reason, help) = when (e.kind) {
-        ErrorKind.SIGNATURE -> "This image's signature didn't check out" to
-            "Nothing was downloaded or unpacked. Either the image isn't signed by anyone Selkie trusts, or it was changed on the way."
+        ErrorKind.SIGNATURE -> signatureFailure(op.kind, op.container)
         ErrorKind.NETWORK -> "The download stopped" to
             "Selkie lost the connection. What was downloaded is kept, so trying again picks up from there."
         ErrorKind.STORAGE -> "Not enough space" to
@@ -269,7 +280,9 @@ private fun Failed(
         val wide = Modifier.fillMaxWidth().heightIn(min = 56.dp)
         when (e.kind) {
             ErrorKind.SIGNATURE -> {
-                if (onChooseImage != null) Button(onClick = { onChooseImage(op) }, wide) { Text("Choose another image") }
+                // An update that fails its check leaves the container as it was: keeping it is the safe answer.
+                if (op.kind == OpKind.UPGRADE) Button(onClick = onDismiss, wide) { Text("Keep the current version") }
+                else if (onChooseImage != null) Button(onClick = { onChooseImage(op) }, wide) { Text("Choose another image") }
                 else Button(onClick = onDismiss, wide) { Text("Back") }
                 if (offerInsecure) {
                     OutlinedButton(onClick = { confirmInsecure = true }, wide) { Text("Use it without checking…") }
@@ -298,7 +311,8 @@ private fun Failed(
             if (op.stderrTail.isNotBlank()) TextButton(onClick = { showLog = !showLog }) {
                 Text(if (showLog) "Hide log" else "Show log")
             }
-            if (e.kind != ErrorKind.SIGNATURE || onChooseImage != null) TextButton(onClick = onDismiss) { Text("Back") }
+            if (e.kind != ErrorKind.SIGNATURE || (onChooseImage != null && op.kind != OpKind.UPGRADE))
+                TextButton(onClick = onDismiss) { Text("Back") }
         }
     }
     if (showLog) SelkieCard(Modifier.fillMaxWidth(), tone = CardTone.Low) {

@@ -78,4 +78,12 @@ class PublishersTest {
         assertEquals(true, t.kept(io.github.keplersj.selkie.storage.ContainerUse("d", 0, 1L shl 30, 1)).startsWith("1 version kept · "))
         assertEquals(true, t.kept(io.github.keplersj.selkie.storage.ContainerUse("d", 0, 1L shl 30, 2)).startsWith("2 versions kept · "))
     }
+
+    @Test fun a_failed_check_at_update_keeps_the_container_and_says_so() {
+        val (title, body) = io.github.keplersj.selkie.ui.signatureFailure(io.github.keplersj.selkie.service.OpKind.UPGRADE, "work")
+        assertEquals("This update isn't signed by the image's publisher", title)
+        assertEquals(true, body.startsWith("work stays on the version it has"))
+        assertEquals("This image's signature didn't check out",
+            io.github.keplersj.selkie.ui.signatureFailure(io.github.keplersj.selkie.service.OpKind.SWITCH, "work").first)
+    }
 }
