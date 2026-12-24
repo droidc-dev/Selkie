@@ -748,7 +748,9 @@ fun TransferPreview() = PreviewFrame {
     TransferContent(
         missing = listOf(io.github.keplersj.selkie.transfer.ContainerMemo.Entry("work", Images.CENTOS)),
         use = listOf(io.github.keplersj.selkie.storage.ContainerUse("default", yourFiles = 6_657_199_308, system = 3_865_470_566, versions = 2)),
-        onCreateAgain = {}, onForget = {}, onBack = noop)
+        onCreateAgain = {}, onForget = {}, onBack = noop,
+        backups = listOf(BackupRow("default", "Your files: 6.2 GB", enabled = true),
+            BackupRow("dev", "Running. Stop it first, so the files don't change while they are copied.", enabled = false)))
 }
 
 @PhonePreviews @TabletPreview

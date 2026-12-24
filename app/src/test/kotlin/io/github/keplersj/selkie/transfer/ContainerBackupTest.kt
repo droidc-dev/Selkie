@@ -1,0 +1,144 @@
+package io.github.keplersj.selkie.transfer
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
+
+class ContainerBackupTest {
+    @get:Rule val tmp = TemporaryFolder()
+    private val note = ContainerBackup.Note(container = "work", image = "ghcr.io/projectbluefin/bluefin-lts:stable", created = "2026-12-24")
+
+    private fun home(): File = File(tmp.root, "src/home").apply {
+        File(this, "kepler/Documents").mkdirs()
+        File(this, "kepler/Documents/notes.txt").writeText("hello")
+        File(this, "kepler/.bashrc").writeText("alias ll='ls -l'\n")
+        File(this, "kepler/empty").mkdirs()
+        File(this, "kepler/big.bin").writeBytes(ByteArray(70_000) { (it % 251).toByte() })
+        File(this, "kepler/run.sh").apply { writeText("#!/bin/sh\n"); Files.setPosixFilePermissions(toPath(), PosixFilePermissions.fromString("rwxr-x---")) }
+        Files.createSymbolicLink(File(this, "kepler/link").toPath(), File("Documents/notes.txt").toPath())
+        val long = "d".repeat(60)
+        File(this, "kepler/$long/$long").mkdirs()
+        File(this, "kepler/$long/$long/ünïcode name.txt").writeText("long")
+    }
+
+    private fun archive(h: File = home()): ByteArray = ByteArrayOutputStream().also { ContainerBackup.save(h, note, it) }.toByteArray()
+
+    @Test fun a_backup_round_trips_files_folders_links_modes_and_long_names() {
+        val src = home()
+        val bytes = archive(src)
+        assertEquals(0, bytes.size % 512)
+        assertEquals(note, ContainerBackup.readNote(ByteArrayInputStream(bytes)))
+        val dst = File(tmp.root, "dst/home")
+        val r = ContainerBackup.restore(ByteArrayInputStream(bytes), dst)
+        assertEquals(0, r.refused)
+        assertEquals("hello", File(dst, "kepler/Documents/notes.txt").readText())
+        assertEquals("alias ll='ls -l'\n", File(dst, "kepler/.bashrc").readText())
+        assertTrue(File(dst, "kepler/empty").isDirectory)
+        assertTrue(File(src, "kepler/big.bin").readBytes().contentEquals(File(dst, "kepler/big.bin").readBytes()))
+        assertEquals("rwxr-x---", PosixFilePermissions.toString(Files.getPosixFilePermissions(File(dst, "kepler/run.sh").toPath())))
+        assertEquals("Documents/notes.txt", Files.readSymbolicLink(File(dst, "kepler/link").toPath()).toString())
+        val long = "d".repeat(60)
+        assertEquals("long", File(dst, "kepler/$long/$long/ünïcode name.txt").readText())
+    }
+
+    @Test fun restoring_replaces_same_named_files_and_leaves_the_rest() {
+        val bytes = archive()
+        val dst = File(tmp.root, "dst/home").apply {
+            File(this, "kepler/Documents").mkdirs()
+            File(this, "kepler/Documents/notes.txt").writeText("older")
+            File(this, "kepler/Documents/only-here.txt").writeText("keep")
+        }
+        ContainerBackup.restore(ByteArrayInputStream(bytes), dst)
+        assertEquals("hello", File(dst, "kepler/Documents/notes.txt").readText())
+        assertEquals("keep", File(dst, "kepler/Documents/only-here.txt").readText())
+    }
+
+    private fun hostile(build: (Tar.Writer) -> Unit): ByteArray = ByteArrayOutputStream().also { o ->
+        val w = Tar.Writer(o); build(w); w.finish()
+    }.toByteArray()
+
+    private fun file(w: Tar.Writer, name: String, text: String) =
+        w.put(Tar.Entry(name, Tar.Kind.File, 0x1a4, text.length.toLong()), text.byteInputStream())
+
+    @Test fun a_hostile_backup_cannot_write_outside_the_home_folder() {
+        val outside = File(tmp.root, "outside").apply { mkdirs() }
+        val bytes = hostile { w ->
+            file(w, "home/../../outside/a", "x")
+            file(w, "/etc/passwd", "x")
+            file(w, "etc/passwd", "x")
+            file(w, "home/ok/./b", "x")
+            // A link out, then a file through it.
+            w.put(Tar.Entry("home/kepler/out", Tar.Kind.Link, 0x1ff, target = outside.path))
+            file(w, "home/kepler/out/planted", "x")
+            file(w, "home/kepler/fine.txt", "ok")
+        }
+        val dst = File(tmp.root, "dst/home")
+        val r = ContainerBackup.restore(ByteArrayInputStream(bytes), dst)
+        assertEquals(0, outside.list()!!.size)
+        assertEquals("ok", File(dst, "kepler/fine.txt").readText())
+        assertEquals(5, r.refused)
+        assertFalse(File(tmp.root, "dst/etc").exists())
+    }
+
+    @Test fun a_link_already_in_the_container_is_not_written_through() {
+        val outside = File(tmp.root, "outside").apply { mkdirs(); File(this, "victim").writeText("mine") }
+        val dst = File(tmp.root, "dst/home").apply { mkdirs() }
+        Files.createSymbolicLink(File(dst, "kepler").toPath(), outside.toPath())
+        Files.createSymbolicLink(File(dst, "victim").toPath(), File(outside, "victim").toPath())
+        val bytes = hostile { w -> file(w, "home/kepler/a", "x"); file(w, "home/victim", "replaced") }
+        val r = ContainerBackup.restore(ByteArrayInputStream(bytes), dst)
+        assertEquals(1, r.refused)
+        assertEquals(listOf("victim"), outside.list()!!.toList())
+        // The link itself was replaced by the file; what it pointed at is untouched.
+        assertEquals("mine", File(outside, "victim").readText())
+        assertEquals("replaced", File(dst, "victim").readText())
+        assertFalse(Files.isSymbolicLink(File(dst, "victim").toPath()))
+    }
+
+    @Test fun only_a_real_note_is_accepted() {
+        assertNull(ContainerBackup.readNote(ByteArrayInputStream(ByteArray(2048))))
+        assertNull(ContainerBackup.readNote(ByteArrayInputStream("not a tar".toByteArray())))
+        assertNull(ContainerBackup.readNote(ByteArrayInputStream(hostile { w -> file(w, "home/a", "x") })))
+        assertNull(ContainerBackup.parseNote("""{"version":1,"container":"../x","image":"ghcr.io/a/b"}"""))
+        assertNull(ContainerBackup.parseNote("""{"version":1,"container":"work","image":"a b; rm"}"""))
+        assertNull(ContainerBackup.parseNote("""{"version":2,"container":"work","image":"ghcr.io/a/b"}"""))
+        assertEquals("work", ContainerBackup.parseNote("""{"version":1,"container":"work","image":"ghcr.io/a/b:1","extra":1}""")!!.container)
+        assertEquals("work.selkie-backup.tar", ContainerBackup.fileName("work"))
+    }
+
+    @Test fun pax_records_count_their_own_length() {
+        assertEquals("12 path=abc\n", Tar.record("path", "abc"))
+        val long = Tar.record("path", "x".repeat(200))
+        assertEquals(long.length, long.substringBefore(' ').toInt())
+        assertEquals(listOf("path" to "a b=c", "linkpath" to "é"), Tar.records(Tar.record("path", "a b=c") + Tar.record("linkpath", "é")))
+    }
+
+    @Test fun the_systems_tar_can_read_a_backup() {
+        val f = File(tmp.root, "b.tar").apply { writeBytes(archive()) }
+        val p = runCatching { ProcessBuilder("tar", "-tf", f.path).redirectErrorStream(true).start() }.getOrNull() ?: return
+        val listing = p.inputStream.bufferedReader().readText()
+        assertEquals(listing, 0, p.waitFor())
+        assertTrue(listing, "selkie-backup.json" in listing && "home/kepler/Documents/notes.txt" in listing)
+        assertTrue(listing, "ünïcode name.txt" in listing || "name.txt" in listing)
+    }
+
+    @Test fun the_screen_says_what_happened_and_why_a_backup_must_wait() {
+        assertEquals("Saved 12 files from work", io.github.keplersj.selkie.ui.backupResult("work", ContainerBackup.Saved(12, 0)))
+        assertEquals("Saved 12 files from work. 2 couldn't be read and were left out.",
+            io.github.keplersj.selkie.ui.backupResult("work", ContainerBackup.Saved(12, 2)))
+        assertEquals("Restored 3 files into work. 1 entries were refused.",
+            io.github.keplersj.selkie.ui.restoreResult("work", ContainerBackup.Restored(3, 1)))
+        assertNull(io.github.keplersj.selkie.ui.backupBlocked(running = false, rootMode = false))
+        assertTrue(io.github.keplersj.selkie.ui.backupBlocked(running = true, rootMode = false)!!.startsWith("Running"))
+        assertTrue(io.github.keplersj.selkie.ui.backupBlocked(running = true, rootMode = true)!!.startsWith("Root mode"))
+    }
+}
