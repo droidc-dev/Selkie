@@ -112,8 +112,9 @@ refused, so use the Developer options toggle.
   Selkie, which asks before every start, shows the app's frames on a picture that follows the head in
   Full Space in place of the panels, brings its own controls up on the back (menu) button, and says
   why with a log when an app can't start. Head pose only: no controllers, hands or cameras reach the
-  container. OpenGL apps only (no Vulkan, so most commercial titles won't start), drawn without the
-  graphics chip and copied frame by frame, without reprojection: expect it to be slow and to swim.
+  container. Apps that draw with Vulkan or OpenGL, on the CPU unless a Vulkan app is started on
+  the graphics chip as "GPU" in `architecture.md` says, and copied frame by frame, without
+  reprojection: expect it to be slow and to swim. The Vulkan side has run on a software driver only.
   Inert until the pinned droidc release carries `libxrshim.so`, and not in root mode. Checked by
   unit tests and screenshots of the panels; the runtime ran the stock `hello_xr` against a stand-in
   host on a PC. Nothing of it has run on a headset or an emulator: the picture's placement and

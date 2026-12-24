@@ -1152,7 +1152,7 @@ fun XrControlsPreview() = XrPanelFrame { XrControlsPanel("SteamVR", "games", min
 @XrPanelPreview
 @Composable
 fun XrCantStartPreview() = XrPanelFrame {
-    XrCantStartPanel("SteamVR", "It draws with something other than OpenGL, which is all Selkie can show from a container.",
+    XrCantStartPanel("SteamVR", "It draws with something other than Vulkan or OpenGL, which are all Selkie can show from a container.",
         log = emptyList(), onBack = noop)
 }
 

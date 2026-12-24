@@ -33,6 +33,10 @@ object XrWire {
     /** The app draws nothing; it only wants to know where the head is. */
     const val HEADLESS = 1
     const val OPENGL = 2
+    const val VULKAN = 4
+    private const val SHOWABLE = HEADLESS or OPENGL or VULKAN
+    /** Whether droidc can hand over the pictures of an app that said [flags]. */
+    fun showable(flags: Int) = flags and SHOWABLE != 0
     /** One eye is never larger than this on a side. */
     const val MAX_EYE = 4096
     private const val MAX_BODY = 2 * MAX_EYE * MAX_EYE * 4 + 64
@@ -153,8 +157,8 @@ object XrNeeds {
             "This container's droidc speaks a different version of Selkie's headset link (${hello.version}, Selkie has ${XrWire.VERSION})."
         !headset -> "This device isn't a headset."
         busy -> "Another app already has the headset. Stop it first."
-        hello.flags and (XrWire.HEADLESS or XrWire.OPENGL) == 0 ->
-            "It draws with something other than OpenGL, which is all Selkie can show from a container."
+        !XrWire.showable(hello.flags) ->
+            "It draws with something other than Vulkan or OpenGL, which are all Selkie can show from a container."
         else -> null
     }
 
@@ -167,6 +171,7 @@ object XrNeeds {
         "app: ${name(hello)}" + hello.engine.filter { !it.isISOControl() }.trim().take(40).let { if (it.isEmpty()) "" else " (engine: $it)" },
         "link version: ${hello.version}",
         "graphics: " + when {
+            hello.flags and XrWire.VULKAN != 0 -> "Vulkan"
             hello.flags and XrWire.OPENGL != 0 -> "OpenGL"
             hello.flags and XrWire.HEADLESS != 0 -> "none (headless)"
             else -> "unsupported"

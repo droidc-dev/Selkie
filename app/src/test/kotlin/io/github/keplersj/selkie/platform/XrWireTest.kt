@@ -67,6 +67,8 @@ class XrWireTest {
         assertNull(XrNeeds.refusal(hello(flags = XrWire.HEADLESS), headset = true, busy = false))
         assertEquals("This device isn't a headset.", XrNeeds.refusal(hello(), headset = false, busy = false))
         assertTrue(XrNeeds.refusal(hello(), headset = true, busy = true)!!.startsWith("Another app already has the headset"))
+        assertNull(XrNeeds.refusal(hello(flags = XrWire.VULKAN), headset = true, busy = false))
+        assertTrue(XrNeeds.describe(hello(flags = XrWire.VULKAN)).contains("graphics: Vulkan"))
         assertTrue(XrNeeds.refusal(hello(flags = 0), headset = true, busy = false)!!.contains("OpenGL"))
         assertTrue(XrNeeds.refusal(hello(version = 2), headset = true, busy = false)!!.contains("different version"))
     }
