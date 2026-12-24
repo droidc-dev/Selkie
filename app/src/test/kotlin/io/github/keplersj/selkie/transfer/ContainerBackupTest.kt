@@ -284,6 +284,9 @@ class ContainerBackupTest {
         val e = runCatching { RootBackup.save(note, run(listOf("sh", "-c", "echo 'su: permission denied' >&2; exit 1")), out) }.exceptionOrNull()
         assertEquals("su: permission denied", e?.message)
         assertEquals(0, out.size())
+        // Its output can end before it says why.
+        val late = runCatching { RootBackup.save(note, run(listOf("sh", "-c", "exec >&-; sleep 0.3; echo 'su: not now' >&2; exit 1")), out) }.exceptionOrNull()
+        assertEquals("su: not now", late?.message)
         assertEquals("This container has no tar program. Install tar in it and try again.", RootBackup.failure(127, "sh: tar: not found"))
         val gone = runCatching { RootBackup.save(note, run(RootBackup.saveCommand(false, "/nonexistent-root")), out) }.exceptionOrNull()
         assertTrue(gone is java.io.IOException)

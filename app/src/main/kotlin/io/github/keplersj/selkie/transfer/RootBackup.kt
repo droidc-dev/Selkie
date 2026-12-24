@@ -66,8 +66,10 @@ object RootBackup {
         while (n < BLOCK) { val r = input.read(first, n, BLOCK - n); if (r < 0) break; n += r }
         // Anything but a tar here is a message from su or the engine, not the container's files.
         if (n < BLOCK || String(first, 257, 5, Charsets.ISO_8859_1) != "ustar") {
+            // Read before the process is ended: ending it closes what it said, reason included.
+            val reason = said()
             process.destroy()
-            throw IOException(failure(process.waitFor(), said()))
+            throw IOException(failure(process.waitFor(), reason))
         }
         ContainerBackup.putNote(Tar.Writer(out), note.copy(owners = true))
         out.write(first)
