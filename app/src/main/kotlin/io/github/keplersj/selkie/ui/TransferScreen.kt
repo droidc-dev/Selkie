@@ -54,15 +54,39 @@ internal fun notCarriedText(use: List<ContainerUse>?): String = when {
 data class BackupRow(val name: String, val note: String, val enabled: Boolean)
 
 /** Why a container can't be backed up or restored into right now, or null when it can. */
-internal fun backupBlocked(running: Boolean, rootMode: Boolean): String? = when {
-    rootMode -> "Root mode: its files belong to other users, so Selkie can't read them"
-    running -> "Running. Stop it first, so the files don't change while they are copied."
-    else -> null
-}
+internal fun backupBlocked(running: Boolean): String? =
+    if (running) "Running. Stop it first, so the files don't change while they are copied." else null
+
+/**
+ * Saves [name]'s backup to [out]. A root-mode container's files belong to its own users, so root makes
+ * that one, with the container's own tar ([RootBackup]).
+ */
+internal suspend fun saveBackup(service: SessionService, root: java.io.File, name: String, note: ContainerBackup.Note,
+                                out: java.io.OutputStream, system: Boolean): ContainerBackup.Saved =
+    if (rootModeEnabled(service, name)) {
+        service.rootOneOff(name, io.github.keplersj.selkie.transfer.RootBackup.saveCommand(system)) { p ->
+            io.github.keplersj.selkie.transfer.RootBackup.save(note.copy(system = system), p, out)
+        }
+    } else ContainerBackup.save(HomeFiles.homeDir(root, name), note, out, system = if (system) HomeFiles.varDir(root, name) else null)
+
+/**
+ * Restores the backup in [input] into [note]'s container, with `/var` when [system] asks and the backup
+ * has it. In root mode the container's own tar unpacks it inside the container; system changes are
+ * only restored there from a backup that kept the files' owners.
+ */
+internal suspend fun restoreBackup(service: SessionService, root: java.io.File, note: ContainerBackup.Note,
+                                   input: java.io.InputStream, system: Boolean): ContainerBackup.Restored =
+    if (rootModeEnabled(service, note.container)) {
+        val sys = system && note.system && note.owners
+        service.rootOneOff(note.container, io.github.keplersj.selkie.transfer.RootBackup.restoreCommand(note.owners, sys)) { p ->
+            io.github.keplersj.selkie.transfer.RootBackup.restore(input, p, leftOut = if (note.system && !sys) 1 else 0)
+        }
+    } else ContainerBackup.restore(input, HomeFiles.homeDir(root, note.container),
+        system = if (system && note.system) HomeFiles.varDir(root, note.container) else null)
 
 /** `Saved work's files`, with what was left out. */
 internal fun backupResult(container: String, saved: ContainerBackup.Saved): String =
-    "Saved ${saved.files} files from $container" + if (saved.skipped > 0) ". ${saved.skipped} couldn't be read and were left out." else ""
+    (if (saved.files < 0) "Saved $container's files, as root" else "Saved ${saved.files} files from $container") + if (saved.skipped > 0) ". ${saved.skipped} couldn't be read and were left out." else ""
 
 /** The choice to also restore `/var`, and what it risks: more when the container's image isn't the backup's. */
 internal fun systemRestoreWarning(backupImage: String, installedImage: String?): String =
@@ -80,17 +104,19 @@ internal fun backupAllNote(rows: List<BackupRow>): String {
     val out = rows.filter { !it.enabled }.map { it.name }
     return "One file each, in a folder you choose" + when (out.size) {
         0 -> ""
-        1 -> ". Not ${out[0]}: it is running or in root mode."
-        else -> ". Not ${out.dropLast(1).joinToString(", ")} or ${out.last()}: running or in root mode."
+        1 -> ". Not ${out[0]}: it is running."
+        else -> ". Not ${out.dropLast(1).joinToString(", ")} or ${out.last()}: they are running."
     }
 }
 
 /** What "Back up all" did: [done] by container, [failed] the ones that couldn't be written. */
 internal fun backupAllResult(done: Map<String, ContainerBackup.Saved>, failed: List<String>): String {
-    val files = done.values.sumOf { it.files }
+    val files = done.values.sumOf { maxOf(0, it.files) }
+    val counted = done.values.all { it.files >= 0 }
     val skipped = done.values.sumOf { it.skipped }
     return listOfNotNull(
-        if (done.isEmpty()) null else "Saved ${done.size} ${if (done.size == 1) "backup" else "backups"}, $files files in all",
+        if (done.isEmpty()) null else "Saved ${done.size} ${if (done.size == 1) "backup" else "backups"}" +
+            if (counted) ", $files files in all" else "",
         if (skipped > 0) "$skipped couldn't be read and were left out" else null,
         if (failed.isEmpty()) null else "Couldn't save ${failed.joinToString(", ")}",
     ).joinToString(". ").ifEmpty { "Nothing to back up" }
@@ -111,7 +137,7 @@ internal fun backupArrived(container: String, image: String, here: Boolean, bloc
 }
 
 internal fun restoreResult(container: String, r: ContainerBackup.Restored): String =
-    listOfNotNull("Restored ${r.files} files into $container",
+    listOfNotNull(if (r.files < 0) "Restored the backup into $container, as root" else "Restored ${r.files} files into $container",
         if (r.refused > 0) "${r.refused} entries were refused" else null,
         if (r.leftOut > 0) "The backup's system changes were left out" else null).joinToString(". ") +
         if (r.refused > 0 || r.leftOut > 0) "." else ""
@@ -266,8 +292,7 @@ fun TransferScreen(service: SessionService, onCreateAgain: (ContainerMemo.Entry)
     }
     val installed = summaries(state)
     fun blocked(name: String): String? = backupBlocked(
-        running = installed.firstOrNull { it.name == name }?.running == true || state.desktopContainer == name,
-        rootMode = rootModeEnabled(ctx, name))
+        running = installed.firstOrNull { it.name == name }?.running == true || state.desktopContainer == name)
 
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/x-tar")) { uri ->
         val name = saving
@@ -280,8 +305,7 @@ fun TransferScreen(service: SessionService, onCreateAgain: (ContainerMemo.Entry)
                 runCatching {
                     val note = ContainerBackup.Note(container = name, image = image, created = java.time.Instant.now().toString())
                     ctx.contentResolver.openOutputStream(uri, "wt")!!.buffered().use { out ->
-                        backupResult(name, ContainerBackup.save(HomeFiles.homeDir(root, name), note, out,
-                            system = if (system) HomeFiles.varDir(root, name) else null))
+                        backupResult(name, saveBackup(service, root, name, note, out, system))
                     }
                 }.getOrElse { "Couldn't save the backup: ${it.message ?: it.javaClass.simpleName}" }
             }
@@ -304,8 +328,7 @@ fun TransferScreen(service: SessionService, onCreateAgain: (ContainerMemo.Entry)
                             ContainerBackup.fileName(name))!!
                         val note = ContainerBackup.Note(container = name, image = images[name].orEmpty(), created = java.time.Instant.now().toString())
                         ctx.contentResolver.openOutputStream(file, "wt")!!.buffered().use { out ->
-                            ContainerBackup.save(HomeFiles.homeDir(root, name), note, out,
-                                system = if (system) HomeFiles.varDir(root, name) else null)
+                            saveBackup(service, root, name, note, out, system)
                         }
                     }.getOrNull()
                 }
@@ -357,8 +380,7 @@ fun TransferScreen(service: SessionService, onCreateAgain: (ContainerMemo.Entry)
                             val f = java.io.File(dir, ContainerBackup.fileName(name))
                             val note = ContainerBackup.Note(container = name, image = image, created = java.time.Instant.now().toString())
                             f.outputStream().buffered().use { out ->
-                                ContainerBackup.save(HomeFiles.homeDir(root, name), note, out,
-                                    system = if (system) HomeFiles.varDir(root, name) else null)
+                                saveBackup(service, root, name, note, out, system)
                             }
                             f
                         }.onFailure { BackupShare.freshDir(ctx.cacheDir) }
@@ -408,8 +430,7 @@ fun TransferScreen(service: SessionService, onCreateAgain: (ContainerMemo.Entry)
                             result = withContext(Dispatchers.IO) {
                                 runCatching {
                                     ctx.contentResolver.openInputStream(uri)!!.buffered().use { input ->
-                                        restoreResult(note.container, ContainerBackup.restore(input, HomeFiles.homeDir(root, note.container),
-                                            system = if (restoreSystem && note.system) HomeFiles.varDir(root, note.container) else null))
+                                        restoreResult(note.container, restoreBackup(service, root, note, input, restoreSystem))
                                     }
                                 }.getOrElse { "Couldn't restore the backup: ${it.message ?: it.javaClass.simpleName}" }
                             }

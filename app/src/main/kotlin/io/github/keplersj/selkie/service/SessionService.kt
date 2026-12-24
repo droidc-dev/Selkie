@@ -2282,6 +2282,26 @@ class SessionService : Service() {
             guestEnv = GuestFiles.guestEnv(env, spec), storage = storage.binds)
     }
 
+    /**
+     * Root mode: runs [guestCmd] in [container], which must be stopped, as a container of its own for
+     * as long as the command takes, sealed off where the engine can, and gives its process to [use].
+     * Fails where root mode can't run a command on this device.
+     */
+    suspend fun <T> rootOneOff(container: String, guestCmd: List<String>, use: (Process) -> T): T {
+        val env = newEnv(container)
+        val spec = (DroidcClient(env).shellSpec() as? DroidcOutcome.Success)?.shellSpec()
+            ?: throw java.io.IOException("the engine couldn't describe $container")
+        val launcher = rootLauncher(env, null)
+            ?: throw java.io.IOException("root mode needs root and an engine that runs a container as root")
+        val inv = builder(env, spec, launcher).command(guestCmd, keeper = true)
+        val p = Runtime.getRuntime().exec(inv.argv.toTypedArray(), inv.envArray)
+        try { return use(p) } finally {
+            runCatching { p.destroy() }
+            // The pid it left names no container any more: nothing may join it.
+            runCatching { launcher.keeperPid.delete() }
+        }
+    }
+
     /** Sets [ServiceState.rootSession] for the container on screen. Asks the engine once; off the main thread. */
     private fun refreshRootSession() {
         val container = _state.value.container

@@ -88,8 +88,7 @@ class ShareActivity : ComponentActivity() {
                         val ask = io.github.keplersj.selkie.ui.backupArrived(note.container,
                             io.github.keplersj.selkie.ui.imageTitle(note.image), here = summary != null,
                             blocked = if (summary == null) null else io.github.keplersj.selkie.ui.backupBlocked(
-                                running = summary.running || state.desktopContainer == note.container,
-                                rootMode = rootModeEnabled(this, note.container)))
+                                running = summary.running || state.desktopContainer == note.container))
                         androidx.compose.material3.AlertDialog(
                             onDismissRequest = { finish() },
                             title = { androidx.compose.material3.Text(ask.title) },
@@ -106,8 +105,7 @@ class ShareActivity : ComponentActivity() {
                                                 runCatching {
                                                     contentResolver.openInputStream(items.single().uri!!)!!.buffered().use { input ->
                                                         io.github.keplersj.selkie.ui.restoreResult(note.container,
-                                                            io.github.keplersj.selkie.transfer.ContainerBackup.restore(input,
-                                                                HomeFiles.homeDir(root, note.container)))
+                                                            io.github.keplersj.selkie.ui.restoreBackup(service!!, root, note, input, system = false))
                                                     }
                                                 }.getOrElse { "Couldn't restore the backup: ${it.message ?: it.javaClass.simpleName}" }
                                             }

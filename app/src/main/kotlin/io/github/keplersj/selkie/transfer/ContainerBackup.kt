@@ -32,7 +32,9 @@ object ContainerBackup {
     @Serializable
     data class Note(val version: Int = VERSION, val container: String = "", val image: String = "", val created: String = "",
                     /** Whether the file also holds `/var`. */
-                    val system: Boolean = false)
+                    val system: Boolean = false,
+                    /** Whether the files carry their owners: a root-mode container's backup ([RootBackup]). */
+                    val owners: Boolean = false)
 
     data class Saved(val files: Int, val skipped: Int)
     /** [leftOut] counts the system's files in a backup that were not asked for at restore. */
@@ -54,8 +56,7 @@ object ContainerBackup {
     fun save(home: File, note: Note, out: OutputStream, system: File? = null): Saved {
         @Suppress("NAME_SHADOWING") val note = note.copy(system = system != null)
         val tar = Tar.Writer(out)
-        val text = json.encodeToString(Note.serializer(), note).toByteArray()
-        tar.put(Tar.Entry(NOTE, Tar.Kind.File, 0x1a4, text.size.toLong(), System.currentTimeMillis() / 1000), text.inputStream())
+        putNote(tar, note)
         var files = 0
         var skipped = 0
         fun walk(dir: File, rel: String) {
@@ -82,6 +83,12 @@ object ContainerBackup {
         if (system != null && Files.isDirectory(system.toPath(), NOFOLLOW_LINKS)) walk(system, SYSTEM_PREFIX)
         tar.finish()
         return Saved(files, skipped)
+    }
+
+    /** [note] as a backup's first entry. */
+    internal fun putNote(tar: Tar.Writer, note: Note) {
+        val text = json.encodeToString(Note.serializer(), note).toByteArray()
+        tar.put(Tar.Entry(NOTE, Tar.Kind.File, 0x1a4, text.size.toLong(), System.currentTimeMillis() / 1000), text.inputStream())
     }
 
     /** The note at the start of a backup, or null if [input] isn't one. Reads no further. */
@@ -114,6 +121,8 @@ object ContainerBackup {
         while (true) {
             val e = tar.next() ?: break
             if (e.name == NOTE) continue
+            // Another tar lists the two folders themselves; they are already there.
+            if (e.kind == Tar.Kind.Dir && (e.name + "/" == PREFIX || e.name + "/" == SYSTEM_PREFIX)) continue
             val inSystem = e.name.startsWith(SYSTEM_PREFIX)
             if (inSystem && systemTop == null) { leftOut++; continue }
             if (!inSystem && !e.name.startsWith(PREFIX)) { refused++; continue }

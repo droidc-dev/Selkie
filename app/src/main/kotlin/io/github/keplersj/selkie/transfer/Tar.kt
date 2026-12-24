@@ -77,6 +77,16 @@ object Tar {
                     continue
                 }
                 if (type == 'g') { skip(rawSize + padOf(rawSize)); continue }
+                // GNU tar's long names (a root-mode container's own tar writes these): the next entry's.
+                if (type == 'L' || type == 'K') {
+                    if (rawSize > MAX_PAX) throw IOException("backup header too large")
+                    val body = ByteArray(rawSize.toInt())
+                    if (!readFully(body)) throw EOFException()
+                    skip(padOf(rawSize).toLong())
+                    val v = String(body).trimEnd('\u0000')
+                    if (type == 'L') path = v else link = v
+                    continue
+                }
                 val prefix = text(h, 345, 155)
                 val name = path ?: (if (prefix.isEmpty()) text(h, 0, 100) else prefix + "/" + text(h, 0, 100))
                 val kind = when (type) {

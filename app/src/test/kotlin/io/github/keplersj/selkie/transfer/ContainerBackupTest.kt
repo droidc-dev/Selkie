@@ -137,16 +137,20 @@ class ContainerBackupTest {
             io.github.keplersj.selkie.ui.backupResult("work", ContainerBackup.Saved(12, 2)))
         assertEquals("Restored 3 files into work. 1 entries were refused.",
             io.github.keplersj.selkie.ui.restoreResult("work", ContainerBackup.Restored(3, 1)))
-        assertNull(io.github.keplersj.selkie.ui.backupBlocked(running = false, rootMode = false))
-        assertTrue(io.github.keplersj.selkie.ui.backupBlocked(running = true, rootMode = false)!!.startsWith("Running"))
-        assertTrue(io.github.keplersj.selkie.ui.backupBlocked(running = true, rootMode = true)!!.startsWith("Root mode"))
+        assertNull(io.github.keplersj.selkie.ui.backupBlocked(running = false))
+        assertTrue(io.github.keplersj.selkie.ui.backupBlocked(running = true)!!.startsWith("Running"))
+        assertEquals("Saved work's files, as root", io.github.keplersj.selkie.ui.backupResult("work", ContainerBackup.Saved(RootBackup.UNCOUNTED, 0)))
+        assertEquals("Restored the backup into work, as root. The backup's system changes were left out.",
+            io.github.keplersj.selkie.ui.restoreResult("work", ContainerBackup.Restored(RootBackup.UNCOUNTED, 0, 1)))
+        assertEquals("Saved 2 backups", io.github.keplersj.selkie.ui.backupAllResult(
+            mapOf("a" to ContainerBackup.Saved(RootBackup.UNCOUNTED, 0), "b" to ContainerBackup.Saved(3, 0)), emptyList()))
     }
 
     @Test fun backing_up_all_says_how_many_which_are_left_out_and_what_happened() {
         val rows = listOf(io.github.keplersj.selkie.ui.BackupRow("default", "", true), io.github.keplersj.selkie.ui.BackupRow("work", "", true),
             io.github.keplersj.selkie.ui.BackupRow("dev", "Running", false))
         assertEquals("Back up all 2", io.github.keplersj.selkie.ui.backupAllTitle(rows))
-        assertEquals("One file each, in a folder you choose. Not dev: it is running or in root mode.", io.github.keplersj.selkie.ui.backupAllNote(rows))
+        assertEquals("One file each, in a folder you choose. Not dev: it is running.", io.github.keplersj.selkie.ui.backupAllNote(rows))
         assertEquals("One file each, in a folder you choose", io.github.keplersj.selkie.ui.backupAllNote(rows.take(2)))
         assertEquals("Saved 2 backups, 15 files in all. 1 couldn't be read and were left out. Couldn't save dev",
             io.github.keplersj.selkie.ui.backupAllResult(mapOf("default" to ContainerBackup.Saved(12, 1), "work" to ContainerBackup.Saved(3, 0)), listOf("dev")))
@@ -205,5 +209,83 @@ class ContainerBackupTest {
         val running = io.github.keplersj.selkie.ui.backupArrived("work", "Fedora", here = true, blocked = "Running.")
         assertFalse(running.canRestore)
         assertEquals("Running.", running.body)
+    }
+
+    private fun run(cmd: List<String>): Process = ProcessBuilder(cmd).start()
+
+    /** Root mode's backup, with this machine's own tar standing in for the container's. */
+    @Test fun a_root_backup_is_made_by_the_container_s_tar_and_restores_either_way() {
+        val base = Files.createTempDirectory("root-backup").toFile()
+        val guest = java.io.File(base, "guest").apply { mkdir() }
+        val long = "d".repeat(120)
+        java.io.File(guest, "home/me/$long").mkdirs()
+        java.io.File(guest, "home/me/notes.txt").writeText("hello")
+        java.io.File(guest, "home/me/$long/deep.txt").writeText("deep")
+        Files.createSymbolicLink(java.io.File(guest, "home/me/link").toPath(), java.nio.file.Paths.get("notes.txt"))
+        java.io.File(guest, "var/lib").mkdirs()
+        java.io.File(guest, "var/lib/state").writeText("state")
+        java.io.File(guest, "etc").mkdir()
+
+        val file = java.io.File(base, "work.tar")
+        val note = ContainerBackup.Note(container = "work", image = "docker.io/library/debian:stable", created = "now")
+        file.outputStream().use { out ->
+            assertEquals(RootBackup.UNCOUNTED, RootBackup.save(note.copy(system = true), run(RootBackup.saveCommand(true, guest.path)), out).files)
+        }
+        val read = file.inputStream().use(ContainerBackup::readNote)!!
+        assertTrue(read.owners && read.system)
+        assertEquals("work", read.container)
+
+        // Into a container outside root mode: Selkie's own reader takes the other tar's long names.
+        val home = java.io.File(base, "plain-home").apply { mkdir() }
+        val sys = java.io.File(base, "plain-var").apply { mkdir() }
+        val r = file.inputStream().use { ContainerBackup.restore(it, home, sys) }
+        assertEquals(0, r.refused)
+        assertEquals("hello", java.io.File(home, "me/notes.txt").readText())
+        assertEquals("deep", java.io.File(home, "me/$long/deep.txt").readText())
+        assertTrue(Files.isSymbolicLink(java.io.File(home, "me/link").toPath()))
+        assertEquals("state", java.io.File(sys, "lib/state").readText())
+
+        // Into a root-mode container, with and without the system's changes.
+        val two = java.io.File(base, "guest2").apply { mkdir() }
+        file.inputStream().use { RootBackup.restore(it, run(RootBackup.restoreCommand(owners = true, system = false, root = two.path))) }
+        assertEquals("deep", java.io.File(two, "home/me/$long/deep.txt").readText())
+        assertFalse(java.io.File(two, "var").exists())
+        assertFalse(java.io.File(two, ContainerBackup.NOTE).exists())
+        file.inputStream().use { RootBackup.restore(it, run(RootBackup.restoreCommand(owners = true, system = true, root = two.path))) }
+        assertEquals("state", java.io.File(two, "var/lib/state").readText())
+    }
+
+    @Test fun a_backup_made_outside_root_mode_restores_into_a_root_container_s_home() {
+        val base = Files.createTempDirectory("root-restore").toFile()
+        val home = java.io.File(base, "home").apply { mkdir() }
+        java.io.File(home, "me").mkdir()
+        java.io.File(home, "me/a.txt").writeText("a")
+        val sys = java.io.File(base, "var").apply { mkdir() }
+        java.io.File(sys, "x").writeText("x")
+        val file = java.io.File(base, "plain.tar")
+        val note = ContainerBackup.Note(container = "work", image = "docker.io/library/debian:stable", created = "now")
+        file.outputStream().use { ContainerBackup.save(home, note, it, sys) }
+
+        val guest = java.io.File(base, "guest").apply { mkdir() }
+        java.io.File(guest, "home/me").mkdirs()
+        java.io.File(guest, "home/me/kept.txt").writeText("kept")
+        // The system's changes are never asked of a backup without owners.
+        assertEquals(listOf("home"), RootBackup.restoreCommand(owners = false, system = true).takeLast(1))
+        val r = file.inputStream().use { RootBackup.restore(it, run(RootBackup.restoreCommand(false, false, guest.path)), leftOut = 1) }
+        assertEquals(1, r.leftOut)
+        assertEquals("a", java.io.File(guest, "home/me/a.txt").readText())
+        assertEquals("kept", java.io.File(guest, "home/me/kept.txt").readText())
+        assertFalse(java.io.File(guest, "var").exists())
+    }
+
+    @Test fun what_isn_t_a_tar_is_reported_not_saved() {
+        val out = java.io.ByteArrayOutputStream()
+        val note = ContainerBackup.Note(container = "work", image = "docker.io/library/debian:stable")
+        val e = runCatching { RootBackup.save(note, run(listOf("sh", "-c", "echo 'su: permission denied' >&2; exit 1")), out) }.exceptionOrNull()
+        assertEquals("su: permission denied", e?.message)
+        assertEquals(0, out.size())
+        assertEquals("This container has no tar program. Install tar in it and try again.", RootBackup.failure(127, "sh: tar: not found"))
+        val gone = runCatching { RootBackup.save(note, run(RootBackup.saveCommand(false, "/nonexistent-root")), out) }.exceptionOrNull()
+        assertTrue(gone is java.io.IOException)
     }
 }
