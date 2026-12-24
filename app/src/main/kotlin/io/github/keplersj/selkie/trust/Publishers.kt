@@ -57,6 +57,15 @@ object Publishers {
         return best
     }
 
+    /** Who signed, from the entry a signature was accepted under: `ghcr.io/org` for any image of theirs. */
+    fun publisher(match: String): String = match.removeSuffix("/*").split('/').take(2).joinToString("/")
+
+    /** A [publisher] in words, as [name] says an entry's. */
+    fun publisherName(publisher: String): String = name(Entry(match = publisher))
+
+    /** The publisher whose signature [ref] would be accepted under, or null when none is listed. */
+    fun publisherOf(entries: List<Entry>, ref: String): String? = covering(entries, ref)?.let { publisher(it.match) }
+
     /** The publisher's name: the organisation in the address, with the ones Selkie's catalog names spelled out. */
     fun name(e: Entry): String = when (val org = organisation(e.match)) {
         "pinniped-os" -> "Pinniped OS"

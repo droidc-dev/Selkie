@@ -45,10 +45,34 @@ internal object TrustText {
 
     /** One container's line: `Trusted image`, `Unsigned image`. */
     fun member(m: Trust.Member): String = when (m.trusted) {
-        true -> "Trusted image"
+        true -> "Trusted image" + signedBy(m)
         false -> "Unsigned image"
         null -> "Selkie couldn't check this image"
     }
+
+    private fun signedBy(m: Trust.Member): String =
+        m.signer?.let { " · signed by " + io.github.keplersj.selkie.trust.Publishers.publisherName(it) }.orEmpty()
+
+    /** Asked before a container moves to another listed publisher's image. */
+    fun publisherMove(was: String, now: String, connected: Boolean, sealed: String?): String {
+        val names = io.github.keplersj.selkie.trust.Publishers
+        return "This image is signed by ${names.publisherName(now)}, not ${names.publisherName(was)}. " +
+            (if (!connected) "The answers you gave for the camera, microphone and location are forgotten, and each is asked again."
+            else "Selkie disconnects ${sealed ?: "every container"} from Android, forgets the answers you gave for the camera, " +
+                "microphone and location, and asks you again.")
+    }
+
+    /** What the question says after an image's publisher changed. */
+    fun signerChanged(c: Trust.SignerChange): String {
+        val names = io.github.keplersj.selkie.trust.Publishers
+        val now = c.now?.let { "signed by ${names.publisherName(it)}" } ?: "not signed by anyone Selkie trusts"
+        return "${c.container}'s image is now $now. It was signed by ${names.publisherName(c.was)}."
+    }
+
+    fun signerEffect(c: Trust.SignerChange): String =
+        (if (c.sealed) "Selkie disconnected ${c.container} from Android. Other containers keep what they had."
+        else "Selkie disconnected from Android for every container.") +
+            " Camera, microphone, location and the other answers are forgotten, so each is asked again."
 
     /** The top card: one switch where every container shares it, each on its own where all are sealed off. */
     fun heroTitle(group: List<Trust.Member>, sealed: List<Trust.Member>): String =
@@ -110,19 +134,21 @@ internal object TrustText {
             "Selkie can't be connected to Android."
         else -> "Selkie also disconnects from Android for every container: ${names(lowers)} " +
             "${if (lowers.size == 1) "loses" else "lose"} notifications, the clipboard, sound, shared folders and " +
-            "everything else of Android's. It stays that way until this image is removed."
+            "everything else of Android's. It stays that way until this image is removed and you connect again."
     }
 
     const val UNSIGNED_SEALED = "Terminal and desktop only. Apart from time zone and language, nothing is shared with " +
         "Android, and it can't be connected. It can't reach other containers."
     const val UNSIGNED = "Terminal and desktop only, for every container. Apart from time zone and language, nothing is " +
         "shared with Android, and Selkie can't be connected."
-    const val TRUSTED = "Trusted means the image's signature was checked against the publishers droidc lists, when it " +
-        "was installed. It is not a check of what is inside. Linux apps follow Android's look, battery, network and " +
+    const val TRUSTED = "Trusted means the image's signature was checked against the publishers on Selkie's list, at " +
+        "install and at every update. It is not a check of what is inside. Linux apps follow Android's look, battery, network and " +
         "sensors, play sound, and can use the shared folders and USB devices Android asks you about."
     const val CONNECTED = "Adds notifications, media controls, the clipboard, links that open in Android apps, " +
         "Android's file picker, Linux apps on a long press of Selkie's icon, and volume, vibration and brightness " +
         "for programs that set them."
+    const val ASKS = "Camera, microphone, location, shared folders, contacts and calendar. Screen sharing and USB " +
+        "devices ask every time."
 }
 
 @Composable
@@ -135,6 +161,9 @@ fun IntegrationsContent(
     onBack: () -> Unit,
     onSpecialAccess: () -> Unit = {},
     onPermissions: () -> Unit = {},
+    onPublishers: () -> Unit = {},
+    /** Names on the engine's list, for the publishers row; empty before it is read. */
+    publishers: List<String> = emptyList(),
 ) {
     val group = Trust.group(members)
     val rooted = members.filter { it.root }
@@ -210,7 +239,9 @@ fun IntegrationsContent(
                         ) {
                             ContainerMark(m.name, size = 40.dp)
                             Column(Modifier.weight(1f)) {
-                                Text(m.name, style = MaterialTheme.typography.bodyLarge)
+                                TextButton(onClick = { onOpenContainer(m.name) }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
+                                    Text(m.name, style = MaterialTheme.typography.bodyLarge)
+                                }
                                 Text(TrustText.sealedMember(m, on),
                                     style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
                             }
@@ -234,10 +265,12 @@ fun IntegrationsContent(
                     LevelItem(SelkieIcons.Block, "Unsigned image", TrustText.UNSIGNED_SEALED, false)
                     LevelItem(SelkieIcons.Shield, "Trusted image", TrustText.TRUSTED, false)
                     LevelItem(SelkieIcons.Open, "Trusted and connected", TrustText.CONNECTED, false)
+                    LevelItem(SelkieIcons.Camera, "Asks first, per container", TrustText.ASKS, false)
                 } else {
                     LevelItem(SelkieIcons.Block, "Any image unsigned", TrustText.UNSIGNED, now == TrustLevel.Unsigned)
                     LevelItem(SelkieIcons.Shield, "Every image trusted", TrustText.TRUSTED, now == TrustLevel.Trusted)
                     LevelItem(SelkieIcons.Open, "Every image trusted, and connected", TrustText.CONNECTED, now == TrustLevel.Connected)
+                    LevelItem(SelkieIcons.Camera, "Asks first, for all containers", TrustText.ASKS + " One answer covers every container.", false)
                 }
             }
 
@@ -250,6 +283,21 @@ fun IntegrationsContent(
                     leading = { Icon(SelkieIcons.Settings, contentDescription = null) },
                     trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
                     onClick = onSpecialAccess)
+                GroupItem("Trusted publishers", supporting = publishers.distinct().joinToString(", ").ifEmpty { "Who Selkie accepts signatures from" },
+                    leading = { Icon(SelkieIcons.Check, contentDescription = null) },
+                    trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
+                    onClick = onPublishers)
+            }
+            MutedText("Android keeps a few things for itself: calls and texts, Wi-Fi and system settings, other apps' " +
+                "notifications unless you give Selkie access.", Modifier.padding(horizontal = 4.dp))
+
+            SectionTitle("Where it shows", Modifier.padding(top = 8.dp))
+            Group {
+                GroupItem("Home screen icons", supporting = "Add a Linux app like any Android app, from the container's Apps")
+                GroupItem("Notifications and media controls", supporting = "In Android's shade")
+                GroupItem("Open with", supporting = "Linux apps offered for Android files")
+                GroupItem("Share", supporting = "Send files, text and links from Android to a container")
+                GroupItem("Windows side by side", supporting = "Linux apps as Android windows on a tablet or a big screen")
             }
 
             MutedText("Notifications and icons from Linux apps carry Selkie's name and the container's. " +
@@ -300,9 +348,36 @@ fun ConnectDialog(containers: List<String>, root: Boolean, onConnect: () -> Unit
 
 @Composable
 fun IntegrationsScreen(service: SessionService, onOpenContainer: (String) -> Unit, onBack: () -> Unit,
-                       onSpecialAccess: () -> Unit = {}, onPermissions: () -> Unit = {}) {
+                       onSpecialAccess: () -> Unit = {}, onPermissions: () -> Unit = {}, onPublishers: () -> Unit = {}) {
     val state by service.state.collectAsState()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val publishers by androidx.compose.runtime.produceState(emptyList<String>()) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val p = io.github.keplersj.selkie.trust.Publishers
+            p.read(io.github.keplersj.selkie.engine.engineEnvFrom(ctx, dns = emptyList()).droidcRoot).map(p::name)
+        }
+    }
     IntegrationsContent(state.trustMembers, state.trustChoices, state.trustLoaded,
         onConnect = service::setConnected, onOpenContainer = onOpenContainer, onBack = onBack,
-        onSpecialAccess = onSpecialAccess, onPermissions = onPermissions)
+        onSpecialAccess = onSpecialAccess, onPermissions = onPermissions, onPublishers = onPublishers, publishers = publishers)
+}
+
+/** Said once after an image's publisher changed; connecting again is its own question. */
+@Composable
+fun SignerChangedDialog(change: Trust.SignerChange, onReview: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(SelkieIcons.Warn, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+        title = { Text("${change.container}'s publisher changed") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(TrustText.signerChanged(change))
+                Text(TrustText.signerEffect(change))
+                Text("If you didn't expect this, go back to the previous version from the container's Updates tab.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = { Button(onClick = onDismiss) { Text("Leave it disconnected") } },
+        dismissButton = { TextButton(onClick = onReview) { Text("Review") } },
+    )
 }

@@ -278,6 +278,15 @@ class MainActivity : ComponentActivity() {
         var logsOf by remember { mutableStateOf<String?>(null) }
         // What an image Selkie can't check would cost the containers already here, for the questions that ask.
         val unsignedLowers = if (state.trustLoaded) Trust.lowers(state.trustMembers, state.trustChoices, trusted = false) else null
+        // For the container there now: one sealed off in root mode lowers nobody but itself.
+        val shownMember = state.trustMembers.firstOrNull { it.name == state.container }
+        val unsignedLowersHere = if (state.trustLoaded) Trust.lowers(state.trustMembers, state.trustChoices, trusted = false,
+            root = shownMember?.root == true) else null
+        state.signerChanges.firstOrNull()?.let { c ->
+            io.github.keplersj.selkie.ui.SignerChangedDialog(c,
+                onReview = { service.dismissSignerChange(c.container); screen = "integrations" },
+                onDismiss = { service.dismissSignerChange(c.container) })
+        }
         // The tile's tap, once its container is the one showing and its state is read.
         var stopAsk by remember { mutableStateOf<String?>(null) }
         /** Counts Ctrl+F presses, each of which goes to the container list's search. */
@@ -407,7 +416,7 @@ class MainActivity : ComponentActivity() {
                         service.disablePhantomKillerWithRoot { phantom = check.check() }
                     }) else null)
                 op !is Operation.Idle -> ProgressScreen(op,
-                    unsignedLowers = unsignedLowers,
+                    unsignedLowers = unsignedLowersHere,
                     onCancel = { service.cancelOperation() },
                     onRetry = { f -> service.retry(f, f.insecure) },
                     onRetryInsecure = { f -> service.retry(f, true) },
@@ -475,10 +484,11 @@ class MainActivity : ComponentActivity() {
                         onOpenContainer = { name ->
                             if (name != state.container) service.selectContainer(name)
                             section = Section.Containers
-                            screen = "auto"
+                            screen = if (name in state.trustMembers.filter { it.root }.map { it.name }) "access" else "auto"
                             detailRequest++
                         },
                         onBack = { screen = "auto" },
+                        onPublishers = { screen = "publishers" },
                         onSpecialAccess = { screen = "special" },
                         onPermissions = { permissionsFor = null; screen = "permissions" })
                 }
@@ -564,9 +574,19 @@ class MainActivity : ComponentActivity() {
                 }
                 screen == "change" -> {
                     BackHandler { screen = "auto" }
+                    val entries by androidx.compose.runtime.produceState(emptyList<io.github.keplersj.selkie.trust.Publishers.Entry>()) {
+                        value = withContext(Dispatchers.IO) {
+                            io.github.keplersj.selkie.trust.Publishers.read(
+                                io.github.keplersj.selkie.engine.engineEnvFrom(this@MainActivity, dns = emptyList()).droidcRoot)
+                        }
+                    }
                     ChangeImageScreen(state.container, state.status?.current?.imageRef,
                         onChange = { ref, insecure -> screen = "auto"; service.switchTo(ref, insecure) },
-                        onBack = { screen = "auto" }, variants = tunedVariants, unsignedLowers = unsignedLowers)
+                        onBack = { screen = "auto" }, variants = tunedVariants, unsignedLowers = unsignedLowersHere,
+                        signer = shownMember?.signer,
+                        publisherOf = { ref -> io.github.keplersj.selkie.trust.Publishers.publisherOf(entries, ref) },
+                        connected = Trust.level(state.container, state.trustMembers, state.trustChoices) == TrustLevel.Connected,
+                        sealed = shownMember?.root == true)
                 }
                 // Only the first read waits here; later container switches load inside Home, which keeps its place.
                 !state.statusLoaded && summaries(state).isEmpty() ->

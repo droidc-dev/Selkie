@@ -88,7 +88,9 @@ private fun FormColumn(content: @Composable () -> Unit) {
 
 /** Asks before an image whose signature Selkie can't check. */
 @Composable
-internal fun UnsignedDialog(title: String, onConfirm: () -> Unit, onDismiss: () -> Unit, lowers: List<String>? = null) {
+internal fun UnsignedDialog(title: String, onConfirm: () -> Unit, onDismiss: () -> Unit, lowers: List<String>? = null,
+                            /** The exact address, and the container it is for. */
+                            ref: String? = null, container: String? = null) {
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(SelkieIcons.Warn, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
@@ -96,7 +98,8 @@ internal fun UnsignedDialog(title: String, onConfirm: () -> Unit, onDismiss: () 
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Selkie can't check this image's signature, so it can't tell whether the image was changed on " +
-                    "the way. It's marked Unsigned everywhere.")
+                    "the way. It's marked Unsigned everywhere, and its updates aren't checked either.")
+                if (ref != null) Text(ref + container?.takeIf { it.isNotEmpty() }?.let { "\nfor the container \"$it\"" }.orEmpty(), style = MonoStyle)
                 TrustText.unsignedEffect(lowers)?.let { Text(it) }
             }
         },
@@ -204,7 +207,7 @@ fun NewContainerScreen(
     pending?.let { image ->
         UnsignedDialog(image.title,
             onConfirm = { pending = null; onCreate(trimmed, image.ref, true) },
-            onDismiss = { pending = null }, lowers = unsignedLowers)
+            onDismiss = { pending = null }, lowers = unsignedLowers, ref = image.ref, container = trimmed)
     }
 }
 
@@ -255,6 +258,12 @@ fun ChangeImageScreen(
     device: DeviceClass = currentDeviceClass(),
     variants: List<TunedVariant> = ImageCatalog.tuned,
     unsignedLowers: List<String>? = null,
+    /** Who signed the image this container has now, and who would have to sign another. */
+    signer: String? = null,
+    publisherOf: (String) -> String? = { null },
+    /** Whether Android is connected now, and whether that is this container's alone. */
+    connected: Boolean = false,
+    sealed: Boolean = false,
 ) {
     val initial = ImageCatalog.selectionFor(currentRef, device, variants)
     var selected by rememberSaveable(stateSaver = SelectionSaver) { mutableStateOf<ImageSelection?>(null) }
@@ -302,14 +311,20 @@ fun ChangeImageScreen(
     pending?.let { image ->
         if (!image.signed) {
             UnsignedDialog(image.title, onConfirm = { pending = null; onChange(image.ref, true) },
-                onDismiss = { pending = null }, lowers = unsignedLowers)
+                onDismiss = { pending = null }, lowers = unsignedLowers, ref = image.ref, container = container)
         } else {
+            val next = publisherOf(image.ref)
+            val moved = signer != null && next != null && next != signer
             AlertDialog(
                 onDismissRequest = { pending = null },
                 title = { Text("Change $container to ${image.title}?") },
-                text = { Text("Your files in /home and /var stay. Close open terminals first. You can go back to " +
-                    "the version you have now.") },
-                confirmButton = { TextButton(onClick = { pending = null; onChange(image.ref, false) }) { Text("Change image") } },
+                text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Your files in /home and /var stay. Close open terminals first. You can go back to " +
+                        "the version you have now.")
+                    if (moved) Text(TrustText.publisherMove(signer!!, next!!, connected, container.takeIf { sealed }))
+                } },
+                confirmButton = { TextButton(onClick = { pending = null; onChange(image.ref, false) }) {
+                    Text(if (moved && connected) "Change and disconnect" else "Change image") } },
                 dismissButton = { TextButton(onClick = { pending = null }) { Text("Cancel") } },
             )
         }

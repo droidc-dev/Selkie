@@ -97,6 +97,7 @@ class ContainerDocuments : DocumentsProvider() {
         val prefs = ctx.getSharedPreferences(SessionService.PREFS, Context.MODE_PRIVATE)
         val running = decodeRunRecords(prefs.getString(SessionService.KEY_RUNNING, null)).map { it.container }.toSet()
         for (name in runCatching { ContainerWidget.installed(droidcRoot()) }.getOrDefault(emptyList())) {
+            if (!shown(ctx, name)) continue
             if (rooted(name)) {
                 // What is free there is root's to ask, and isn't asked just to list the places.
                 if (su != null) out.newRow()
@@ -245,6 +246,18 @@ class ContainerDocuments : DocumentsProvider() {
     }
 
     companion object {
+        private const val PREFS = "files_app"
+
+        /** Whether [container]'s home folder is one of the places in Android's Files app. On unless turned off. */
+        fun shown(context: Context, container: String): Boolean =
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(container, true)
+
+        fun setShown(context: Context, container: String, on: Boolean) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .apply { if (on) remove(container) else putBoolean(container, false) }.apply()
+            refresh(context)
+        }
+
         fun authority(context: Context): String = context.packageName + ".documents"
 
         /** Opens [container]'s home folder in Android's Files app. */

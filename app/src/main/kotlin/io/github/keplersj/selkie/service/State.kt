@@ -85,6 +85,8 @@ data class ServiceState(
     /** Every installed container's image trust, and the person's Connect choices; see [Trust]. */
     val trustMembers: List<Trust.Member> = emptyList(),
     val trustChoices: Trust.Choices = Trust.Choices(),
+    /** Images whose publisher changed, which turned the connection to Android off; until read. */
+    val signerChanges: List<Trust.SignerChange> = emptyList(),
     /** False until the images' checks were read once. */
     val trustLoaded: Boolean = false,
     /** The container Home shows and new operations, terminals and the desktop act on. */

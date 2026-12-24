@@ -49,7 +49,7 @@ object StateAccess {
 
     fun choose(prefs: SharedPreferences, a: Access, on: Boolean) {
         val next = if (on) chosen(prefs) + a else chosen(prefs) - a
-        prefs.edit().putStringSet(KEY, next.map { it.key }.toSet()).apply()
+        prefs.edit().putLong(whenKey(a, null), System.currentTimeMillis()).putStringSet(KEY, next.map { it.key }.toSet()).apply()
     }
 
     /**
@@ -64,7 +64,20 @@ object StateAccess {
     fun choose(prefs: SharedPreferences, a: Access, on: Boolean, sealed: String?) {
         if (sealed == null) return choose(prefs, a, on)
         val next = if (on) chosen(prefs, sealed) + a else chosen(prefs, sealed) - a
-        prefs.edit().putStringSet(keyFor(sealed), next.map { it.key }.toSet()).apply()
+        prefs.edit().putLong(whenKey(a, sealed), System.currentTimeMillis()).putStringSet(keyFor(sealed), next.map { it.key }.toSet()).apply()
+    }
+
+    private fun whenKey(a: Access, sealed: String?) = "$KEY.when.${a.key}" + sealed?.let { ".$it" }.orEmpty()
+
+    /** When the person last answered for [a], or null if they were never asked. */
+    fun answeredAt(prefs: SharedPreferences, a: Access, sealed: String? = null): Long? =
+        prefs.getLong(whenKey(a, sealed), 0L).takeIf { it > 0 }
+
+    /** Takes back every answer, so each is asked again: for [sealed] alone, or for the group. */
+    fun forget(prefs: SharedPreferences, sealed: String?) {
+        val e = prefs.edit().remove(if (sealed == null) KEY else keyFor(sealed))
+        for (a in Access.entries) e.remove(whenKey(a, sealed))
+        e.apply()
     }
 
     /** Everything anyone was given: what Selkie has to read from Android at all. */

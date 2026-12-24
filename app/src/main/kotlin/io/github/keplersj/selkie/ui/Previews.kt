@@ -870,7 +870,8 @@ fun SpecialAccessPreview() = PreviewFrame {
     SpecialAccessContent(brightness = false, files = true, connected = true, onBrightness = noop, onFiles = noop, onBack = noop)
 }
 
-private val trustedPair = listOf(Trust.Member("default", true), Trust.Member("scratch", true))
+private val trustedPair = listOf(Trust.Member("default", true, signer = "ghcr.io/projectbluefin"),
+    Trust.Member("scratch", true, signer = "ghcr.io/pinniped-os"))
 
 @PhonePreviews @TabletPreview
 @Composable
@@ -903,7 +904,9 @@ fun ContainerAccessRootPreview() = PreviewFrame {
     ContainerAccessContent("default", io.github.keplersj.selkie.trust.TrustLevel.Connected, lowering = emptyList(),
         chosen = setOf(io.github.keplersj.selkie.link.AndroidState.Access.Location),
         granted = setOf(io.github.keplersj.selkie.link.AndroidState.Access.Location),
-        onIntegrations = noop, onPermissions = noop, onStorage = noop, onBack = noop, sealed = true)
+        onIntegrations = noop, onPermissions = noop, onStorage = noop, onBack = noop, sealed = true,
+        onConnect = {}, off = setOf(io.github.keplersj.selkie.trust.Bridge.Clipboard),
+        answered = mapOf(io.github.keplersj.selkie.link.AndroidState.Access.Microphone to "24 Nov"))
 }
 
 /** Canvas: Phone-Permission-Root. One sealed-off container's own answers. */
@@ -931,8 +934,15 @@ fun ConnectDialogPreview() = PreviewFrame {
 
 @PhonePreviews
 @Composable
+fun SignerChangedDialogPreview() = PreviewFrame {
+    SignerChangedDialog(Trust.SignerChange("default", "ghcr.io/projectbluefin", "ghcr.io/ublue-os"), onReview = noop, onDismiss = noop)
+}
+
+@PhonePreviews
+@Composable
 fun UnsignedLowersDialogPreview() = PreviewFrame {
-    UnsignedDialog("CentOS Stream 10", onConfirm = noop, onDismiss = noop, lowers = listOf("default", "scratch"))
+    UnsignedDialog("CentOS Stream 10", onConfirm = noop, onDismiss = noop, lowers = listOf("default", "scratch"),
+        ref = "quay.io/centos-bootc/centos-bootc:stream10", container = "dev")
 }
 
 @PhonePreviews

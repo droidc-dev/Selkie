@@ -65,7 +65,8 @@ fun PublishersContent(
                 SectionTitle("On the list", Modifier.padding(top = 8.dp))
                 Group {
                     for (row in view.listed) GroupItem(Publishers.name(row.entry),
-                        supporting = Publishers.scope(row.entry) + " · " + Publishers.check(row.entry) + " · " + publisherUse(row, users),
+                        supporting = Publishers.scope(row.entry) + " · " + Publishers.check(row.entry) + " · " + publisherUse(row, users) +
+                            if (row.images.isEmpty()) "" else " · ${row.images.size} image" + if (row.images.size == 1) "" else "s",
                         leading = { ContainerMark(Publishers.name(row.entry), size = 40.dp) },
                         trailing = { if (row.images.isNotEmpty()) StatusChip("In use", tone = ChipTone.Ok, icon = SelkieIcons.Shield) })
                 }
@@ -85,9 +86,14 @@ fun PublishersContent(
             SectionTitle("The list comes with Selkie", Modifier.padding(top = 8.dp))
             Group {
                 GroupItem("You can't add a publisher here",
-                    supporting = "An image from anyone else counts as unsigned, and Selkie asks before you add one.")
+                    supporting = "An image from anyone else counts as unsigned, and Selkie asks before you add one. The " +
+                        "list changes only when Selkie is updated, and no container can change it.")
+                GroupItem("What an unsigned image changes",
+                    supporting = "It lowers every container, unless it is sealed off in root mode")
                 GroupItem("An update signed by someone else is refused",
                     supporting = "Selkie checks the signature again at every update, against the same list.")
+                GroupItem("When you move to another publisher's image",
+                    supporting = "Selkie disconnects from Android, forgets the answers you gave, and asks again")
                 GroupItem("Android integration", supporting = "What trusted containers get",
                     trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) }, onClick = onIntegrations)
             }

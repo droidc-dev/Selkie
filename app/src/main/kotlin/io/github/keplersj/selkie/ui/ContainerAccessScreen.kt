@@ -7,6 +7,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Switch
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import io.github.keplersj.selkie.files.ContainerDocuments
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
@@ -51,6 +59,8 @@ internal object AccessText {
         Bridge.Clipboard -> "Clipboard" to "Copy and paste between Android and Linux apps"
         Bridge.Links -> "Links open in Android" to "Web and mail links from Linux apps"
         Bridge.Files -> "Android's file picker, Share and Open with" to "Files you pick go in as copies"
+        Bridge.Passwords -> "Saved passwords and fingerprint" to "Kept encrypted by Selkie; Android asks before they are read"
+        Bridge.ScreenShare -> "Screen sharing" to "Android asks every time"
         Bridge.DeviceControls -> "Volume, vibration and brightness" to "For programs that set them"
         Bridge.HomeScreen -> "Home screen icons" to "Linux apps on a long press of Selkie's icon"
     }
@@ -75,6 +85,13 @@ internal object AccessText {
             else "${TrustText.names(lowering)} is unsigned, so nothing of Android's is shared with any container, $container included."
         TrustLevel.Trusted -> "$container is from a trusted publisher. Selkie isn't connected to Android, so Linux apps stay inside Selkie."
         TrustLevel.Connected -> "$container is from a trusted publisher, and Selkie is connected to Android."
+    }
+
+    /** One permission-backed answer with its date: `Allowed`, `Denied on 24 Nov`, `Not asked yet`. */
+    fun answer(chosen: Boolean, granted: Boolean, level: TrustLevel, at: String?): String = when {
+        chosen -> accessState(true, granted, level).let { if (it == "On") "Allowed" else it }
+        at != null -> "Denied on $at"
+        else -> "Not asked yet"
     }
 
     /** `On`, or `Off` with the one thing that would turn it on. */
@@ -111,7 +128,31 @@ fun ContainerAccessContent(
     onBack: () -> Unit,
     /** Whether the container is sealed off in root mode, with a level and answers of its own. */
     sealed: Boolean = false,
+    /** The parts of being connected the person turned off. */
+    off: Set<Bridge> = emptySet(),
+    onBridge: (Bridge, Boolean) -> Unit = { _, _ -> },
+    /** Connects or disconnects; null while an unsigned image keeps it off. */
+    onConnect: ((Boolean) -> Unit)? = null,
+    /** Whether the container's home folder is listed in Android's Files app. */
+    filesApp: Boolean = true,
+    onFilesApp: (Boolean) -> Unit = {},
+    /** The date of each answer given, as shown. */
+    answered: Map<Access, String> = emptyMap(),
 ) {
+    val cs = MaterialTheme.colorScheme
+    @Composable
+    fun Toggle(title: String, body: String, on: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) = Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(cs.surfaceContainer)
+            .toggleable(value = on, enabled = enabled, role = Role.Switch, onValueChange = onChange)
+            .heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(body, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+        }
+        Switch(checked = on, onCheckedChange = null, enabled = enabled)
+    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
         Column(Modifier.widthIn(max = 840.dp).fillMaxWidth().align(Alignment.CenterHorizontally),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -124,15 +165,19 @@ fun ContainerAccessContent(
             }
             if (sealed) MutedText(AccessText.SEALED_INTRO, Modifier.padding(horizontal = 4.dp))
             Group {
+                Toggle(if (sealed) "Connect $container to Android" else "Connect Selkie to Android",
+                    if (level == TrustLevel.Unsigned) "Off while an image is unsigned"
+                    else if (sealed) "For this container only" else "One switch for every container",
+                    on = level == TrustLevel.Connected, enabled = onConnect != null) { onConnect?.invoke(it) }
                 GroupItem("Android integration",
-                    supporting = if (sealed) "Connect or disconnect $container" else "Connect or disconnect Selkie, for every container",
+                    supporting = "What each level gets, and why",
                     leading = { Icon(SelkieIcons.Shield, contentDescription = null) },
                     trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) }, onClick = onIntegrations)
             }
 
             SectionTitle("Shared with a trusted container", Modifier.padding(top = 8.dp))
             Group {
-                for (b in Bridge.entries.filter { it.needs == TrustLevel.Trusted }) {
+                for (b in Bridge.entries.filter { it.needs == TrustLevel.Trusted && it != Bridge.Camera && it != Bridge.Devices }) {
                     val (title, what) = AccessText.bridge(b)
                     GroupItem(title, supporting = "$what · ${AccessText.bridgeState(b, level)}",
                         trailing = if (b == Bridge.SharedFolders) ({ Icon(SelkieIcons.Chevron, contentDescription = null) }) else null,
@@ -142,22 +187,35 @@ fun ContainerAccessContent(
 
             SectionTitle(if (sealed) "Added when it is connected" else "Added when Selkie is connected", Modifier.padding(top = 8.dp))
             Group {
-                for (b in Bridge.entries.filter { it.needs == TrustLevel.Connected }) {
+                val connected = level == TrustLevel.Connected
+                for (b in Bridge.entries.filter { it.switchable }) {
                     val (title, what) = AccessText.bridge(b)
-                    GroupItem(title, supporting = "$what · ${AccessText.bridgeState(b, level)}")
+                    Toggle(title, if (connected) what else "$what · ${AccessText.bridgeState(b, level)}",
+                        on = connected && b !in off, enabled = connected) { onBridge(b, it) }
                 }
+            }
+            if (!sealed) MutedText("Turning one off here turns it off for every container. They share one connection.",
+                Modifier.padding(horizontal = 4.dp))
+
+            SectionTitle("Your files", Modifier.padding(top = 8.dp))
+            Group {
+                Toggle("Show its home folder in Android's Files app", "You, and apps you pick a file for, can open it there. " +
+                    "It gives $container nothing.", on = filesApp, enabled = true, onChange = onFilesApp)
             }
 
             SectionTitle("Asks first", Modifier.padding(top = 8.dp))
             Group {
+                GroupItem("Camera", supporting = "Asks when a program opens it, for as long as the desktop runs or only once" +
+                    if (level == TrustLevel.Unsigned) " · Off while an image is unsigned" else "")
                 for (a in Access.entries) GroupItem(StateAccessText.title(a),
-                    supporting = StateAccessText.files(a) + " · " + AccessText.accessState(a in chosen, a in granted, level),
+                    supporting = StateAccessText.files(a) + " · " + AccessText.answer(a in chosen, a in granted, level, answered[a]),
                     trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) }, onClick = onPermissions)
+                GroupItem("Screen sharing and USB devices", supporting = "Ask every time")
             }
             MutedText(if (sealed) "These answers are $container's alone. If its image is ever signed by someone else, Selkie " +
                     "disconnects it and asks again. The time zone and language are always shared."
                 else "Without root mode every container runs as the same Android app, so these answers are the same for " +
-                    "all of them. The time zone and language are always shared.", Modifier.padding(horizontal = 4.dp))
+                    "all of them. If an image is ever signed by someone else, Selkie disconnects and asks again. The time zone and language are always shared.", Modifier.padding(horizontal = 4.dp))
         }
     }
 }
@@ -175,9 +233,24 @@ fun ContainerAccessScreen(service: SessionService, container: String, onIntegrat
         granted = grantedNow(); chosen = service.chosenStateAccess(container)
         onPauseOrDispose {}
     }
+    val member = state.trustMembers.firstOrNull { it.name == container }
+    val level = Trust.level(container, state.trustMembers, state.trustChoices)
+    var asking by remember { mutableStateOf(false) }
+    var filesApp by remember(container) { mutableStateOf(ContainerDocuments.shown(ctx, container)) }
+    val date = remember { java.text.SimpleDateFormat("d MMM", java.util.Locale.getDefault()) }
     ContainerAccessContent(container,
-        level = Trust.level(container, state.trustMembers, state.trustChoices),
+        level = level,
         lowering = Trust.lowering(state.trustMembers).map { it.name },
         chosen = chosen, granted = granted,
-        onIntegrations = onIntegrations, onPermissions = onPermissions, onStorage = onStorage, onBack = onBack, sealed = sealed)
+        onIntegrations = onIntegrations, onPermissions = onPermissions, onStorage = onStorage, onBack = onBack, sealed = sealed,
+        off = member?.let { state.trustChoices.offFor(it) }.orEmpty(),
+        onBridge = { b, on -> service.setBridge(container, b, on) },
+        onConnect = if (member == null || level == TrustLevel.Unsigned) null
+            else ({ on -> if (on) asking = true else service.setConnected(container, false) }),
+        filesApp = filesApp,
+        onFilesApp = { ContainerDocuments.setShown(ctx, container, it); filesApp = it },
+        answered = Access.entries.mapNotNull { a -> service.answeredAt(a, container)?.let { a to date.format(java.util.Date(it)) } }.toMap())
+    if (asking && member != null) ConnectDialog(
+        if (sealed) listOf(container) else Trust.group(state.trustMembers).map { it.name }, root = sealed,
+        onConnect = { asking = false; service.setConnected(container, true) }, onDismiss = { asking = false })
 }

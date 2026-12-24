@@ -406,6 +406,8 @@ class SessionService : Service() {
                 forgetRemembered(name)
                 guestNotifier.removeContainer(name)
                 guestSecrets.forget(name)
+                StateAccess.forget(prefs, name)
+                io.github.keplersj.selkie.files.ContainerDocuments.setShown(this@SessionService, name, true)
                 setRootModeEnabled(this@SessionService, name, false)
                 SessionChoice.forget(prefs, name)
                 ShapeChange.forget(prefs, name)
@@ -1442,7 +1444,7 @@ class SessionService : Service() {
             // for a container connected to Android; anything that stops it being shown is a no.
             "verify-user" -> io.github.keplersj.selkie.link.GuestVerify.parse(m.body)?.let { id ->
                 val answer = { ok: Boolean -> linkOf(container)?.send(io.github.keplersj.selkie.link.GuestVerify.answerLine(id, ok)); Unit }
-                val shown = allows(container, Bridge.DeviceControls) &&
+                val shown = allows(container, Bridge.Passwords) &&
                     io.github.keplersj.selkie.link.GuestVerify.begin(id, android.os.SystemClock.elapsedRealtime(), answer) &&
                     (runCatching { startActivity(io.github.keplersj.selkie.link.GuestVerify.intent(this, id, container)) }.isSuccess ||
                         run { io.github.keplersj.selkie.link.GuestVerify.finish(id, false); true })
@@ -1450,11 +1452,11 @@ class SessionService : Service() {
             }
             // Saved passwords (GuestSecrets): kept here encrypted, the index handed back freely and the
             // secrets only after Android's own confirmation, for a container that may raise it.
-            "secrets-open" -> if (allows(container, Bridge.DeviceControls)) scope.launch(Dispatchers.IO) {
+            "secrets-open" -> if (allows(container, Bridge.Passwords)) scope.launch(Dispatchers.IO) {
                 linkOf(container)?.send(io.github.keplersj.selkie.link.GuestSecrets.indexLine(guestSecrets.index(container)))
             }
             "secrets-save" -> io.github.keplersj.selkie.link.GuestSecrets.parseSave(m.body)?.let { save ->
-                if (allows(container, Bridge.DeviceControls)) scope.launch(Dispatchers.IO) {
+                if (allows(container, Bridge.Passwords)) scope.launch(Dispatchers.IO) {
                     if (!guestSecrets.save(container, save)) android.util.Log.w(TAG, "could not keep $container's saved passwords")
                 }
             }
@@ -1471,7 +1473,7 @@ class SessionService : Service() {
                     }
                     Unit
                 }
-                val shown = allows(container, Bridge.DeviceControls) &&
+                val shown = allows(container, Bridge.Passwords) &&
                     verify.begin(id, android.os.SystemClock.elapsedRealtime(), answer) &&
                     (runCatching { startActivity(verify.intent(this, id, container, secrets.subtitle(container))) }.isSuccess ||
                         run { verify.finish(id, false); true })
@@ -1480,7 +1482,7 @@ class SessionService : Service() {
             // The ScreenCast portal: a Linux app asked to share the screen. Android's own question is the
             // answer; only the desktop that is running, connected to Android, may raise it.
             "screen-share" -> when (io.github.keplersj.selkie.screen.ScreenShare.parse(m.body)) {
-                true -> if (allows(container, Bridge.DeviceControls) && container == screenOwner && screenIn != null &&
+                true -> if (allows(container, Bridge.ScreenShare) && container == screenOwner && screenIn != null &&
                     screen == null && !screenWanted) {
                     screenWanted = true
                     runCatching { startActivity(io.github.keplersj.selkie.ScreenShareActivity.intent(this)) }
@@ -1676,11 +1678,15 @@ class SessionService : Service() {
      * Whether [container]'s running image passed its signature check. Blocking. An image installed
      * with the check skipped, or whose state can't be read, is not trusted.
      */
-    private fun trustedImage(container: String): Boolean? {
+    private fun imageCheck(container: String): ImageCheck? {
         val outcome = kotlinx.coroutines.runBlocking { client(container).status() } as? DroidcOutcome.Success ?: return null
         val current = runCatching { outcome.status() }.getOrNull()?.current ?: return null
-        return AndroidState.shared(current.insecure, current.signature?.verified)
+        val trusted = AndroidState.shared(current.insecure, current.signature?.verified)
+        return ImageCheck(trusted, if (!trusted) null else current.signature?.let { s ->
+            s.policyMatch?.let(io.github.keplersj.selkie.trust.Publishers::publisher) ?: s.subject })
     }
+
+    private data class ImageCheck(val trusted: Boolean, val signer: String?)
 
     /** What `/run/android` holds now, for the screen that shows it; the same whether a container runs or not. */
     fun androidStateSnapshot(): Map<String, String?> =
@@ -1743,6 +1749,9 @@ class SessionService : Service() {
      * for [container] when it is sealed off.
      */
     fun chosenStateAccess(container: String? = null): Set<AndroidState.Access> = StateAccess.chosen(prefs, sealedName(container))
+
+    /** When the person last answered for [a], for the group or for a sealed-off [container]. */
+    fun answeredAt(a: AndroidState.Access, container: String): Long? = StateAccess.answeredAt(prefs, a, sealedName(container))
 
     /**
      * Turns one on or off: for every container of the group, or for [container] alone when it is sealed
@@ -1845,8 +1854,8 @@ class SessionService : Service() {
         return allows(container, Bridge.StateFiles)
     }
 
-    /** [trustedImage] by `container/deployment id`: an image's check doesn't change once it is deployed. */
-    private val imageTrust = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    /** [imageCheck] by `container/deployment id`: an image's check doesn't change once it is deployed. */
+    private val imageTrust = java.util.concurrent.ConcurrentHashMap<String, ImageCheck>()
 
     /** The engine's `seal-check`, by `container/deployment id`, and its features by the command that runs it. */
     private val sealChecks = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
@@ -1913,14 +1922,23 @@ class SessionService : Service() {
     @Volatile private var trustMembers: List<Trust.Member> = emptyList()
     @Volatile private var trustChoices = Trust.Choices()
 
-    private fun readChoices() = Trust.Choices(prefs.getBoolean(Trust.KEY_GROUP, false),
-        prefs.getStringSet(Trust.KEY_ROOT, emptySet()).orEmpty().toSet())
+    private fun readChoices(): Trust.Choices {
+        val (off, rootOff) = Trust.decodeOff(prefs.getStringSet(Trust.KEY_OFF, emptySet()).orEmpty())
+        return Trust.Choices(prefs.getBoolean(Trust.KEY_GROUP, false),
+            prefs.getStringSet(Trust.KEY_ROOT, emptySet()).orEmpty().toSet(), off, rootOff)
+    }
+
+    private fun saveChoices(c: Trust.Choices) {
+        prefs.edit().putBoolean(Trust.KEY_GROUP, c.group).putStringSet(Trust.KEY_ROOT, c.root)
+            .putStringSet(Trust.KEY_OFF, Trust.encodeOff(c)).apply()
+    }
 
     /** [container]'s level, from what was last read. A container not read yet gets nothing. */
     fun trustLevel(container: String): TrustLevel = Trust.level(container, trustMembers, trustChoices)
 
     /** Whether [bridge] is open for [container] now. */
-    fun allows(container: String, bridge: Bridge): Boolean = Trust.allows(trustLevel(container), bridge)
+    fun allows(container: String, bridge: Bridge): Boolean =
+        Trust.allows(container, bridge, trustMembers, trustChoices)
 
     /**
      * Reads every container's image trust again and applies what changed. Blocking: call on IO. [listed]
@@ -1931,14 +1949,29 @@ class SessionService : Service() {
             ?.let { runCatching { it.containers() }.getOrNull() } ?: return
         val members = all.filter { it.current != null }.map { c ->
             val id = c.current?.id
-            val trusted = if (id.isNullOrEmpty()) trustedImage(c.name)
-                else imageTrust["${c.name}/$id"] ?: trustedImage(c.name)?.also { imageTrust["${c.name}/$id"] = it }
+            val check = if (id.isNullOrEmpty()) imageCheck(c.name)
+                else imageTrust["${c.name}/$id"] ?: imageCheck(c.name)?.also { imageTrust["${c.name}/$id"] = it }
             // A root-mode container stands alone only where droidc can seal it; started the old way its
             // programs are real root on the device and reach every other container, so it counts in
             // the group like any other, and an unsigned one lowers everybody.
-            Trust.Member(c.name, trusted, root = sealed(newEnv(c.name), id))
+            Trust.Member(c.name, check?.trusted, root = sealed(newEnv(c.name), id), signer = check?.signer)
         }
-        applyTrust(members, Trust.prune(readChoices(), members))
+        val held = Trust.reconcile(members, readChoices(), Trust.decodeSigners(prefs.getStringSet(Trust.KEY_SIGNERS, emptySet()).orEmpty()))
+        prefs.edit().putStringSet(Trust.KEY_SIGNERS, Trust.encodeSigners(held.signers)).apply()
+        val choices = Trust.prune(held.choices, members)
+        if (choices != readChoices()) saveChoices(choices)
+        if (held.changes.isNotEmpty()) {
+            // The answers were about the publisher that was there: each is asked again.
+            for (sealed in held.changes.map { c -> c.container.takeIf { c.sealed } }.distinct()) StateAccess.forget(prefs, sealed)
+            androidStateWatcher?.accessChanged()
+            stopMicIfRefused()
+            val names = held.changes.map { it.container }.toSet()
+            saveSignerChanges(Trust.decodeChanges(prefs.getStringSet(Trust.KEY_CHANGES, emptySet()).orEmpty())
+                .filter { it.container !in names } + held.changes)
+        }
+        val told = Trust.decodeChanges(prefs.getStringSet(Trust.KEY_CHANGES, emptySet()).orEmpty())
+        _state.update { it.copy(signerChanges = told.filter { c -> members.any { m -> m.name == c.container } }) }
+        applyTrust(members, choices)
         // The list of containers may have changed with it.
         io.github.keplersj.selkie.platform.ContainerWidget.refresh(this)
         io.github.keplersj.selkie.files.ContainerDocuments.refresh(this)
@@ -1956,11 +1989,29 @@ class SessionService : Service() {
         androidStateWatcher?.let { it.refreshNow(); it.watchWrites() }
     }
 
+    private fun saveSignerChanges(l: List<Trust.SignerChange>) =
+        prefs.edit().putStringSet(Trust.KEY_CHANGES, Trust.encodeChanges(l)).apply()
+
+    /** The person has read that an image's publisher changed. */
+    fun dismissSignerChange(container: String) {
+        val left = _state.value.signerChanges.filter { it.container != container }
+        saveSignerChanges(left)
+        _state.update { it.copy(signerChanges = left) }
+    }
+
+    /** Turns one part of being connected on or off, for the group or for a sealed-off [container]. */
+    fun setBridge(container: String, bridge: Bridge, on: Boolean) {
+        val member = trustMembers.firstOrNull { it.name == container } ?: return
+        val next = trustChoices.withBridge(member, bridge, on)
+        saveChoices(next)
+        scope.launch(Dispatchers.IO) { applyTrust(trustMembers, next) }
+    }
+
     /** Turns "Connect Selkie to Android" on or off: for the group, or for [container] alone in root mode. */
     fun setConnected(container: String, on: Boolean) {
         val member = trustMembers.firstOrNull { it.name == container } ?: return
         val next = trustChoices.with(member, on)
-        prefs.edit().putBoolean(Trust.KEY_GROUP, next.group).putStringSet(Trust.KEY_ROOT, next.root).apply()
+        saveChoices(next)
         scope.launch(Dispatchers.IO) { applyTrust(trustMembers, next) }
     }
 
@@ -1971,7 +2022,8 @@ class SessionService : Service() {
      */
     @Synchronized
     private fun applyTrust(members: List<Trust.Member>, choices: Trust.Choices) {
-        val before = trustMembers.associate { it.name to trustLevel(it.name) }
+        val before = trustMembers.associate { m -> m.name to Bridge.entries.filter { allows(m.name, it) }.toSet() }
+        val levels = trustMembers.associate { it.name to trustLevel(it.name) }
         trustMembers = members
         trustChoices = choices
         _state.update { it.copy(trustMembers = members, trustChoices = choices, trustLoaded = true) }
@@ -1979,15 +2031,14 @@ class SessionService : Service() {
         applyStateAccess()
         updateStateWrites()
         for (m in members) {
-            val now = trustLevel(m.name)
-            val was = before[m.name]
-            if (was == now) continue
-            if (!Trust.allows(now, Bridge.Notifications)) guestNotifier.cancelContainer(m.name)
-            if (!Trust.allows(now, Bridge.HomeScreen)) AppShortcuts.removeContainer(this, m.name)
-            if (!Trust.allows(now, Bridge.KeepAwake) && _state.value.desktopContainer == m.name) _keepAwake.value = false
-            if (was != null && now > was) sendCurrent(m.name)
+            val now = Bridge.entries.filter { allows(m.name, it) }.toSet()
+            if (before[m.name] == now) continue
+            if (Bridge.Notifications !in now) guestNotifier.cancelContainer(m.name)
+            if (Bridge.HomeScreen !in now) AppShortcuts.removeContainer(this, m.name)
+            if (Bridge.KeepAwake !in now && _state.value.desktopContainer == m.name) _keepAwake.value = false
+            if (levels[m.name]?.let { trustLevel(m.name) > it } == true) sendCurrent(m.name)
         }
-        usbBridge?.allowed = members.any { Trust.allows(trustLevel(it.name), Bridge.Devices) }
+        usbBridge?.allowed = members.any { allows(it.name, Bridge.Devices) }
     }
 
     private fun ensureServices(env: EngineEnv, prepare: () -> ProotCommandBuilder): ProotCommandBuilder {
