@@ -150,6 +150,12 @@ class ProotCommandBuilder(
             "--height", height.toString(), "--fps", fps.toString(), "--timeout", timeout.toString()))
             .let { it.copy(env = it.env + sessionDefaults + joinUserServices) }
 
+    /** The Android screen for the ScreenCast portal: `droidc camera-in --screen`, raw I420 on stdin. */
+    fun screenIn(width: Int, height: Int, fps: Int, timeout: Int = AUDIO_OUT_WAIT_SECONDS): Invocation =
+        command(listOf("/usr/bin/droidc", "supervise", "--", "/usr/bin/droidc", "camera-in", "--screen", "--width", width.toString(),
+            "--height", height.toString(), "--fps", fps.toString(), "--timeout", timeout.toString()))
+            .let { it.copy(env = it.env + sessionDefaults + joinUserServices) }
+
     fun audioOut(timeout: Int = AUDIO_OUT_WAIT_SECONDS): Invocation =
         command(listOf("/usr/bin/droidc", "supervise", "--", "/usr/bin/droidc", "audio-out", "--timeout", timeout.toString()))
             .let { it.copy(env = it.env + sessionDefaults + joinUserServices) }

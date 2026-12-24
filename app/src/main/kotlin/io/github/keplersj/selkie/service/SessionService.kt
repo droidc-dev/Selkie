@@ -864,6 +864,16 @@ class SessionService : Service() {
     private var cameraOwner: String? = null
     /** Android's microphone for the desktop, only while the person allows it. */
     @Volatile private var mic: io.github.keplersj.selkie.audio.GuestMic? = null
+    /** What the foreground service last declared to Android. */
+    private var declaredTypes = 0
+    /** Sharing the screen with [screenOwner]'s desktop; [screenWanted] while it is being set up too. */
+    @Volatile private var screen: io.github.keplersj.selkie.screen.GuestScreen? = null
+    @Volatile private var screenWanted = false
+    /** Declared to Android as sharing the screen: only once the person said yes, never while asked. */
+    @Volatile private var screenDeclared = false
+    private var screenOwner: String? = null
+    private var screenIn: ((Int, Int) -> io.github.keplersj.selkie.proot.Invocation)? = null
+    private var screenLog: File? = null
     /** Frames are going to the guest's camera now. */
     @Volatile private var cameraSending = false
     /** Follows Android's look while any container's host-link runs. */
@@ -1024,6 +1034,9 @@ class SessionService : Service() {
                     pb.environment().apply { clear(); putAll(inv.env) }
                     pb.start().also {
                         if (allows(env.container, Bridge.Sound)) audio = GuestAudio(b.audioOut(), env.audioLog).apply { start() }
+                        screenOwner = env.container
+                        screenLog = env.cameraLog
+                        screenIn = { w, h -> b.screenIn(w, h, io.github.keplersj.selkie.screen.ScreenShare.FPS) }
                         if (allows(env.container, Bridge.Camera) &&
                             packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_ANY)) startCamera(b, env)
                         if (allows(env.container, Bridge.Sound) && AndroidState.Access.Microphone in stateAccess())
@@ -1302,6 +1315,18 @@ class SessionService : Service() {
                         run { io.github.keplersj.selkie.link.GuestVerify.finish(id, false); true })
                 if (!shown) answer(false)
             }
+            // The ScreenCast portal: a Linux app asked to share the screen. Android's own question is the
+            // answer; only the desktop that is running, connected to Android, may raise it.
+            "screen-share" -> when (io.github.keplersj.selkie.screen.ScreenShare.parse(m.body)) {
+                true -> if (allows(container, Bridge.DeviceControls) && container == screenOwner && screenIn != null &&
+                    screen == null && !screenWanted) {
+                    screenWanted = true
+                    runCatching { startActivity(io.github.keplersj.selkie.ScreenShareActivity.intent(this)) }
+                        .onFailure { screenWanted = false }
+                }
+                false -> if (container == screenOwner) stopScreenShare()
+                null -> {}
+            }
             // The Wallpaper portal: a Linux app's "Set as wallpaper", for a container connected to Android.
             "set-wallpaper" -> if (allows(container, Bridge.DeviceControls))
                 io.github.keplersj.selkie.link.GuestWallpaper.parse(m.body)?.let { r ->
@@ -1404,6 +1429,8 @@ class SessionService : Service() {
         mic?.stop()
         mic = null
         cameraSending = false
+        stopScreenShare()
+        screenIn = null; screenOwner = null
         camera?.stop()
         camera = null
         cameraOwner = null
@@ -1535,6 +1562,42 @@ class SessionService : Service() {
             }
             io.github.keplersj.selkie.camera.CameraGate.Action.Nothing -> {}
         }
+    }
+
+    /** The person said no to Android's screen-sharing question, or left it. */
+    fun refuseScreenShare() { if (screen == null) screenWanted = false }
+
+    /** The person said yes to Android's screen-sharing question: [resultCode] and [data] are its answer. */
+    fun startScreenShare(resultCode: Int, data: Intent) {
+        val make = screenIn
+        val log = screenLog
+        if (!screenWanted || screen != null || make == null || log == null) { screenWanted = false; return }
+        // Android wants the service declared as sharing the screen before the capture is taken.
+        screenDeclared = true
+        updateForeground(force = true)
+        if (Build.VERSION.SDK_INT >= 34 && declaredTypes and ForegroundUse.MEDIA_PROJECTION == 0) {
+            screenWanted = false; screenDeclared = false; updateForeground(force = true); return
+        }
+        val projection = runCatching {
+            getSystemService(android.media.projection.MediaProjectionManager::class.java).getMediaProjection(resultCode, data)
+        }.getOrNull() ?: run { screenWanted = false; screenDeclared = false; updateForeground(force = true); return }
+        val metrics = resources.displayMetrics
+        val (w, h) = io.github.keplersj.selkie.screen.ScreenShare.size(metrics.widthPixels, metrics.heightPixels)
+        val s = io.github.keplersj.selkie.screen.GuestScreen(make(w, h), log, projection, w, h, metrics.densityDpi) {
+            scope.launch(Dispatchers.Main) { stopScreenShare() }
+        }
+        screen = s
+        if (!s.start()) { screen = null; screenWanted = false; screenDeclared = false }
+        updateForeground(force = true)
+    }
+
+    fun stopScreenShare() {
+        val s = screen
+        screen = null
+        screenWanted = false
+        screenDeclared = false
+        s?.stop()
+        if (s != null) updateForeground(force = true)
     }
 
     /** The person's answer to the camera question. [remember] false: only close the question. */
@@ -2028,7 +2091,8 @@ class SessionService : Service() {
         lastNotify = now
         if (op is Operation.Running) operationNotifications?.update(op)
         val n = buildNotification(op)
-        val type = ForegroundUse.types(Build.VERSION.SDK_INT, micInUse(), cameraInUse())
+        val type = ForegroundUse.types(Build.VERSION.SDK_INT, micInUse(), cameraInUse(), screenDeclared)
+        declaredTypes = type
         // Android refuses a capture type started from the background or without its permission:
         // then the service stays up as before, and capture stops when Selkie leaves the screen.
         try {
@@ -2036,6 +2100,7 @@ class SessionService : Service() {
         } catch (e: Exception) {
             if (type == ForegroundUse.types(Build.VERSION.SDK_INT, false, false)) throw e
             android.util.Log.w(TAG, "capture not declared to Android: ${e.message}")
+            declaredTypes = ForegroundUse.types(Build.VERSION.SDK_INT, false, false)
             ServiceCompat.startForeground(this, NOTIF_ID, n, ForegroundUse.types(Build.VERSION.SDK_INT, false, false))
         }
         foreground = true
@@ -2070,7 +2135,7 @@ class SessionService : Service() {
             listOfNotNull(
                 "Desktop running".takeIf { desktopActive() },
                 "$n terminal${if (n == 1) "" else "s"} running".takeIf { n > 0 },
-                ForegroundUse.text(micInUse(), cameraInUse()),
+                ForegroundUse.text(micInUse(), cameraInUse(), screen != null),
             ).joinToString(" · ").ifEmpty { "Container operation running" }
         }
         val content = cpuGroupNotificationText(text, cpuWarning)
