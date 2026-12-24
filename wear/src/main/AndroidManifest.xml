@@ -3,15 +3,33 @@
 
     <uses-feature android:name="android.hardware.type.watch" />
 
+    <!-- Containers on the watch itself: their images are downloaded, and their programs use the network. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Keeps a download or an open terminal going while the watch face is back. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <application
         android:allowBackup="false"
+        android:extractNativeLibs="true"
         android:icon="@mipmap/ic_launcher"
         android:label="Selkie"
         android:theme="@android:style/Theme.DeviceDefault">
 
         <uses-library android:name="com.google.android.wearable" android:required="false" />
-        <!-- A remote for Selkie on the phone, so it does nothing without one. -->
-        <meta-data android:name="com.google.android.wearable.standalone" android:value="false" />
+        <!-- A remote for Selkie on the phone, and on a 64-bit watch a place for one container of its own. -->
+        <meta-data android:name="com.google.android.wearable.standalone" android:value="true" />
+
+        <service
+            android:name=".WatchRunService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Downloads and runs a user-chosen Linux environment and its terminal" />
+        </service>
 
         <activity
             android:name=".WatchActivity"

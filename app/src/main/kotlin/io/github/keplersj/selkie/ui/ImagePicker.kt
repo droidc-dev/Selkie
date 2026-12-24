@@ -1,5 +1,8 @@
 package io.github.keplersj.selkie.ui
 
+import androidx.compose.ui.platform.LocalContext
+import io.github.keplersj.selkie.service.WatchLink
+import io.github.keplersj.selkie.watch.WatchImages
 import android.content.res.Configuration
 import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
@@ -158,6 +161,20 @@ fun ImagePicker(
                         else "Any bootc image. Its signature is checked before anything is downloaded.")
                 },
             )
+            // A watch has no keyboard worth the name: its New container screen can wait for an address from here.
+            val address = WatchImages.address(customRef)
+            if (WatchLink.SUPPORTED && address != null) {
+                val ctx = LocalContext.current
+                var sent by remember(address) { mutableStateOf<String?>(null) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = {
+                        WatchLink.sendImage(ctx, address) { n ->
+                            sent = if (n == 0) "No watch in reach." else "Sent. The watch takes it while its Send from phone screen is open."
+                        }
+                    }) { Text("Send to watch") }
+                    sent?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
+            }
         }
     }
 }

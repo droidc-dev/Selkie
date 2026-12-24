@@ -103,6 +103,11 @@ refused, so use the Developer options toggle.
   GNotification buttons and replies reach the app; dismissing one closes it in GNOME. Checked against a
   fake GNOME Shell on a test bus only, not yet on a device or watch. A notification closed inside
   GNOME stays on Android, and Android also shows them while the desktop is in front.
+- A container on the watch itself: the watch app carries the same engine (64-bit watches only; on
+  others it stays a remote) and installs one signed image (Monk, Bluefin LTS, or an address said,
+  typed or sent from the phone's picker), then opens its terminal full screen. One container, one
+  terminal, no desktop, no root mode, no bridges. Unit tests and screenshots only: it has not run on
+  a watch or a watch emulator, and Baikal, the watch-sized image, does not exist yet.
 - Android's shared storage, at Termux's level (#112): with "All files access" on, internal storage
   and any SD card or USB drive show at `/run/media/<user>/` (Internal, or the card's UUID), and Android's
   Download, Documents, Pictures, Music and Movies folders are the XDG user dirs, with a bookmark per

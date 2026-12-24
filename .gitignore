@@ -7,3 +7,4 @@ app/src/main/jniLibs/
 third_party/bin/
 .kotlin/
 .release-version
+wear/src/main/jniLibs/

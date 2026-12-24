@@ -33,6 +33,11 @@ object WatchProtocol {
     const val CLOSE_TERMINALS_PATH = "/selkie/close-terminals"
     /** Root requests waiting on the phone, as [encodeRoot] writes them. */
     const val KEY_ROOT = "root"
+    /**
+     * From the phone to the watch. Payload: an image address in UTF-8, for a container on the watch
+     * itself ("Send from phone"). The watch takes it only while its address screen is waiting.
+     */
+    const val WATCH_IMAGE_PATH = "/selkie/watch-image"
     /** Payload: [refusal]. Refuses one root request. */
     const val REFUSE_ROOT_PATH = "/selkie/refuse-root"
 

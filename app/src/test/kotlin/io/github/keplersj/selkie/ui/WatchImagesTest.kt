@@ -1,0 +1,23 @@
+package io.github.keplersj.selkie.ui
+
+import io.github.keplersj.selkie.watch.WatchImages
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The watch's own short list names images the phone's picker has, under the same addresses and all signed. */
+class WatchImagesTest {
+    @Test fun `every image the watch offers is one the phone lists as signed`() {
+        val phone = ImageCatalog.tuned.filter { it.signed }.mapNotNull { v -> v.ref?.let { v.name to it } } +
+            ImageCatalog.known.filter { it.signed }.map { it.title to it.ref }
+        for (image in WatchImages.tuned + WatchImages.others) {
+            val ref = image.ref ?: continue
+            assertTrue("${image.name} isn't a signed image of the phone's picker", (image.name to ref) in phone)
+        }
+    }
+
+    @Test fun `Baikal waits on both`() {
+        assertEquals(null, ImageCatalog.tuned.first { it.name == "Baikal" }.ref)
+        assertEquals(null, WatchImages.tuned.first { it.name == "Baikal" }.ref)
+    }
+}
