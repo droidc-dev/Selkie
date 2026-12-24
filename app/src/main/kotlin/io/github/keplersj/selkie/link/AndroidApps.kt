@@ -20,7 +20,7 @@ object AndroidApps {
     /** What the engine's `ready` line lists when it passes these links. */
     const val CAPABILITY = "open-android-app"
     /** Every file Selkie writes starts with this, and it removes only those. */
-    const val PREFIX = "selkie-android-"
+    const val PREFIX = io.github.keplersj.selkie.engine.ANDROID_APP_PREFIX
     private const val PREF = "androidapps."
     private val PACKAGE = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
 

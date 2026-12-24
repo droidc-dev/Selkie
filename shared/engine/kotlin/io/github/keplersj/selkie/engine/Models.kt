@@ -296,5 +296,8 @@ fun DroidcOutcome.Success.apps(): AppList {
     require(result["apps"] is JsonArray) { "apps returned no app list" }
     val list: AppList = SelkieJson.decodeFromJsonElement(result)
     // Selkie's own entries for Android apps are for the container's app grid, not Linux apps to run.
-    return list.copy(apps = list.apps.filterNot { it.id.startsWith(io.github.keplersj.selkie.link.AndroidApps.PREFIX) })
+    return list.copy(apps = list.apps.filterNot { it.id.startsWith(ANDROID_APP_PREFIX) })
 }
+
+/** Starts the id of every launcher entry Selkie writes for an Android app (`link.AndroidApps`). */
+const val ANDROID_APP_PREFIX = "selkie-android-"

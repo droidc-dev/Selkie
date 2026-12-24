@@ -4,6 +4,7 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.roborazzi)
     alias(libs.plugins.kover)
 }
@@ -60,6 +61,8 @@ android {
     sourceSets.getByName("main").kotlin.srcDir("src/main/kotlin")
     // What the phone and the watch say to each other, shared with :app.
     sourceSets.getByName("main").kotlin.srcDir(rootProject.file("shared/watch/kotlin"))
+    // The engine's client and the guest's command line, shared with :app: the watch runs containers too.
+    sourceSets.getByName("main").kotlin.srcDir(rootProject.file("shared/engine/kotlin"))
     testOptions {
         unitTests.isReturnDefaultValues = true
         unitTests.isIncludeAndroidResources = true
@@ -116,6 +119,8 @@ dependencies {
     implementation(libs.guava)
     implementation(libs.wear.remote.interactions)
     implementation(libs.androidx.concurrent.futures)
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kotlinx.serialization.json)
 
     testImplementation(libs.junit)
     testImplementation(platform(libs.compose.bom))

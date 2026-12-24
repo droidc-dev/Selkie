@@ -1,6 +1,5 @@
 package io.github.keplersj.selkie.proot
 
-import io.github.keplersj.selkie.BuildConfig
 import io.github.keplersj.selkie.engine.Bind
 import io.github.keplersj.selkie.engine.EngineEnv
 import io.github.keplersj.selkie.engine.ShellSpec
@@ -94,7 +93,7 @@ class ProotCommandBuilder(
         for ((k, v) in guestEnv) if (!k.startsWith("LD_")) putIfAbsent(k, v)
         // Guest journal and unit output to `adb logcat`. Opt-in upstream (logs can hold paths and user
         // names, and logcat lands in bug reports), so only debuggable builds turn it on.
-        if (BuildConfig.DEBUG) put("DROIDC_LOGCAT", "auto")
+        if (env.debug) put("DROIDC_LOGCAT", "auto")
         if (spec.shims.isNotEmpty()) put("DROIDC_SPAWNER", env.spawnerSocket)
         put("DROIDC_USB_SOCKET", env.usbSocket)
         if (env.padshimLib.isFile) put("DROIDC_PAD_SOCKET", env.padSocket)
@@ -140,7 +139,7 @@ class ProotCommandBuilder(
     private fun rootCommand(r: RootLauncher, guestCmd: List<String>, extra: Map<String, String>, keeper: Boolean, pidFile: File?): Invocation {
         val guest = LinkedHashMap<String, String>()
         for ((k, v) in guestEnv) if (!k.startsWith("LD_") && k !in spec.env) guest[k] = v
-        if (BuildConfig.DEBUG) guest["DROIDC_LOGCAT"] = "auto"
+        if (env.debug) guest["DROIDC_LOGCAT"] = "auto"
         if ("ADB_SERVER_SOCKET" !in spec.env) guest["ADB_SERVER_SOCKET"] = ADB_SERVER_SOCKET
         // The guest is root, whose own runtime directory would be /run/user/0; Selkie's compositor and
         // every other command of the container meet in the one Selkie made.
@@ -320,7 +319,7 @@ class ProotCommandBuilder(
     )
 
     /** droidc's own diagnostics for the user manager (its messages, units' output), in debug builds. */
-    private val systemdDiagnostics: Map<String, String> get() = if (BuildConfig.DEBUG) mapOf(
+    private val systemdDiagnostics: Map<String, String> get() = if (env.debug) mapOf(
         "DROIDC_JOURNAL" to "stderr", "DROIDC_SYSTEMD_STDIO" to "inherit",
         "DROIDC_SYSTEMD_LOG_LEVEL" to "info",
         "CGSHIM_TRACE" to "1",

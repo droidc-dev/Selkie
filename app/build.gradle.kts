@@ -164,6 +164,8 @@ android {
     sourceSets.getByName("main").kotlin.srcDir("src/main/kotlin")
     // What the phone and the watch say to each other, shared with :wear.
     sourceSets.getByName("main").kotlin.srcDir(rootProject.file("shared/watch/kotlin"))
+    // The engine's client and the guest's command line, shared with :wear, which runs containers too.
+    sourceSets.getByName("main").kotlin.srcDir(rootProject.file("shared/engine/kotlin"))
     sourceSets.getByName("main").kotlin.srcDir(if (wearRemote) "src/wear/kotlin" else "src/nowear/kotlin")
     // Helpers for both unit and device tests.
     sourceSets.getByName("test").kotlin.srcDir("src/sharedTest/kotlin")

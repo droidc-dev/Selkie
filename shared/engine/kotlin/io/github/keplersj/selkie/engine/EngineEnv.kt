@@ -31,6 +31,8 @@ data class EngineEnv(
     val device: DeviceInfo = DeviceInfo(),
     /** Verified downloaded engine directory, or null to use the bundled engine. */
     val engineDir: File? = null,
+    /** A debuggable build: the guest's journal and unit output also go to `adb logcat`. */
+    val debug: Boolean = false,
 ) {
     init { require(isValidContainerName(container)) { "invalid container name: $container" } }
 
