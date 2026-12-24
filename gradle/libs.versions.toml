@@ -20,7 +20,7 @@ robolectric = "4.18.1"
 kover = "0.9.11"
 pitest = "0.3.0"
 # 0.10 changed ComposablePreview.invoke; Roborazzi 1.79 is built against 0.9.x.
-previewScanner = "0.9.3"
+previewScanner = "0.11.1"
 # Jetpack XR: spatial panels on Android XR headsets, from the set-up guide's versions.
 xrCompose = "1.0.0-rc01"
 xrRuntime = "1.1.0-alpha03"
