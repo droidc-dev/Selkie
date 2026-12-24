@@ -746,6 +746,19 @@ fun TransferPreview() = PreviewFrame {
         onCreateAgain = {}, onForget = {}, onBack = noop)
 }
 
+@PhonePreviews @TabletPreview
+@Composable
+fun PublishersPreview() = PreviewFrame {
+    val p = io.github.keplersj.selkie.trust.Publishers
+    val entries = listOf(
+        io.github.keplersj.selkie.trust.Publishers.Entry("ghcr.io/projectbluefin/bluefin-lts", keyless = io.github.keplersj.selkie.trust.Publishers.Keyless("https://token.actions.githubusercontent.com")),
+        io.github.keplersj.selkie.trust.Publishers.Entry("ghcr.io/ublue-os/*", keys = listOf("k")),
+        io.github.keplersj.selkie.trust.Publishers.Entry("ghcr.io/pinniped-os/*", keys = listOf("k")),
+        io.github.keplersj.selkie.trust.Publishers.Entry("quay.io/pocketblue/*", keys = listOf("k")))
+    val users = mapOf(Images.BLUEFIN to listOf("default"), Images.CENTOS to listOf("work"))
+    PublishersContent(p.view(entries, users.keys.toList()), users, onIntegrations = noop, onBack = noop)
+}
+
 @PhonePreviews
 @Composable
 fun StateAccessPreview() = PreviewFrame {

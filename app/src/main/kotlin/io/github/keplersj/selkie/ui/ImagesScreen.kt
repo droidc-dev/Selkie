@@ -77,6 +77,7 @@ fun ImagesScreen(
     rail: Boolean,
     onNewContainer: (ref: String) -> Unit,
     onCleanUp: (done: (String?) -> Unit) -> Unit,
+    onPublishers: () -> Unit = {},
 ) {
     val entries = imageEntries(state)
     var confirm by remember { mutableStateOf(false) }
@@ -99,6 +100,11 @@ fun ImagesScreen(
 
             SectionTitle("Store", Modifier.padding(top = 12.dp))
             Group {
+                GroupItem("Trusted publishers",
+                    supporting = "Who Selkie accepts image signatures from",
+                    leading = { Icon(SelkieIcons.Shield, contentDescription = null) },
+                    trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
+                    onClick = onPublishers)
                 GroupItem("Free up space",
                     supporting = result ?: "Removes downloaded layers no container uses",
                     leading = { Icon(SelkieIcons.Storage, contentDescription = null) },

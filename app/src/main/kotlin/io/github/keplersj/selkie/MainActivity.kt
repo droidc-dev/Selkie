@@ -461,6 +461,10 @@ class MainActivity : ComponentActivity() {
                         lowered = Trust.groupLevel(state.trustMembers, state.trustChoices) == TrustLevel.Unsigned,
                         onBack = { screen = "integrations" })
                 }
+                screen == "publishers" -> {
+                    BackHandler { screen = "auto" }
+                    PublishersScreen(state, onIntegrations = { screen = "integrations" }, onBack = { screen = "auto" })
+                }
                 screen == "transfer" -> {
                     BackHandler { screen = "auto" }
                     TransferScreen(service,
@@ -571,7 +575,8 @@ class MainActivity : ComponentActivity() {
                                 }) else null)
                             Section.Images -> ImagesScreen(state, rail,
                                 onNewContainer = { ref -> newRef = ref; screen = "new" },
-                                onCleanUp = { done -> service.cleanUpImages(done) })
+                                onCleanUp = { done -> service.cleanUpImages(done) },
+                                onPublishers = { screen = "publishers" })
                             Section.Activity -> ActivityScreen(state, rail,
                                 onOpenRootRequest = { r -> laterRoot = laterRoot - (r.container to r.id) },
                                 onReturnToDesktop = { c -> if (c != state.container) service.selectContainer(c); openDesktop() },
