@@ -84,6 +84,18 @@ class DesktopWindowActivity : ComponentActivity() {
         /** Only where Android is showing windows side by side already; on a full screen it opens in place. */
         fun wanted(activity: Activity): Boolean = activity.isInMultiWindowMode
 
+        /** Whether Android lets Selkie open the desktop on the connected display [id]. */
+        fun allowedOn(context: Context, id: Int): Boolean = runCatching {
+            context.getSystemService(ActivityManager::class.java)
+                .isActivityStartAllowedOnDisplay(context, id, Intent(context, DesktopWindowActivity::class.java))
+        }.getOrDefault(false)
+
+        /** Moves the desktop to the connected display [id]; whether Android took it. */
+        fun openOn(activity: Activity, id: Int): Boolean = runCatching {
+            activity.startActivity(Intent(activity, DesktopWindowActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                android.app.ActivityOptions.makeBasic().setLaunchDisplayId(id).toBundle())
+        }.isSuccess
+
         fun open(activity: Activity) {
             activity.startActivity(Intent(activity, DesktopWindowActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT))

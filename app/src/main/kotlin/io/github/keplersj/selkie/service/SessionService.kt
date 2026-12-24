@@ -45,6 +45,7 @@ import io.github.keplersj.selkie.engine.SessionDefaults
 import io.github.keplersj.selkie.engine.SessionEntry
 import io.github.keplersj.selkie.engine.SessionPick
 import io.github.keplersj.selkie.engine.OnShapeChange
+import io.github.keplersj.selkie.engine.OnDisplay
 import io.github.keplersj.selkie.engine.ShapeChange
 import io.github.keplersj.selkie.ui.deviceClassOf
 import io.github.keplersj.selkie.engine.apps
@@ -1224,9 +1225,15 @@ class SessionService : Service() {
     fun onShapeChange(container: String): OnShapeChange = ShapeChange.read(prefs, container)
 
     /** The choice for every container, and the containers told to keep their session. */
-    fun shapeChangeChoice(): Pair<OnShapeChange, List<String>> = ShapeChange.read(prefs) to ShapeChange.keptContainers(prefs)
+    fun shapeChangeChoice(): Pair<OnShapeChange, List<String>> = ShapeChange.read(prefs) to
+        (ShapeChange.keptContainers(prefs) + ShapeChange.displayContainers(prefs)).distinct().sorted()
 
     fun setShapeChange(v: OnShapeChange) = ShapeChange.write(prefs, v)
+
+    /** What to do for [container]'s desktop when a display is connected; null asks. */
+    fun onDisplay(container: String): OnDisplay? = ShapeChange.onDisplay(prefs, container)
+
+    fun rememberDisplay(container: String, v: OnDisplay) = ShapeChange.rememberDisplay(prefs, container, v)
 
     /** Keeps [container]'s session from now on when the device changes shape. */
     fun keepSessionOnShapeChange(container: String) = ShapeChange.keep(prefs, container)
@@ -2115,6 +2122,12 @@ class SessionService : Service() {
 
     /** Puts a backup's files into its container, which has to be stopped. */
     fun restore(r: io.github.keplersj.selkie.transfer.PendingRestore) {
+        // Another app's file is readable only while the screen it was shared to is open: the service takes a hold
+        // of its own, so leaving that screen doesn't end the restore.
+        runCatching {
+            startForegroundService(Intent(this, SessionService::class.java).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                .apply { clipData = android.content.ClipData.newRawUri("", r.uri) })
+        }
         val total = runCatching { contentResolver.openAssetFileDescriptor(r.uri, "r")?.use { it.length } }.getOrNull()?.takeIf { it > 0 }
         copy("Restoring ${r.note.container}", total) { count ->
             contentResolver.openInputStream(r.uri)!!.use { raw ->

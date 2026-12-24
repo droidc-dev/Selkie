@@ -18,6 +18,9 @@ data class SessionPick(
 )
 
 object SessionChoice {
+    /** Chosen in place of a session: the container opens in a terminal. Its desktop is still there to open. */
+    const val TERMINAL = "selkie:terminal"
+
     /** droidc's form-factor name for a device class. A fold is a tablet while it is open. */
     fun formFactor(d: DeviceClass): String = when (d) {
         DeviceClass.Phone -> "phone"

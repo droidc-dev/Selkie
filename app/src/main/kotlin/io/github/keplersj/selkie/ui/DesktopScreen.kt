@@ -47,6 +47,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.keplersj.selkie.display.CompositorView
 import androidx.compose.ui.platform.LocalConfiguration
+import io.github.keplersj.selkie.engine.OnDisplay
 import io.github.keplersj.selkie.engine.OnShapeChange
 import io.github.keplersj.selkie.engine.SessionChoice
 import io.github.keplersj.selkie.engine.SessionEntry
@@ -61,7 +62,9 @@ import io.github.keplersj.selkie.service.SessionService
 @Composable
 fun DesktopScreen(service: SessionService, onTerminal: () -> Unit = {}, onBack: () -> Unit, immersive: Boolean = true,
                   /** Opens the session chooser, and a container's log, from the card a closed session leaves. */
-                  onSessions: () -> Unit = {}, onLogs: (String) -> Unit = {}) {
+                  onSessions: () -> Unit = {}, onLogs: (String) -> Unit = {},
+                  /** Moves the desktop to a display that was connected; whether Android took it. Null where it can't move. */
+                  onMoveTo: ((Int) -> Boolean)? = null) {
     val state by service.state.collectAsState()
     val desktop = state.desktop
     var viewRef by remember { mutableStateOf<CompositorView?>(null) }
@@ -99,6 +102,19 @@ fun DesktopScreen(service: SessionService, onTerminal: () -> Unit = {}, onBack: 
         else ShapeChange.offer(s.graphicalSessions, s.graphical?.id, s.desktopSessionId, service.pickFor(c, shape))
             ?.let { Reshape(c, shape, s.desktopSession ?: "This session", it) }
     }
+
+    // A display plugged in while the desktop shows here: it can move there, as it is or in a session made for one.
+    val displays = remember { mutableStateMapOf<Int, Pair<Int, Int>>() }
+    if (onMoveTo != null) ConnectedDisplays { id, w, h -> if (w > 0) displays[id] = w to h else displays.remove(id) }
+    val moveTo: (Int, OnDisplay, SessionEntry?) -> Unit = { id, what, offer ->
+        val at = displays.remove(id)
+        if (what != OnDisplay.Leave && onMoveTo?.invoke(id) == true && what == OnDisplay.Switch && offer != null && at != null)
+            service.switchSession(offer.id, at.first, at.second)
+    }
+    val display = displays.keys.firstOrNull()?.takeIf { desktop is DesktopState.Running && state.desktopApp == null }
+    val displayFor = state.desktopContainer
+    val remembered = if (display != null && displayFor != null) service.onDisplay(displayFor) else null
+    LaunchedEffect(display, remembered) { if (display != null && remembered != null) moveTo(display, remembered, null) }
 
     // The view's surface usually exists before the compositor: hand it over once the session runs.
     LaunchedEffect(desktop is DesktopState.Running || desktop is DesktopState.Starting, viewRef) {
@@ -260,6 +276,19 @@ fun DesktopScreen(service: SessionService, onTerminal: () -> Unit = {}, onBack: 
             switching = false
             (viewSize ?: size)?.let { service.switchSession(id, it.first, it.second) }
         })
+    if (display != null && displayFor != null && remembered == null) {
+        val offer = remember(display) {
+            if (displayFor != state.container) null
+            else ShapeChange.offer(state.graphicalSessions, state.graphical?.id, state.desktopSessionId, service.pickFor(displayFor, "desktop"))
+        }
+        DisplayDialog(displayFor, state.desktopSession ?: "this session", offer,
+            onLater = { displays.remove(display); poke() },
+            onChoose = { what, always ->
+                if (always) service.rememberDisplay(displayFor, what)
+                moveTo(display, what, offer)
+                poke()
+            })
+    }
     reshape?.let { r ->
         ReshapeDialog(r,
             onKeep = { always ->
@@ -624,6 +653,69 @@ fun ReshapeDialog(r: Reshape, onKeep: (always: Boolean) -> Unit, onSwitch: () ->
         },
         dismissButton = { TextButton(onClick = { onKeep(false) }) { Text("Not now") } },
     )
+}
+
+/**
+ * A display was connected while [container] shows [running]. Showing it there as it is, is chosen to start
+ * with: nothing restarts. [offer] is another session made for a display, when [running] isn't.
+ */
+@Composable
+fun DisplayDialog(container: String, running: String, offer: SessionEntry?, onLater: () -> Unit,
+                  onChoose: (OnDisplay, always: Boolean) -> Unit) {
+    var what by remember { mutableStateOf(OnDisplay.Show) }
+    var always by remember { mutableStateOf(false) }
+    val remembers = what != OnDisplay.Switch
+    AlertDialog(
+        onDismissRequest = onLater,
+        icon = { Icon(SelkieIcons.Desktop, contentDescription = null) },
+        title = { Text("A display was connected") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup(),
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("$container is showing $running" + if (offer != null) ", which isn't made for a display." else ".")
+                ReshapeOption("Show $running on the display", "Nothing restarts. Your apps stay open.",
+                    selected = what == OnDisplay.Show) { what = OnDisplay.Show }
+                if (offer != null) ReshapeOption("Switch to ${offer.title}",
+                    "It fits the display. $running closes first, and so does everything open in it.",
+                    selected = what == OnDisplay.Switch) { what = OnDisplay.Switch }
+                ReshapeOption("Leave the display alone", "Everything stays on this device.",
+                    selected = what == OnDisplay.Leave) { what = OnDisplay.Leave }
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .toggleable(value = always && remembers, enabled = remembers, role = Role.Checkbox, onValueChange = { always = it }),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Checkbox(checked = always && remembers, onCheckedChange = null, enabled = remembers)
+                    Text("Remember this for $container", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        },
+        confirmButton = { Button(onClick = { onChoose(what, always && remembers) }) { Text("Continue") } },
+        dismissButton = { TextButton(onClick = onLater) { Text("Not now") } },
+    )
+}
+
+/**
+ * Calls [on] with a display's id and size in pixels when one is connected, and with zeros when it goes. Only
+ * displays Android offers for showing something on, and where it lets Selkie open.
+ */
+@Composable
+private fun ConnectedDisplays(on: (id: Int, width: Int, height: Int) -> Unit) {
+    val context = LocalContext.current
+    val here = LocalView.current.display?.displayId
+    val now by rememberUpdatedState(on)
+    DisposableEffect(context, here) {
+        val manager = context.getSystemService(android.hardware.display.DisplayManager::class.java)
+        val listener = object : android.hardware.display.DisplayManager.DisplayListener {
+            override fun onDisplayAdded(id: Int) {
+                val d = manager.getDisplays(android.hardware.display.DisplayManager.DISPLAY_CATEGORY_PRESENTATION)
+                    .firstOrNull { it.displayId == id && id != here } ?: return
+                if (io.github.keplersj.selkie.DesktopWindowActivity.allowedOn(context, id)) now(id, d.mode.physicalWidth, d.mode.physicalHeight)
+            }
+            override fun onDisplayRemoved(id: Int) = now(id, 0, 0)
+            override fun onDisplayChanged(id: Int) {}
+        }
+        manager.registerDisplayListener(listener, android.os.Handler(android.os.Looper.getMainLooper()))
+        onDispose { manager.unregisterDisplayListener(listener) }
+    }
 }
 
 @Composable

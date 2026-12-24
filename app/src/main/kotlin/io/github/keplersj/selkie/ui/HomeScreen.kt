@@ -399,6 +399,7 @@ private fun ContainerCard(
     // Desktop details are only known for the selected container, so only its card offers the desktop.
     val graphical = state.graphical.takeIf { c.name == state.container && state.statusLoaded }
     val canDesktop = graphical?.configured == true && desktopElsewhere(state) == null
+    val terminalFirst = state.sessionPick.chosen == SessionChoice.TERMINAL
     val canSetUp = graphical?.configured == false
     val shape = MaterialTheme.shapes.extraLarge
     var menu by remember { mutableStateOf(false) }
@@ -439,11 +440,13 @@ private fun ContainerCard(
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (canDesktop) {
-                Button(onClick = onDesktop, Modifier.weight(1f).testTag(OPEN_DESKTOP_TAG),
-                    shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp, topEnd = 8.dp, bottomEnd = 8.dp)) {
+                val shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp, topEnd = 8.dp, bottomEnd = 8.dp)
+                val label: @Composable RowScope.() -> Unit = {
                     Icon(SelkieIcons.Desktop, contentDescription = null, Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp)); Text("Desktop")
                 }
+                if (terminalFirst) FilledTonalButton(onClick = onDesktop, Modifier.weight(1f).testTag(OPEN_DESKTOP_TAG), shape = shape, content = label)
+                else Button(onClick = onDesktop, Modifier.weight(1f).testTag(OPEN_DESKTOP_TAG), shape = shape, content = label)
             }
             val terminalLabel: @Composable RowScope.() -> Unit = {
                 Icon(SelkieIcons.Terminal, contentDescription = null, Modifier.size(20.dp))
@@ -451,7 +454,7 @@ private fun ContainerCard(
             }
             // Terminal is the card's main action when there's no desktop to open, so it gets the filled style;
             // a tonal button would melt into a selected card.
-            if (canDesktop) FilledTonalButton(onClick = onTerminal, Modifier.weight(1f),
+            if (canDesktop && !terminalFirst) FilledTonalButton(onClick = onTerminal, Modifier.weight(1f),
                 shape = RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp, topEnd = 24.dp, bottomEnd = 24.dp),
                 content = terminalLabel)
             else Button(onClick = onTerminal, Modifier.weight(1f), shape = RoundedCornerShape(24.dp), content = terminalLabel)
@@ -653,7 +656,7 @@ private fun Overview(state: ServiceState, a: DetailActions, wide: Boolean) {
                 title = if (desktopHere) "Return to desktop" else "Open desktop",
                 supporting = ((if (desktopHere) state.desktopSession else null) ?: sessionName(state) ?: "Desktop") +
                     if (desktopHere) " · running" else "",
-                icon = SelkieIcons.Desktop, primary = true, shape = top, onClick = a.onOpenDesktop,
+                icon = SelkieIcons.Desktop, primary = state.sessionPick.chosen != SessionChoice.TERMINAL, shape = top, onClick = a.onOpenDesktop,
                 modifier = Modifier.testTag(OPEN_DESKTOP_TAG))
             graphical.configured -> SelkieCard(Modifier.fillMaxWidth(), tone = CardTone.Outlined, shape = top) {
                 Text("The desktop is open in $other", style = MaterialTheme.typography.titleMedium)
@@ -665,7 +668,7 @@ private fun Overview(state: ServiceState, a: DetailActions, wide: Boolean) {
         BigAction(
             title = "Terminals",
             supporting = if (terminals > 0) "$terminals open · return or start another" else "Open a terminal",
-            icon = SelkieIcons.Terminal, primary = graphical?.configured != true,
+            icon = SelkieIcons.Terminal, primary = graphical?.configured != true || state.sessionPick.chosen == SessionChoice.TERMINAL,
             shape = if (graphical == null) RoundedCornerShape(28.dp) else bottom,
             onClick = a.onOpenTerminal)
     }

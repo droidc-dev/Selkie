@@ -521,7 +521,10 @@ class MainActivity : ComponentActivity() {
                     },
                     onBack = { screen = "auto"; service.refreshStatus() },
                     onSessions = { screen = "session" },
-                    onLogs = { logsOf = it; screen = "logs" })
+                    onLogs = { logsOf = it; screen = "logs" },
+                    onMoveTo = if (full || tv) null else ({ id ->
+                        DesktopWindowActivity.openOn(this@MainActivity, id).also { if (it) screen = "auto" }
+                    }))
                 screen == "logs" -> {
                     // From a session that closed, Back returns to its card; from Settings, to Settings.
                     val back = { screen = if (state.desktop is DesktopState.Ended || state.desktop is DesktopState.Failed) "desktop" else "auto" }
@@ -561,7 +564,8 @@ class MainActivity : ComponentActivity() {
                         onBack = { screen = "session" })
                 }
                 screen == "about" -> { BackHandler { screen = "auto" }; AboutScreen { screen = "auto" } }
-                screen == "shape" -> { BackHandler { screen = "auto" }; ShapeSettingsScreen(service) { screen = "auto" } }
+                screen == "shape" -> { BackHandler { screen = "auto" }; ShapeSettingsScreen(service,
+                    onSessions = if (state.graphicalSessions.isEmpty()) null else ({ screen = "session" })) { screen = "auto" } }
                 screen == "terminal-settings" -> { BackHandler { screen = "auto" }; TerminalSettingsScreen { screen = "auto" } }
                 screen == "storage" -> { BackHandler { screen = "auto" }; StorageScreen(service, state.container) { screen = "auto" } }
                 screen == "integrations" -> {
@@ -750,7 +754,7 @@ class MainActivity : ComponentActivity() {
                                         .takeIf { it.isNotEmpty() }?.joinToString(", ")
                                 }.value,
                                 onOpenImage = { ref -> imageShown = ref; screen = "image" })
-                            Section.Activity -> ActivityScreen(state, rail,
+                            Section.Activity -> ActivityScreen(state, rail, awake = service.keepAwake.collectAsState().value,
                                 onStopContainer = { service.stopContainer(it) },
                                 onCloseTerminal = { t -> service.terminalSession(t.id)?.let(service::closeSession) },
                                 onOpenTask = { opHidden = false },

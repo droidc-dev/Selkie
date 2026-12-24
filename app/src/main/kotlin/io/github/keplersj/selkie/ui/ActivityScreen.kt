@@ -81,6 +81,8 @@ internal fun activeContainers(items: ActivityItems): List<ActiveContainer> =
 fun ActivityScreen(
     state: ServiceState,
     rail: Boolean,
+    /** Whether something in the desktop asks for the screen to stay on. */
+    awake: Boolean = false,
     /** Opens the running desktop of this container. */
     onReturnToDesktop: (container: String) -> Unit,
     onStopDesktop: () -> Unit,
@@ -154,6 +156,7 @@ fun ActivityScreen(
                             Text(items.app ?: listOfNotNull("Desktop", items.desktopName).joinToString(" · "),
                                 style = MaterialTheme.typography.titleMedium)
                             MutedText("$container · ${if (items.desktopStarting) "starting" else tvRunningFor(state.desktopStartedAt, now)}")
+                            if (awake) MutedText("Something in it keeps the screen on while it shows, as a video does.")
                         }
                     }
                     Row(Modifier.fillMaxWidth().padding(top = 12.dp),

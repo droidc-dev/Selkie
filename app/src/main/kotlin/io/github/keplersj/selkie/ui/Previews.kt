@@ -591,10 +591,17 @@ fun ReshapeDialogPreview() = PreviewFrame {
         onKeep = {}, onSwitch = noop)
 }
 
+/** A display plugged in under Phosh, with Plasma Desktop made for one. */
+@PhonePreviews
+@Composable
+fun DisplayDialogPreview() = PreviewFrame {
+    DisplayDialog("pocket", "Phosh", Fixtures.pocketSessions.first { it.id == "plasma" }, onLater = noop, onChoose = { _, _ -> })
+}
+
 @PhonePreviews @TabletPreview
 @Composable
 fun ShapeSettingsPreview() = PreviewFrame {
-    ShapeSettingsContent(io.github.keplersj.selkie.engine.OnShapeChange.Ask, kept = listOf("work"),
+    ShapeSettingsContent(io.github.keplersj.selkie.engine.OnShapeChange.Ask, kept = listOf("work"), onSessions = noop,
         onChoose = {}, onBack = noop)
 }
 

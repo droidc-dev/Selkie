@@ -44,6 +44,8 @@ fun ShapeSettingsContent(
     kept: List<String>,
     onChoose: (OnShapeChange) -> Unit,
     onBack: () -> Unit,
+    /** Opens the shown container's sessions; null when there is none. */
+    onSessions: (() -> Unit)? = null,
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
         Column(Modifier.widthIn(max = 840.dp).fillMaxWidth().align(Alignment.CenterHorizontally),
@@ -72,12 +74,18 @@ fun ShapeSettingsContent(
                     selected = choice == OnShapeChange.Keep) { onChoose(OnShapeChange.Keep) }
             }
             if (choice == OnShapeChange.Ask && kept.isNotEmpty()) {
-                MutedText("Always keeping theirs: ${kept.joinToString(", ")}.")
+                MutedText("Not asked again for: ${kept.joinToString(", ")}.")
                 TextButton(onClick = { onChoose(OnShapeChange.Ask) }) { Text("Ask for these too") }
             }
 
             SectionTitle("Starting a desktop", Modifier.padding(top = 8.dp))
-            MutedText("Which session starts is set for each container, under Sessions.")
+            Group {
+                GroupItem("Closing a flip phone", supporting = "Terminals stay on the cover screen. A desktop is hidden and " +
+                    "keeps running. Root is never allowed there.", leading = { Icon(SelkieIcons.Device, contentDescription = null) })
+                GroupItem("Which session starts", supporting = "Set for each container, under Sessions",
+                    leading = { Icon(SelkieIcons.Containers, contentDescription = null) },
+                    onClick = onSessions, onClickLabel = "Choose this container's session")
+            }
         }
     }
 }
@@ -104,9 +112,9 @@ private fun ShapeChoiceRow(title: String, body: String, selected: Boolean, onSel
 
 /** [ShapeSettingsContent] read from and saved to [service]. */
 @Composable
-fun ShapeSettingsScreen(service: SessionService, onBack: () -> Unit) {
+fun ShapeSettingsScreen(service: SessionService, onSessions: (() -> Unit)? = null, onBack: () -> Unit) {
     var now by remember { mutableStateOf(service.shapeChangeChoice()) }
     ShapeSettingsContent(now.first, now.second,
         onChoose = { service.setShapeChange(it); now = service.shapeChangeChoice() },
-        onBack = onBack)
+        onBack = onBack, onSessions = onSessions)
 }

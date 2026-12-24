@@ -29,6 +29,7 @@ import io.github.keplersj.selkie.ui.SelkieTheme
 import io.github.keplersj.selkie.ui.ShareContent
 import io.github.keplersj.selkie.ui.ShareTarget
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -100,15 +101,10 @@ class ShareActivity : ComponentActivity() {
                                         finish()
                                     } else {
                                         busy = true
+                                        // The service copies it, so it goes on when this screen is left.
+                                        service!!.restore(io.github.keplersj.selkie.transfer.PendingRestore(items.single().uri!!, note))
                                         scope.launch {
-                                            result = withContext(Dispatchers.IO) {
-                                                runCatching {
-                                                    contentResolver.openInputStream(items.single().uri!!)!!.buffered().use { input ->
-                                                        io.github.keplersj.selkie.ui.restoreResult(note.container,
-                                                            io.github.keplersj.selkie.transfer.restoreBackup(service!!, root, note, input, system = false))
-                                                    }
-                                                }.getOrElse { "Couldn't restore the backup: ${it.message ?: it.javaClass.simpleName}" }
-                                            }
+                                            result = service.state.first { it.copying == null && it.copied != null }.copied
                                             busy = false
                                         }
                                     }
