@@ -59,6 +59,14 @@ pub enum Command {
     Clipboard(Option<String>),
     /// An image on the platform's clipboard, offered to clients under its MIME type.
     ClipboardImage(String, Vec<u8>),
+    /// Something dropped on the output from the platform at output pixel (x, y): text
+    /// (`text/plain`, UTF-8) or an image of a carried type.
+    Drop {
+        x: f64,
+        y: f64,
+        mime: String,
+        bytes: Vec<u8>,
+    },
     /// Where the focused text field's state goes (Android's keyboard); `None` stops sending it.
     TextInputSink(Option<Box<dyn TextInputSink>>),
     /// Composed text from the platform's input method, for the focused text field.
@@ -288,6 +296,7 @@ fn run(
                 Command::ClipboardSink(s) => state.set_clipboard_sink(s),
                 Command::Clipboard(t) => state.platform_clipboard(t),
                 Command::ClipboardImage(mime, bytes) => state.platform_image(mime, bytes),
+                Command::Drop { x, y, mime, bytes } => state.platform_drop(x, y, mime, bytes),
                 Command::TextInputSink(s) => state.set_text_input_sink(s),
                 Command::TextInput(u) => state.text_input_update(u),
                 Command::Keymap(l) => state.set_keymap(l),
@@ -1265,6 +1274,18 @@ impl State {
         }
         self.update_kb_focus();
         self.recompose();
+    }
+
+    /// The surface at output pixel (x, y) and the point in its own coordinates.
+    pub(super) fn drop_target(&self, x: f64, y: f64) -> Option<(wl_surface::WlSurface, f64, f64)> {
+        if let Some(scale) = self.app {
+            let (x, y) = (x / scale, y / scale);
+            let (_, (s, o)) = self.hit(x, y)?;
+            return Some((s, x - o.0, y - o.1));
+        }
+        let s = self.focused_surface()?;
+        let (x, y) = self.to_surface(x, y);
+        Some((s, x, y))
     }
 
     /// The surface under logical point (x, y), with its origin: popups top to bottom, then the

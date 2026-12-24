@@ -37,6 +37,11 @@ class NativeCompositor private constructor(@Volatile private var handle: Long) {
         if (handle != 0L) nativeSetClipboardImage(handle, mime, bytes)
     }
 
+    /** Drops text (`text/plain`, UTF-8) or an image on the guest app at view pixel ([x], [y]). */
+    fun drop(x: Float, y: Float, mime: String, bytes: ByteArray) {
+        if (handle != 0L) nativeDrop(handle, x, y, mime, bytes)
+    }
+
     /** Called with what a guest app copies (from the compositor's threads, over JNI). */
     fun interface ClipboardListener {
         fun copied(text: String)
@@ -126,6 +131,7 @@ class NativeCompositor private constructor(@Volatile private var handle: Long) {
         @JvmStatic private external fun nativeSetClipboardListener(handle: Long, listener: ClipboardListener?)
         @JvmStatic private external fun nativeSetClipboard(handle: Long, text: String?)
         @JvmStatic private external fun nativeSetClipboardImage(handle: Long, mime: String, bytes: ByteArray)
+        @JvmStatic private external fun nativeDrop(handle: Long, x: Float, y: Float, mime: String, bytes: ByteArray)
         @JvmStatic private external fun nativeSetTextInputListener(handle: Long, listener: TextInputListener?)
         @JvmStatic private external fun nativeTextInput(
             handle: Long,

@@ -31,6 +31,9 @@ struct Client {
     copied: String,
     sends: u32,
     cancelled: u32,
+    /// Drag events, in order, and the offer the last enter carried with its MIME types.
+    drags: Vec<String>,
+    dragged: Option<(wl_data_offer::WlDataOffer, Vec<String>)>,
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for Client {
@@ -135,6 +138,13 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for Client {
     ) {
         match e {
             wl_data_device::Event::DataOffer { .. } => c.offering.clear(),
+            wl_data_device::Event::Enter { x, y, id, .. } => {
+                c.drags.push(format!("enter {x} {y}"));
+                c.dragged = id.map(|o| (o, std::mem::take(&mut c.offering)));
+            }
+            wl_data_device::Event::Motion { .. } => c.drags.push("motion".into()),
+            wl_data_device::Event::Drop => c.drags.push("drop".into()),
+            wl_data_device::Event::Leave => c.drags.push("leave".into()),
             wl_data_device::Event::Selection { id } => {
                 c.selections += 1;
                 c.events.push(if id.is_some() {
@@ -162,8 +172,11 @@ impl Dispatch<wl_data_offer::WlDataOffer, ()> for Client {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_data_offer::Event::Offer { mime_type } = e {
-            c.offering.push(mime_type);
+        match e {
+            wl_data_offer::Event::Offer { mime_type } => c.offering.push(mime_type),
+            wl_data_offer::Event::SourceActions { .. } => c.drags.push("source_actions".into()),
+            wl_data_offer::Event::Action { .. } => c.drags.push("action".into()),
+            _ => {}
         }
     }
 }
@@ -454,5 +467,59 @@ fn a_copied_image_reaches_the_platform_and_a_platform_image_is_pasted() {
     // Android's clipboard emptied: the image goes too.
     h.send(server::Command::Clipboard(None));
     until(&mut q, &mut c, "cleared", |c| c.selection.is_none());
+    h.stop();
+}
+
+#[test]
+fn a_platform_drop_arrives_as_one_whole_drag_the_client_can_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("wayland-0");
+    let h = server::start(&socket, 64, 48, None).unwrap();
+
+    let (conn, mut q, mut c) = connect(&socket);
+    let _surface = map(&mut q, &mut c);
+    let _dev = device(&mut q, &mut c);
+
+    h.send(server::Command::Drop {
+        x: 10.0,
+        y: 20.0,
+        mime: "text/plain".into(),
+        bytes: "dropped from Android".into(),
+    });
+    until(&mut q, &mut c, "drop", |c| {
+        c.drags.last().is_some_and(|d| d == "drop")
+    });
+    // The point is in the surface's own coordinates (the test surface is smaller than the output).
+    assert!(c.drags[1].starts_with("enter "), "{:?}", c.drags);
+    c.drags[1] = "enter".into();
+    assert_eq!(
+        c.drags,
+        ["source_actions", "enter", "motion", "action", "drop"]
+    );
+    let (offer, mimes) = c.dragged.clone().unwrap();
+    assert!(
+        mimes.contains(&"text/plain;charset=utf-8".to_string()),
+        "{mimes:?}"
+    );
+    assert_eq!(
+        paste(&conn, &offer, "text/plain;charset=utf-8"),
+        "dropped from Android"
+    );
+    offer.finish();
+    offer.destroy();
+
+    // The selection is untouched by a drop, and a type that isn't carried does nothing.
+    assert!(c.selection.is_none());
+    c.drags.clear();
+    h.send(server::Command::Drop {
+        x: 1.0,
+        y: 1.0,
+        mime: "application/x-thing".into(),
+        bytes: vec![1],
+    });
+    q.roundtrip(&mut c).unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    q.roundtrip(&mut c).unwrap();
+    assert!(c.drags.is_empty(), "{:?}", c.drags);
     h.stop();
 }

@@ -84,4 +84,12 @@ class GuestClipboardTest {
         assertNull(GuestClipboard.imageType(ClipDescription("x", arrayOf("image/webp"))))
         assertNull(GuestClipboard.imageType(null))
     }
+
+    @Test fun a_drop_is_text_or_a_carried_image_or_nothing() {
+        assertEquals("text/plain", GuestClipboard.dropType(ClipDescription("x", arrayOf("text/plain"))))
+        assertEquals("text/plain", GuestClipboard.dropType(ClipDescription("x", arrayOf("text/html", "image/png"))))
+        assertEquals("image/jpeg", GuestClipboard.dropType(ClipDescription("x", arrayOf("image/jpeg"))))
+        assertNull(GuestClipboard.dropType(ClipDescription("x", arrayOf("application/pdf"))))
+        assertNull(GuestClipboard.dropType(null))
+    }
 }

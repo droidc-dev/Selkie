@@ -139,6 +139,45 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
         if (hasWindowFocus) offerClipboard()
     }
 
+    /**
+     * Something dragged from another Android app (split screen, a desktop window): text or an image
+     * dropped here goes to the Linux app under the finger. Under the same rule as the clipboard, and
+     * only for an app shown on its own; a whole desktop ignores drags from outside it.
+     */
+    override fun onDragEvent(event: android.view.DragEvent): Boolean {
+        when (event.action) {
+            android.view.DragEvent.ACTION_DRAG_STARTED ->
+                return compositor() != null && clipboardAllowed() && GuestClipboard.dropType(event.clipDescription) != null
+            android.view.DragEvent.ACTION_DROP -> {
+                val c = compositor() ?: return false
+                if (!clipboardAllowed()) return false
+                val type = GuestClipboard.dropType(event.clipDescription) ?: return false
+                val clip = event.clipData ?: return false
+                val (x, y) = event.x to event.y
+                if (type == GuestClipboard.TEXT) {
+                    val text = (0 until clip.itemCount).firstNotNullOfOrNull { clip.getItemAt(it).text }?.toString()
+                    val bytes = text?.toByteArray()?.takeIf { it.isNotEmpty() && it.size <= GuestClipboard.MAX_IMAGE } ?: return false
+                    c.drop(x, y, type, bytes)
+                    return true
+                }
+                val uri = (0 until clip.itemCount).firstNotNullOfOrNull { clip.getItemAt(it).uri } ?: return false
+                // Android lets the receiving activity read a dragged file only through this, until it is released.
+                val grant = (context as? android.app.Activity)?.requestDragAndDropPermissions(event)
+                val app = context.applicationContext
+                Thread({
+                    val bytes = runCatching {
+                        app.contentResolver.openTypedAssetFileDescriptor(uri, type, null)?.createInputStream()
+                            ?.use { GuestClipboard.limited(it, GuestClipboard.MAX_IMAGE) }
+                    }.getOrNull()
+                    grant?.release()
+                    if (bytes != null) post { if (compositor() === c) c.drop(x, y, type, bytes) }
+                }, "selkie-drop").start()
+                return true
+            }
+        }
+        return true
+    }
+
     /** Offers Android's clip to guest apps, if it is new to this compositor. */
     fun offerClipboard() {
         val c = compositor() ?: return

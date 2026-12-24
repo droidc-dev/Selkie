@@ -7,7 +7,8 @@
 //! compositor thread, capped at [`MAX_TEXT`] and [`TIMEOUT`]) and handed to the sink. Text the
 //! platform sets becomes a selection served by the compositor itself.
 //!
-//! Text only for now: images, files and drag and drop come later (`start_drag` is cancelled).
+//! Text and PNG or JPEG images are carried. The platform can drop either onto a surface
+//! ([`State::platform_drop`]); drags that clients start are cancelled, and files come later.
 
 use super::State;
 use crate::ClipboardSink;
@@ -86,6 +87,8 @@ pub(super) enum OfferData {
     Client(wl_data_source::WlDataSource),
     Platform(Arc<str>),
     PlatformImage(Arc<[u8]>),
+    /// Something dropped from the platform: served whatever type is asked of those offered.
+    Drop(Arc<[u8]>),
 }
 
 /// The best text MIME type among `mimes`.
@@ -320,6 +323,63 @@ impl State {
         }
     }
 
+    /// A drop from the platform at output pixel (x, y), onto the surface there: the whole drag in
+    /// one go (offer, enter, motion, drop), since the platform only hands the data over when it is
+    /// dropped. Text is offered under every text type, an image under its own. The client reads it
+    /// through the offer like any drop. A nested session compositor ignores drags from its host, so
+    /// this reaches apps shown on their own.
+    pub(super) fn platform_drop(&mut self, x: f64, y: f64, mime: String, bytes: Vec<u8>) {
+        if bytes.is_empty() || bytes.len() > MAX_IMAGE {
+            return;
+        }
+        let mimes: Vec<String> = if mime.eq_ignore_ascii_case("text/plain") {
+            TEXT_MIMES.iter().map(|m| (*m).to_string()).collect()
+        } else if let Some(m) = image_mime(std::slice::from_ref(&mime)) {
+            vec![m.to_string()]
+        } else {
+            return;
+        };
+        let Some((surface, sx, sy)) = self.drop_target(x, y) else {
+            return;
+        };
+        let Some(client) = surface.client() else {
+            return;
+        };
+        let Some(dh) = self.dh.clone() else { return };
+        let devices: Vec<_> = self
+            .clipboard
+            .devices
+            .iter()
+            .filter(|d| d.client().is_some_and(|c| c.id() == client.id()))
+            .cloned()
+            .collect();
+        let data: Arc<[u8]> = bytes.into();
+        let t = self.time();
+        for d in devices {
+            let Ok(offer) = client.create_resource::<wl_data_offer::WlDataOffer, OfferData, State>(
+                &dh,
+                d.version(),
+                OfferData::Drop(data.clone()),
+            ) else {
+                continue;
+            };
+            d.data_offer(&offer);
+            for m in &mimes {
+                offer.offer(m.clone());
+            }
+            if offer.version() >= 3 {
+                offer.source_actions(wl_data_device_manager::DndAction::Copy);
+            }
+            let serial = self.next_serial();
+            d.enter(serial, &surface, sx, sy, Some(&offer));
+            d.motion(t, sx, sy);
+            if offer.version() >= 3 {
+                offer.action(wl_data_device_manager::DndAction::Copy);
+            }
+            d.drop();
+        }
+    }
+
     /// An image from the platform's clipboard. One of a type clients aren't offered, an empty one
     /// or one over [`MAX_IMAGE`] is dropped.
     pub(super) fn platform_image(&mut self, mime: String, bytes: Vec<u8>) {
@@ -497,7 +557,7 @@ impl Dispatch<wl_data_offer::WlDataOffer, OfferData> for State {
                     write_all(&fd, text.as_bytes(), TIMEOUT);
                 });
             }
-            OfferData::PlatformImage(bytes) => {
+            OfferData::PlatformImage(bytes) | OfferData::Drop(bytes) => {
                 let bytes = bytes.clone();
                 spawn("selkie-clipboard-write", move || {
                     write_all(&fd, &bytes, TIMEOUT);

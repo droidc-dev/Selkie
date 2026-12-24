@@ -61,6 +61,15 @@ object GuestClipboard {
         cm.setPrimaryClip(ClipData(LABEL, arrayOf(mime), ClipData.Item(uri)))
     }
 
+    const val TEXT = "text/plain"
+
+    /** What a drop described by [desc] is passed on as: [TEXT], an image type, or null for anything else. */
+    fun dropType(desc: ClipDescription?): String? = when {
+        desc == null -> null
+        desc.hasMimeType("text/plain") || desc.hasMimeType("text/html") -> TEXT
+        else -> imageType(desc)
+    }
+
     /** The image type [desc] carries that Selkie passes on, or null. */
     fun imageType(desc: ClipDescription?): String? = IMAGES.keys.firstOrNull { desc?.hasMimeType(it) == true }
 
