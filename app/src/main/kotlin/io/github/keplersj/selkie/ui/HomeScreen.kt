@@ -704,7 +704,8 @@ private fun Settings(state: ServiceState, a: DetailActions) {
             trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
             onClick = a.onAccess)
         GroupItem("Android files",
-            supporting = if (state.rootMode) "Not in root mode yet" else "Where this container sees your shared storage",
+            supporting = if (state.rootMode) "Not offered in root mode: Android's storage doesn't open for a sealed-off container"
+                else "Where this container sees your shared storage",
             leading = { Icon(SelkieIcons.Storage, contentDescription = null) },
             trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
             onClick = if (state.rootMode) null else a.onStorage)

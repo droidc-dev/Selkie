@@ -60,6 +60,9 @@ fun SpecialAccessContent(
     notificationAccess: Boolean = false,
     onNotified: (String?) -> Unit = {},
     onNotificationAccess: () -> Unit = {},
+    /** Android lets Selkie ring alarms on the second ("Alarms and reminders"). */
+    exactAlarms: Boolean = true,
+    onExactAlarms: () -> Unit = {},
 ) {
     var asking by remember { mutableStateOf(false) }
     var askingNotified by remember { mutableStateOf(false) }
@@ -94,6 +97,13 @@ fun SpecialAccessContent(
                     leading = { Icon(SelkieIcons.Device, contentDescription = null) },
                     trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
                     onClick = { if (dnd) onDnd() else askingDnd = true })
+                GroupItem("Alarms and timers on time",
+                    supporting = "Alarms and reminders · " + (if (exactAlarms) "Allowed" else "Off") +
+                        ". A Linux timer that asks to wake the system wakes the phone" +
+                        (if (exactAlarms) "." else ", up to several minutes late without this."),
+                    leading = { Icon(SelkieIcons.Device, contentDescription = null) },
+                    trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
+                    onClick = onExactAlarms)
                 GroupItem("Full-screen alarms and calls",
                     supporting = "Full-screen notifications · " + (if (fullScreen) "Allowed" else "Off") +
                         ". An urgent alarm or incoming call from a Linux app lights the screen, as Android's own do.",
@@ -122,7 +132,7 @@ fun SpecialAccessContent(
                 GroupItem("VPN from a container",
                     supporting = SpecialAccessText.VPN,
                     leading = { Icon(SelkieIcons.Device, contentDescription = null) },
-                    trailing = { StatusChip("Not yet", tone = ChipTone.Neutral) })
+                    trailing = { StatusChip("Not offered", tone = ChipTone.Neutral) })
             }
             MutedText("Not offered at all: drawing over other apps, installing apps, accessibility, autofill and " +
                 "keyboard services.", Modifier.padding(horizontal = 4.dp))
@@ -185,7 +195,7 @@ internal object SpecialAccessText {
         "No other container gets them. Android asks next, on its \"Notification access\" page."
 
     const val VPN = "WireGuard or Tailscale in Linux would carry the whole phone's traffic, so it would see all of " +
-        "it. Selkie can't hand a container the phone's VPN yet, in root mode or out of it."
+        "it. Selkie doesn't offer this: Android gives a VPN's tunnel to an app, not to a container."
 }
 
 internal const val DND_ASK_TITLE = "Let Linux turn Do Not Disturb on and off?"
@@ -205,7 +215,9 @@ fun SpecialAccessScreen(service: SessionService, connected: Boolean, onBack: () 
     val eligible = io.github.keplersj.selkie.link.AndroidNotifications.eligible(state.trustMembers, state.trustChoices)
     var notified by remember(eligible) { mutableStateOf(service.notificationsChoice()) }
     var notificationAccess by remember { mutableStateOf(io.github.keplersj.selkie.platform.NotificationRelay.granted(ctx)) }
+    var exactAlarms by remember { mutableStateOf(io.github.keplersj.selkie.platform.TimerAlarms.exact(ctx)) }
     LifecycleResumeEffect(Unit) {
+        exactAlarms = io.github.keplersj.selkie.platform.TimerAlarms.exact(ctx)
         notificationAccess = io.github.keplersj.selkie.platform.NotificationRelay.granted(ctx)
         service.notificationAccessChanged()
         fullScreen = canFullScreen()
@@ -218,6 +230,14 @@ fun SpecialAccessScreen(service: SessionService, connected: Boolean, onBack: () 
     }
     SpecialAccessContent(brightness, files, connected, dnd = dnd, fullScreen = fullScreen,
         eligible = eligible, notified = notified, notificationAccess = notificationAccess,
+        exactAlarms = exactAlarms,
+        onExactAlarms = {
+            runCatching {
+                ctx.startActivity(if (android.os.Build.VERSION.SDK_INT >= 31)
+                    Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.fromParts("package", ctx.packageName, null))
+                else Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", ctx.packageName, null)))
+            }
+        },
         onNotified = { service.setNotificationsContainer(it); notified = service.notificationsChoice() },
         onNotificationAccess = { runCatching { ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } },
         onFullScreen = {

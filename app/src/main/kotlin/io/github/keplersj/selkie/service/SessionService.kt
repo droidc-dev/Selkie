@@ -207,6 +207,7 @@ class SessionService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) { stopEverything(); return START_NOT_STICKY }
         if (intent?.action == ACTION_BOOT) startChosenAtBoot()
+        if (intent?.action == ACTION_TIMER) { onTimerAlarm(); if (!foreground) return START_NOT_STICKY }
         if (intent?.action == OperationNotifications.ACTION_DISMISSED) {
             operationNotifications?.dismiss(intent.data?.lastPathSegment)
             operationNotifications?.update(_state.value.operation)
@@ -910,6 +911,28 @@ class SessionService : Service() {
     internal val guestVisibility = GuestVisibility(onChange = { desktopShownChanged() }) {
         getSystemService(PowerManager::class.java)?.isInteractive == true
     }
+    /** Linux timers that wake the phone; see [io.github.keplersj.selkie.platform.TimerAlarms]. */
+    private val timerAlarms by lazy { io.github.keplersj.selkie.platform.TimerAlarms(this) }
+
+    /**
+     * A Linux timer's alarm rang: the phone stays awake long enough for the container's manager to see
+     * the time and start the timer's service, and a paused desktop runs for that long too.
+     */
+    private fun onTimerAlarm() {
+        if (synchronized(services) { services.isEmpty() }) return
+        runCatching {
+            getSystemService(PowerManager::class.java)
+                ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "selkie:timer")
+                ?.acquire(io.github.keplersj.selkie.platform.TimerAlarms.AWAKE_MS)
+        }
+        if (desktopPaused) {
+            resumeDesktop()
+            scope.launch { delay(io.github.keplersj.selkie.platform.TimerAlarms.AWAKE_MS); desktopShownChanged() }
+        }
+        // The manager writes the next one once it has run this one; until then, don't ring again for it.
+        scope.launch(Dispatchers.IO) { delay(5_000); timerAlarms.schedule() }
+    }
+
     /** The desktop's process is stopped (DesktopPause). */
     @Volatile private var desktopPaused = false
     private var pauseJob: Job? = null
@@ -1925,6 +1948,8 @@ class SessionService : Service() {
                     getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted)
             })?.remove()
             applyStateAccess()
+            // Root mode's runtime directory is root's: Selkie can't read its timers.
+            if (!env.useRoot) timerAlarms.watch(env.container, File(env.guestRuntimeDir, "droidc"))
             services[env.container] = ContainerServices(
                 container = env.container,
                 keeper = startService(b.userServices(), env.userServicesLog),
@@ -2095,6 +2120,7 @@ class SessionService : Service() {
      */
     private fun stopServices(s: ContainerServices, wait: Boolean, keepSpawner: Boolean = false) {
         s.link?.stop()
+        if (synchronized(services) { services[s.container] } == null) timerAlarms.unwatch(s.container)
         // The services that replace these have put their own tree in place by now.
         if (!keepSpawner && synchronized(services) { services[s.container] } == null) stateTrees.remove(s.container)?.remove()
         guestNotifier.cancelContainer(s.container)
@@ -2361,6 +2387,8 @@ class SessionService : Service() {
         private const val CPU_GROUP_REFRESH_MS = 5_000L
         const val ACTION_STOP = "io.github.keplersj.selkie.STOP"
         const val ACTION_BOOT = "io.github.keplersj.selkie.BOOT"
+        /** A Linux timer's alarm rang ([io.github.keplersj.selkie.platform.TimerAlarms]). */
+        const val ACTION_TIMER = "io.github.keplersj.selkie.TIMER"
         const val ACTION_MEDIA = "io.github.keplersj.selkie.MEDIA"
         const val EXTRA_VERB = "verb"
         const val ACTION_DENY_ROOT = "io.github.keplersj.selkie.DENY_ROOT"
