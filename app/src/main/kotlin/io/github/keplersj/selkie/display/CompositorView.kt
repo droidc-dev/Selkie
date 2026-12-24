@@ -235,6 +235,15 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (e.isFromSource(InputDevice.SOURCE_MOUSE)) return mouse(e)
         requestFocus()
+        if (isStylus(e)) {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> stylus(Stylus.DOWN, e)
+                MotionEvent.ACTION_MOVE -> stylus(Stylus.MOVE, e)
+                MotionEvent.ACTION_UP -> stylus(Stylus.UP, e)
+                MotionEvent.ACTION_CANCEL -> stylus(Stylus.OUT, e)
+            }
+            return true
+        }
         val i = e.actionIndex
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN ->
@@ -244,6 +253,25 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP ->
                 send(NativeCompositor.TOUCH_UP, e.getPointerId(i))
             MotionEvent.ACTION_CANCEL -> send(NativeCompositor.TOUCH_CANCEL)
+        }
+        return true
+    }
+
+    /** A pen or its eraser end, alone on the screen; a finger beside it stays a touch. */
+    private fun isStylus(e: MotionEvent): Boolean = e.pointerCount == 1 &&
+        e.getToolType(0).let { it == MotionEvent.TOOL_TYPE_STYLUS || it == MotionEvent.TOOL_TYPE_ERASER }
+
+    private fun stylus(phase: Int, e: MotionEvent) {
+        val (tx, ty) = Stylus.tilt(e.getAxisValue(MotionEvent.AXIS_TILT), e.orientation)
+        compositor()?.stylus(phase, e.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER, e.x, e.y, e.pressure, tx, ty)
+    }
+
+    override fun onHoverEvent(e: MotionEvent): Boolean {
+        if (!isStylus(e)) return super.onHoverEvent(e)
+        when (e.actionMasked) {
+            MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> stylus(Stylus.HOVER, e)
+            // Android also says "exit" as the pen touches down; the Down that follows brings it back.
+            MotionEvent.ACTION_HOVER_EXIT -> stylus(Stylus.OUT, e)
         }
         return true
     }
@@ -262,7 +290,7 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
     }
 
     override fun onGenericMotionEvent(e: MotionEvent): Boolean {
-        if (!e.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) return super.onGenericMotionEvent(e)
+        if (!e.isFromSource(InputDevice.SOURCE_CLASS_POINTER) || isStylus(e)) return super.onGenericMotionEvent(e)
         when (e.actionMasked) {
             MotionEvent.ACTION_HOVER_MOVE -> send(NativeCompositor.POINTER_MOTION, x = e.x, y = e.y)
             // wl_pointer.axis: about 10 units per wheel notch, positive is down/right.

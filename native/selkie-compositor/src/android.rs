@@ -381,6 +381,42 @@ pub extern "system" fn Java_io_github_keplersj_selkie_display_NativeCompositor_n
     h.send(server::Command::ClipboardImage(mime, bytes));
 }
 
+/// A stylus event at view pixel (x, y). `phase`: 0 hover, 1 down, 2 move, 3 up, 4 out.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_io_github_keplersj_selkie_display_NativeCompositor_nativeStylus<'l>(
+    _: JNIEnv<'l>,
+    _: JClass<'l>,
+    h: jlong,
+    phase: jint,
+    eraser: jboolean,
+    x: jfloat,
+    y: jfloat,
+    pressure: jfloat,
+    tilt_x: jfloat,
+    tilt_y: jfloat,
+) {
+    use server::tablet::Phase;
+    let Some(h) = handle(h) else { return };
+    let phase = match phase {
+        0 => Phase::Hover,
+        1 => Phase::Down,
+        2 => Phase::Move,
+        3 => Phase::Up,
+        4 => Phase::Out,
+        _ => return,
+    };
+    h.send(server::Command::Stylus(server::tablet::Stylus {
+        phase,
+        eraser: eraser == JNI_TRUE,
+        x: f64::from(x),
+        y: f64::from(y),
+        pressure: f64::from(pressure),
+        tilt_x: f64::from(tilt_x),
+        tilt_y: f64::from(tilt_y),
+    }));
+}
+
 /// Something dragged from an Android app and dropped on the view at pixel (x, y): UTF-8 text as
 /// `text/plain`, or an image.
 #[no_mangle]

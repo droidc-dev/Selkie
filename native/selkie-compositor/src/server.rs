@@ -40,6 +40,7 @@ use wayland_server::{
 };
 
 mod clipboard;
+pub mod tablet;
 mod text_input;
 
 /// Commands from the platform side to the compositor thread.
@@ -59,6 +60,8 @@ pub enum Command {
     Clipboard(Option<String>),
     /// An image on the platform's clipboard, offered to clients under its MIME type.
     ClipboardImage(String, Vec<u8>),
+    /// A stylus event from the platform (see [`tablet`]).
+    Stylus(tablet::Stylus),
     /// Something dropped on the output from the platform at output pixel (x, y): text
     /// (`text/plain`, UTF-8) or an image of a carried type.
     Drop {
@@ -243,6 +246,11 @@ fn run(
     dh.create_global::<State, xdg_wm_base::XdgWmBase, ()>(5, ());
     dh.create_global::<State, wl_data_device_manager::WlDataDeviceManager, ()>(3, ());
     dh.create_global::<State, zwp_text_input_manager_v3::ZwpTextInputManagerV3, ()>(1, ());
+    dh.create_global::<
+        State,
+        wayland_protocols::wp::tablet::zv2::server::zwp_tablet_manager_v2::ZwpTabletManagerV2,
+        (),
+    >(1, ());
     if app.is_some() || phone.is_some() {
         dh.create_global::<State, wp_viewporter::WpViewporter, ()>(1, ());
         dh.create_global::<State, wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1, ()>(
@@ -297,6 +305,7 @@ fn run(
                 Command::Clipboard(t) => state.platform_clipboard(t),
                 Command::ClipboardImage(mime, bytes) => state.platform_image(mime, bytes),
                 Command::Drop { x, y, mime, bytes } => state.platform_drop(x, y, mime, bytes),
+                Command::Stylus(s) => state.stylus(s),
                 Command::TextInputSink(s) => state.set_text_input_sink(s),
                 Command::TextInput(u) => state.text_input_update(u),
                 Command::Keymap(l) => state.set_keymap(l),
@@ -472,6 +481,7 @@ pub struct State {
     /// For creating `wl_data_offer`s (set once the display exists).
     dh: Option<DisplayHandle>,
     clipboard: clipboard::Clipboard,
+    tablets: tablet::Tablets,
     text_inputs: text_input::TextInputs,
 }
 
@@ -521,6 +531,7 @@ impl State {
             pointer_pos: (0.0, 0.0),
             dh: None,
             clipboard: clipboard::Clipboard::default(),
+            tablets: tablet::Tablets::default(),
             text_inputs: text_input::TextInputs::default(),
         }
     }
