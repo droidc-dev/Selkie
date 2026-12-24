@@ -14,6 +14,7 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import io.github.keplersj.selkie.AppActivity
 import io.github.keplersj.selkie.engine.AppEntry
+import io.github.keplersj.selkie.engine.HiddenApp
 import io.github.keplersj.selkie.ui.loadAppIcon
 
 /**
@@ -48,6 +49,17 @@ object AppShortcuts {
         val container = intent.getStringExtra(EXTRA_CONTAINER) ?: return null
         val app = intent.getStringExtra(EXTRA_APP) ?: return null
         return Target(container, app, intent.getStringExtra(EXTRA_NAME) ?: app.removeSuffix(".desktop"))
+    }
+
+    /**
+     * The entry a shortcut's app id names: an app, or one of an app's own actions as `app.desktop#action`
+     * (the form the app sheet runs and pins).
+     */
+    fun resolve(apps: List<AppEntry>, id: String): AppEntry? {
+        apps.firstOrNull { it.id == id }?.let { return it }
+        val base = apps.firstOrNull { it.id == id.substringBeforeLast('#') } ?: return null
+        val action = base.actions.firstOrNull { it.id == id.substringAfterLast('#') } ?: return null
+        return base.copy(id = id, name = "${base.name}: ${action.name}", argv = action.argv, actions = emptyList())
     }
 
     /** Whether the launcher takes pinned shortcuts. */
@@ -93,6 +105,42 @@ object AppShortcuts {
         runCatching {
             val ids = ShortcutManagerCompat.getDynamicShortcuts(context).map { it.id }.filter { it.startsWith("app:$container/") }
             if (ids.isNotEmpty()) ShortcutManagerCompat.removeDynamicShortcuts(context, ids)
+        }
+    }
+
+    private const val PREFS = "shortcut_branding"
+    private const val KEY_IN_STEP = "in_step"
+
+    /** Whether an app's icon is greyed out when the app or its container goes. On unless turned off. */
+    fun inStep(context: Context): Boolean = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_IN_STEP, true)
+    fun setInStep(context: Context, on: Boolean) =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_IN_STEP, on).apply()
+
+    /** The app ids of [container] that have an icon on the home screen. */
+    fun pinned(context: Context, container: String): Set<String> = runCatching {
+        ShortcutManagerCompat.getShortcuts(context, ShortcutManagerCompat.FLAG_MATCH_PINNED)
+            .filter { it.isEnabled && it.id.startsWith("app:$container/") }
+            .mapTo(HashSet()) { it.id.removePrefix("app:$container/") }
+    }.getOrDefault(emptySet())
+
+    /**
+     * Greys out [container]'s home screen icons whose app isn't in [apps] any more, all of them when
+     * [apps] is null because the container is gone, and turns back on the ones that came back.
+     */
+    fun keepInStep(context: Context, container: String, apps: List<AppEntry>?, hidden: List<HiddenApp> = emptyList()) {
+        if (!inStep(context)) return
+        val kept = hidden.filter { it.reason != "not-installed" }.mapTo(HashSet()) { it.id }
+        val prefix = "app:$container/"
+        runCatching {
+            val pins = ShortcutManagerCompat.getShortcuts(context, ShortcutManagerCompat.FLAG_MATCH_PINNED)
+                .filter { it.id.startsWith(prefix) }
+            val (here, gone) = pins.partition { p ->
+                val app = p.id.removePrefix(prefix)
+                apps != null && (resolve(apps, app) != null || app.substringBeforeLast('#') in kept || app in kept)
+            }
+            if (gone.isNotEmpty()) ShortcutManagerCompat.disableShortcuts(context, gone.map { it.id },
+                if (apps == null) "$container isn't on this device any more" else "This app isn't in $container any more")
+            here.filterNot { it.isEnabled }.takeIf { it.isNotEmpty() }?.let { ShortcutManagerCompat.enableShortcuts(context, it) }
         }
     }
 

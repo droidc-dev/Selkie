@@ -1,5 +1,6 @@
 package io.github.keplersj.selkie
 
+import io.github.keplersj.selkie.engine.rootModeEnabled
 import android.Manifest
 import android.content.ComponentName
 import android.content.Context
@@ -148,6 +149,8 @@ class MainActivity : ComponentActivity() {
         if (home != null && event.isCtrlPressed) when (shortcutFor(keyCode)) {
             Shortcut.NewTerminal -> { home.newTerminal(); return true }
             Shortcut.NewContainer -> { home.newContainer(); return true }
+            Shortcut.Search -> { home.search(); return true }
+            Shortcut.Settings -> { home.section(Section.Settings); return true }
             null -> sectionFor(keyCode)?.let { home.section(it); return true }
         }
         return super.onKeyShortcut(keyCode, event)
@@ -277,6 +280,8 @@ class MainActivity : ComponentActivity() {
         val unsignedLowers = if (state.trustLoaded) Trust.lowers(state.trustMembers, state.trustChoices, trusted = false) else null
         // The tile's tap, once its container is the one showing and its state is read.
         var stopAsk by remember { mutableStateOf<String?>(null) }
+        /** Counts Ctrl+F presses, each of which goes to the container list's search. */
+        var searchRequest by remember { mutableIntStateOf(0) }
         val tile = tileAsk.value
         LaunchedEffect(tile, state.container, state.statusLoaded) {
             val (name, stop) = tile ?: return@LaunchedEffect
@@ -296,18 +301,8 @@ class MainActivity : ComponentActivity() {
         stopAsk?.let { name ->
             val running = summaries(state).firstOrNull { it.name == name }?.takeIf { it.running }
             if (running == null) stopAsk = null
-            else AlertDialog(
-                onDismissRequest = { stopAsk = null },
-                title = { Text("Stop $name?") },
-                text = { Text("This closes " + ContainerTile.closes(RunRecord(name, running.desktop, terminals = running.terminals)) +
-                    ". Anything unsaved in them is lost.") },
-                confirmButton = { TextButton(onClick = {
-                    stopAsk = null
-                    if (state.desktopContainer == name) service.stopDesktop()
-                    service.closeTerminals(name)
-                }) { Text("Stop") } },
-                dismissButton = { TextButton(onClick = { stopAsk = null }) { Text("Keep running") } },
-            )
+            else io.github.keplersj.selkie.ui.StopContainerDialog(running, onDismiss = { stopAsk = null },
+                onConfirm = { stopAsk = null; service.stopContainer(name) })
         }
         // In a car, Selkie is parked-only: while driving one screen stands in for all of it.
         val driving = rememberCarDriving()
@@ -396,6 +391,7 @@ class MainActivity : ComponentActivity() {
                         image = state.containers.firstOrNull { it.name == rootRequest.container }
                             ?.current?.imageRef?.let { imageTitle(it) },
                         waiting = state.rootRequests.size - 1,
+                        rootMode = rootModeEnabled(this@MainActivity, rootRequest.container),
                         onAnswer = { choice ->
                             val prefs = getSharedPreferences(SessionService.PREFS, MODE_PRIVATE)
                             val confirm = io.github.keplersj.selkie.service.RootConfirm
@@ -583,6 +579,7 @@ class MainActivity : ComponentActivity() {
                             newTerminal = { if (selected != null) openTerminal() },
                             newContainer = newContainer,
                             section = { section = it },
+                            search = { section = Section.Containers; searchRequest++ },
                         )
                         onDispose { homeShortcuts = null }
                     }
@@ -613,6 +610,12 @@ class MainActivity : ComponentActivity() {
                                 onAndroidState = { screen = "android-state" },
                                 onLogs = { logsOf = state.container; screen = "logs" },
                                 onAccess = { screen = "access" },
+                                onStopContainer = { service.stopContainer(it) },
+                                onBackup = { screen = "transfer" },
+                                onBrowse = { name -> io.github.keplersj.selkie.files.ContainerDocuments.open(this@MainActivity, name) },
+                                use = { name -> service.containerUse(name) },
+                                pinned = { name -> io.github.keplersj.selkie.platform.AppShortcuts.pinned(this@MainActivity, name).size },
+                                searchRequest = searchRequest,
                                 onOpenApp = openApp,
                                 newInList = !rail,
                                 onDetailShown = { homeDetail = it },
@@ -653,6 +656,8 @@ class MainActivity : ComponentActivity() {
                                 onStorage = { screen = "space" },
                                 onIntegrations = { screen = "integrations" },
                                 onTransfer = { screen = "transfer" },
+                                onPermissions = { permissionsFor = null; screen = "permissions" },
+                                onPublishers = { screen = "publishers" },
                                 toBringBack = state.missingContainers.size,
                                 integration = TrustText.summary(state.trustMembers, state.trustChoices, state.trustLoaded),
                                 containers = summaries(state).map { it.name },
@@ -704,12 +709,15 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private class HomeShortcuts(val newTerminal: () -> Unit, val newContainer: () -> Unit, val section: (Section) -> Unit)
+private class HomeShortcuts(val newTerminal: () -> Unit, val newContainer: () -> Unit, val section: (Section) -> Unit,
+                            val search: () -> Unit)
 
 /** The app's Ctrl shortcuts, from the desktop window design. */
 internal enum class Shortcut(val keyCode: Int, val label: String) {
     NewTerminal(KeyEvent.KEYCODE_T, "New terminal"),
     NewContainer(KeyEvent.KEYCODE_N, "New container"),
+    Settings(KeyEvent.KEYCODE_COMMA, "Settings"),
+    Search(KeyEvent.KEYCODE_F, "Search containers"),
 }
 
 internal fun shortcutFor(keyCode: Int): Shortcut? = Shortcut.entries.firstOrNull { it.keyCode == keyCode }

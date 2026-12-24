@@ -26,6 +26,7 @@ import com.termux.terminal.TerminalSessionClient
 import io.github.keplersj.selkie.FilePickerActivity
 import io.github.keplersj.selkie.MainActivity
 import io.github.keplersj.selkie.audio.GuestAudio
+import io.github.keplersj.selkie.engine.rootModeEnabled
 import io.github.keplersj.selkie.engine.AppEntry
 import io.github.keplersj.selkie.engine.AppList
 import io.github.keplersj.selkie.engine.DroidcClient
@@ -266,6 +267,13 @@ class SessionService : Service() {
 
     // ---------------- status ----------------
 
+    /** What [container] takes on this device: its files and its system. Null in root mode, whose files only root can count. */
+    suspend fun containerUse(container: String): io.github.keplersj.selkie.storage.ContainerUse? = withContext(Dispatchers.IO) {
+        if (rootModeEnabled(this@SessionService, container)) null
+        else io.github.keplersj.selkie.storage.StorageUsage.measure(newEnv(container).droidcRoot, null)
+            .containers.firstOrNull { it.name == container }
+    }
+
     suspend fun readApps(container: String): Result<AppList> {
         val outcome = withContext(Dispatchers.IO) { client(container).apps() }
         val result = when (outcome) {
@@ -275,6 +283,7 @@ class SessionService : Service() {
         result.getOrNull()?.takeIf { it.container.isEmpty() || it.container == container }?.let {
             guestNotifier.setApps(container, it.apps, it.hidden.map { app -> app.id })
             AppShortcuts.removeUnavailable(this, container, it.apps)
+            AppShortcuts.keepInStep(this, container, it.apps, it.hidden)
         }
         return result
     }
@@ -325,6 +334,7 @@ class SessionService : Service() {
                 parsedApps?.getOrNull()?.let {
                     guestNotifier.setApps(container, it.apps, it.hidden.map { app -> app.id })
                     AppShortcuts.removeUnavailable(this@SessionService, container, it.apps)
+                    AppShortcuts.keepInStep(this@SessionService, container, it.apps, it.hidden)
                 }
                 _state.update {
                     when (apps) {
@@ -400,6 +410,8 @@ class SessionService : Service() {
                 SessionChoice.forget(prefs, name)
                 ShapeChange.forget(prefs, name)
                 SharedStorage.forget(prefs, name)
+                AppShortcuts.removeContainer(this@SessionService, name)
+                AppShortcuts.keepInStep(this@SessionService, name, null)
             }
             onDone((outcome as? DroidcOutcome.Failure)?.error?.message)
             // refreshStatus moves Home to the next listed container when the shown one has gone.
@@ -748,6 +760,13 @@ class SessionService : Service() {
 
     /** The session that [SessionInfo.id] names, while it is open. */
     fun terminalSession(id: String): TerminalSession? = terminals[id]?.session
+
+    /** Closes everything open in [container]; its services stop once nothing is. */
+    fun stopContainer(container: String) {
+        if (_state.value.desktopContainer == container) stopDesktop()
+        closeTerminals(container)
+        stopIdleServices()
+    }
 
     /** Closes every terminal open in [container]. */
     fun closeTerminals(container: String) {

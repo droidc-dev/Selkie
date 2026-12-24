@@ -276,7 +276,19 @@ fun HomeAppsPreview() = Home(Fixtures.homeApps, detail = true, tab = ContainerTa
 
 @PhonePreviews
 @Composable
-fun AppSheetPreview() = PreviewFrame { AppSheetContent("default", Fixtures.textEditor, onOpen = {}) }
+fun AppSheetPreview() = PreviewFrame { AppSheetContent("default", Fixtures.textEditor, onOpen = {}, onPin = {}, onInside = {}) }
+
+@Preview(name = "Phone app starting", widthDp = 412, heightDp = 732)
+@Composable
+fun AppStartingPreview() = PreviewFrame {
+    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize(), androidx.compose.ui.Alignment.Center) {
+        AppStarting("Text Editor", "default", AppStartStep.Services)
+    }
+}
+
+@Preview(name = "Phone app controls", widthDp = 412, heightDp = 300)
+@Composable
+fun AppPillPreview() = PreviewFrame { AppPill("Text Editor", "default", {}, {}, {}) }
 
 @PhonePreviews @TabletPreview
 @Composable

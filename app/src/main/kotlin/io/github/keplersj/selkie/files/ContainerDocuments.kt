@@ -247,6 +247,18 @@ class ContainerDocuments : DocumentsProvider() {
     companion object {
         fun authority(context: Context): String = context.packageName + ".documents"
 
+        /** Opens [container]'s home folder in Android's Files app. */
+        fun open(context: Context, container: String) {
+            val root = DocumentsContract.buildRootUri(authority(context), container)
+            runCatching {
+                context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW)
+                    .setDataAndType(root, DocumentsContract.Root.MIME_TYPE_ITEM)
+                    .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            }.onFailure {
+                android.widget.Toast.makeText(context, "This device has no Files app that opens it", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+
         /** Tells Files that the containers, or whether they run, changed. */
         fun refresh(context: Context) {
             runCatching { context.contentResolver.notifyChange(DocumentsContract.buildRootsUri(authority(context)), null) }

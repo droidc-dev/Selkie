@@ -2,7 +2,14 @@ package io.github.keplersj.selkie.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.focus.focusRequester
+import io.github.keplersj.selkie.platform.ContainerTile
+import io.github.keplersj.selkie.service.RunRecord
+import io.github.keplersj.selkie.trust.Trust
+import io.github.keplersj.selkie.trust.TrustLevel
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -65,7 +72,7 @@ data class ContainerSummary(
     val imageRef: String?,
     val terminals: Int,
     val desktop: Boolean,
-    /** Only known for the selected container. */
+    /** Its image was installed without a signature check. */
     val insecure: Boolean = false,
 ) {
     val running: Boolean get() = terminals > 0 || desktop
@@ -82,7 +89,8 @@ fun summaries(state: ServiceState): List<ContainerSummary> = state.containers.ma
         terminals = state.sessions.count { it.container == c.name && it.running },
         desktop = state.desktopContainer == c.name &&
             (state.desktop is DesktopState.Running || state.desktop is DesktopState.Starting),
-        insecure = selected && state.status?.current?.insecure == true,
+        insecure = if (selected && state.status?.current != null) state.status.current.insecure
+            else state.trustLoaded && state.trustMembers.any { it.name == c.name && it.trusted == false },
     )
 }
 
@@ -137,12 +145,25 @@ fun HomeScreen(
     free: Long = freeBytes(),
     /** Under the list's heading, such as what driving does in a parked car. */
     listNote: (@Composable () -> Unit)? = null,
+    /** Closes a container's desktop, apps and terminals, once the person has said so. */
+    onStopContainer: (String) -> Unit = {},
+    /** Opens where a container is backed up. */
+    onBackup: () -> Unit = {},
+    /** Opens a container's files in Android's Files app; null where they aren't offered there. */
+    onBrowse: ((String) -> Unit)? = null,
+    /** What a container takes on this device, read off the main thread; null while it can't be told. */
+    use: suspend (String) -> io.github.keplersj.selkie.storage.ContainerUse? = { null },
+    /** How many home screen icons open a container's apps. */
+    pinned: (String) -> Int = { 0 },
+    /** Each new value puts the cursor in the list's search (Ctrl+F). */
+    searchRequest: Int = 0,
 ) {
     var detail by rememberSaveable { mutableStateOf(initialDetail) }
     LaunchedEffect(openDetail) { if (openDetail > 0) detail = true }
     var tab by rememberSaveable { mutableStateOf(initialTab) }
     var removing by remember { mutableStateOf<String?>(null) }
     var removeError by remember { mutableStateOf<String?>(null) }
+    var stopping by remember { mutableStateOf<String?>(null) }
     val list = summaries(state)
 
     val open: (String) -> Unit = { name ->
@@ -167,6 +188,11 @@ fun HomeScreen(
         onUpgrade = onUpgrade, onRollback = onRollback, onChangeImage = onSwitch,
         onRemove = { removing = state.container }, onRootMode = onRootMode, onRefresh = onRefresh,
         onOpenApp = onOpenApp, onStorage = onStorage, onAndroidState = onAndroidState, onLogs = onLogs, onAccess = onAccess,
+        onStop = { stopping = state.container }, onBackup = onBackup,
+        onBrowse = onBrowse?.let { browse -> { browse(state.container) } },
+        use = androidx.compose.runtime.produceState<io.github.keplersj.selkie.storage.ContainerUse?>(null, state.container, state.status, detail) {
+            value = use(state.container)
+        }.value,
     )
 
     val remove: (String) -> Unit = { name -> removing = name }
@@ -176,7 +202,8 @@ fun HomeScreen(
         val listPane: @Composable (Modifier, Boolean) -> Unit = { m, w ->
             ContainerList(list, state, wide = w, free = free, error = removeError,
                 onOpen = open, onTerminal = terminal, onDesktop = onOpenDesktop, onNew = onNewContainer,
-                onRemove = remove, newButton = newInList, note = listNote, modifier = m)
+                onRemove = remove, onStop = { stopping = it }, onSetUpDesktop = onConfigureDesktop,
+                searchRequest = searchRequest, newButton = newInList, note = listNote, modifier = m)
         }
         val detailPanel: @Composable (Modifier) -> Unit = { m ->
             Surface(m, shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerLow) {
@@ -204,9 +231,18 @@ fun HomeScreen(
         }
     }
 
+    stopping?.let { name ->
+        val running = list.firstOrNull { it.name == name }?.takeIf { it.running }
+        if (running == null) stopping = null
+        else StopContainerDialog(running, onDismiss = { stopping = null }, onConfirm = { stopping = null; onStopContainer(name) })
+    }
+
     removing?.let { name ->
         val summary = list.firstOrNull { it.name == name }
         RemoveDialog(
+            yourFiles = androidx.compose.runtime.produceState<Long?>(null, name) { value = use(name)?.yourFiles }.value,
+            icons = remember(name) { pinned(name) },
+            onBackup = { removing = null; onBackup() },
             name = name,
             summary = summary,
             sharedWith = list.filter { it.name != name && summary?.imageRef != null && it.imageRef == summary.imageRef }
@@ -236,6 +272,11 @@ private class DetailActions(
     val onAndroidState: () -> Unit = {},
     val onLogs: () -> Unit = {},
     val onAccess: () -> Unit = {},
+    val onStop: () -> Unit = {},
+    val onBackup: () -> Unit = {},
+    val onBrowse: (() -> Unit)? = null,
+    /** What the selected container takes, once it is known. */
+    val use: io.github.keplersj.selkie.storage.ContainerUse? = null,
     /** Whether the selected container starts with the phone, and the switch for it. */
     val startAtBoot: Boolean = false,
     val onStartAtBoot: (Boolean) -> Unit = {},
@@ -262,11 +303,20 @@ private fun ContainerList(
     onDesktop: () -> Unit,
     onNew: () -> Unit,
     onRemove: (String) -> Unit,
+    onStop: (String) -> Unit,
+    onSetUpDesktop: () -> Unit,
+    searchRequest: Int,
     newButton: Boolean,
     note: (@Composable () -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val running = list.count { it.running }
+    var query by rememberSaveable { mutableStateOf("") }
+    val searchFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    // A short list is quicker to read than to search, unless the keyboard shortcut asked for it.
+    val searchable = list.size >= SEARCH_FROM || searchRequest > 0 || query.isNotEmpty()
+    LaunchedEffect(searchRequest) { if (searchRequest > 0) runCatching { searchFocus.requestFocus() } }
+    val shown = if (searchable) matching(list, query) else list
     Box(modifier) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState())
@@ -276,8 +326,8 @@ private fun ContainerList(
             Column(Modifier.padding(start = 4.dp, top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Containers", Modifier.semantics { heading() },
                     style = if (wide) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.displaySmall)
-                MutedText(listOfNotNull(if (running > 0) "$running running" else null, "${formatBytes(free)} free")
-                    .joinToString(" · "))
+                MutedText(listOfNotNull(plural(list.size, "container"), if (running > 0) "$running running" else null,
+                    "${formatBytes(free)} free").joinToString(" · "))
             }
             if (wide && newButton) {
                 Button(onClick = onNew, Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
@@ -289,10 +339,20 @@ private fun ContainerList(
             note?.invoke()
             error?.let { SelkieCard(Modifier.fillMaxWidth(), tone = CardTone.Error) { Text("Could not remove the container: $it") } }
             state.statusError?.let { SelkieCard(Modifier.fillMaxWidth(), tone = CardTone.Error) { Text("Could not read status: $it") } }
-            for (c in list) {
+            if (searchable) androidx.compose.material3.OutlinedTextField(query, { query = it }, singleLine = true,
+                modifier = Modifier.fillMaxWidth().focusRequester(searchFocus),
+                shape = RoundedCornerShape(28.dp),
+                leadingIcon = { Icon(SelkieIcons.Search, contentDescription = null) },
+                trailingIcon = if (query.isEmpty()) null else ({
+                    IconButton(onClick = { query = "" }) { Icon(SelkieIcons.Close, contentDescription = "Clear the search") }
+                }),
+                label = { Text("Search containers") })
+            if (shown.isEmpty()) MutedText("No container matches \"$query\".", Modifier.padding(horizontal = 4.dp))
+            for (c in shown) {
                 ContainerCard(c, state, highlighted = wide && c.name == state.container,
                     onOpen = { onOpen(c.name) }, onTerminal = { onTerminal(c.name) }, onDesktop = onDesktop,
-                    onRemove = { onRemove(c.name) })
+                    onRemove = { onRemove(c.name) }, onStop = { onStop(c.name) }, onSetUpDesktop = onSetUpDesktop,
+                    sharedWith = list.filter { it.name != c.name && it.imageRef == c.imageRef }.map { it.name })
             }
         }
         if (!wide && newButton) {
@@ -307,7 +367,7 @@ private fun ContainerList(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun ContainerCard(
     c: ContainerSummary,
@@ -317,23 +377,31 @@ private fun ContainerCard(
     onTerminal: () -> Unit,
     onDesktop: () -> Unit,
     onRemove: () -> Unit,
+    onStop: () -> Unit,
+    onSetUpDesktop: () -> Unit,
+    /** The other containers made from the same image. */
+    sharedWith: List<String>,
 ) {
     // Desktop details are only known for the selected container, so only its card offers the desktop.
     val graphical = state.graphical.takeIf { c.name == state.container && state.statusLoaded }
     val canDesktop = graphical?.configured == true && desktopElsewhere(state) == null
+    val canSetUp = graphical?.configured == false
     val shape = MaterialTheme.shapes.extraLarge
     var menu by remember { mutableStateOf(false) }
     // The same choices as the right-click menu, for screen readers and switch access.
     val menuActions = buildList {
         add(CustomAccessibilityAction("Open a terminal") { onTerminal(); true })
         if (canDesktop) add(CustomAccessibilityAction("Open the desktop") { onDesktop(); true })
+        if (canSetUp) add(CustomAccessibilityAction("Set up the desktop") { onSetUpDesktop(); true })
+        if (c.running) add(CustomAccessibilityAction("Stop ${c.name}") { onStop(); true })
         add(CustomAccessibilityAction("Remove ${c.name}") { onRemove(); true })
     }
     Box {
     SelkieCard(
         Modifier.fillMaxWidth().clip(shape)
             .onSecondaryClick { menu = true }
-            .clickable(onClickLabel = "Open ${c.name}", onClick = onOpen)
+            // Touch and hold opens the same menu a right-click does.
+            .combinedClickable(onClickLabel = "Open ${c.name}", onLongClickLabel = "Show actions", onLongClick = { menu = true }, onClick = onOpen)
             .semantics { customActions = menuActions },
         tone = if (highlighted) CardTone.Selected else CardTone.Default,
     ) {
@@ -341,7 +409,7 @@ private fun ContainerCard(
             ContainerMark(c.name)
             Column(Modifier.weight(1f)) {
                 Text(c.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                MutedText(imageTitle(c.imageRef))
+                MutedText(imageTitle(c.imageRef) + if (sharedWith.isEmpty()) "" else " · shares the image with ${sharedWith.joinToString()}")
             }
             if (c.running) StatusChip("Running", tone = ChipTone.Ok) else StatusChip("Stopped")
         }
@@ -372,6 +440,9 @@ private fun ContainerCard(
                 shape = RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp, topEnd = 24.dp, bottomEnd = 24.dp),
                 content = terminalLabel)
             else Button(onClick = onTerminal, Modifier.weight(1f), shape = RoundedCornerShape(24.dp), content = terminalLabel)
+            if (canSetUp) OutlinedButton(onClick = onSetUpDesktop, Modifier.weight(1f), shape = RoundedCornerShape(24.dp)) {
+                Text("Set up desktop")
+            }
         }
     }
     // Right-click (mouse or trackpad) opens the container's menu, like on a desktop.
@@ -381,7 +452,11 @@ private fun ContainerCard(
             leadingIcon = { Icon(SelkieIcons.Terminal, null) })
         if (canDesktop) DropdownMenuItem(text = { Text("Open the desktop") }, onClick = { menu = false; onDesktop() },
             leadingIcon = { Icon(SelkieIcons.Desktop, null) })
+        if (canSetUp) DropdownMenuItem(text = { Text("Set up the desktop") }, onClick = { menu = false; onSetUpDesktop() },
+            leadingIcon = { Icon(SelkieIcons.Desktop, null) })
         HorizontalDivider()
+        if (c.running) DropdownMenuItem(text = { Text("Stop…") }, onClick = { menu = false; onStop() },
+            leadingIcon = { Icon(SelkieIcons.Stop, null) })
         DropdownMenuItem(text = { Text("Remove…") }, onClick = { menu = false; onRemove() },
             leadingIcon = { Icon(SelkieIcons.Trash, null) })
     }
@@ -450,7 +525,9 @@ private fun ContainerDetail(
     val running = state.sessions.any { it.container == state.container && it.running } ||
         (state.desktopContainer == state.container && state.desktop !is DesktopState.Stopped)
     Column(Modifier.fillMaxSize()) {
-        if (onBack != null) SelkieTopBar(title = null, navIcon = SelkieIcons.Back, navLabel = "Back to containers", onNav = onBack)
+        if (onBack != null) SelkieTopBar(title = null, navIcon = SelkieIcons.Back, navLabel = "Back to containers", onNav = onBack) {
+            MoreActions(running, actions, busy = state.operation is Operation.Running)
+        }
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                 .padding(horizontal = if (wide) 24.dp else 16.dp, vertical = if (wide) 24.dp else 8.dp),
@@ -466,6 +543,7 @@ private fun ContainerDetail(
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     else MutedText(imageTitle(cur?.imageRef) + " · " + if (running) "running" else "stopped")
                 }
+                if (wide) MoreActions(running, actions, busy = state.operation is Operation.Running)
                 if (wide) OutlinedButton(onClick = actions.onRemove, enabled = state.operation !is Operation.Running,
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
                     Icon(SelkieIcons.Trash, contentDescription = null, Modifier.size(20.dp))
@@ -477,7 +555,8 @@ private fun ContainerDetail(
                 !state.statusLoaded -> Box(Modifier.fillMaxWidth().padding(32.dp), Alignment.Center) { CircularProgressIndicator() }
                 tab == ContainerTab.Overview -> Overview(state, actions, columns)
                 tab == ContainerTab.Apps -> AppsTab(state.container, state.apps, state.appsError,
-                    installed = cur != null, onOpen = actions.onOpenApp, onOpenDesktop = actions.onOpenDesktop)
+                    installed = cur != null, onOpen = actions.onOpenApp, onOpenDesktop = actions.onOpenDesktop,
+                    hasDesktop = state.graphical?.configured == true && desktopElsewhere(state) == null)
                 tab == ContainerTab.Updates -> Updates(state, actions)
                 else -> Settings(state, actions)
             }
@@ -581,10 +660,15 @@ private fun Overview(state: ServiceState, a: DetailActions, wide: Boolean) {
             Group {
                 SignatureItem(cur)
                 cur.stats?.let {
-                    GroupItem("${formatBytes(it.bytesOnDisk)} on this device",
-                        supporting = "System image · " + String.format(Locale.US, "%,d", it.files) + " files",
+                    val files = String.format(Locale.US, "%,d", it.files) + " files"
+                    val u = a.use
+                    if (u != null) GroupItem("${formatBytes(u.total)} on this device",
+                        supporting = "${formatBytes(u.system)} system · ${formatBytes(u.yourFiles)} your files",
+                        leading = { Icon(SelkieIcons.Storage, contentDescription = null) })
+                    else GroupItem("${formatBytes(it.bytesOnDisk)} on this device", supporting = "System image · $files",
                         leading = { Icon(SelkieIcons.Storage, contentDescription = null) })
                 }
+                if (state.trustLoaded) AccessItem(Trust.level(state.container, state.trustMembers, state.trustChoices), a.onAccess)
             }
         }
     }
@@ -594,6 +678,12 @@ private fun Overview(state: ServiceState, a: DetailActions, wide: Boolean) {
             Group {
                 GroupItem("Homebrew, networking and the session bus",
                     leading = { Icon(SelkieIcons.Check, contentDescription = null) })
+                GroupItem("sudo asks Selkie first",
+                    supporting = "Root commands wait until you allow them on this device",
+                    leading = { Icon(SelkieIcons.Root, contentDescription = null) })
+                if (state.rootMode) GroupItem("Root mode",
+                    supporting = "Runs through this phone's root, sealed off from your other containers",
+                    leading = { Icon(SelkieIcons.Root, contentDescription = null) })
                 GroupItem("Podman and Flatpak don't work yet",
                     supporting = "They need a sandbox that droidc is still adding. Use Homebrew for now.",
                     leading = { Icon(SelkieIcons.Block, contentDescription = null) })
@@ -604,6 +694,72 @@ private fun Overview(state: ServiceState, a: DetailActions, wide: Boolean) {
         Box(Modifier.weight(1f)) { status() }
         Box(Modifier.weight(1f)) { works() }
     } else { status(); works() }
+
+    if (terminals > 0 || desktopHere) {
+        OutlinedButton(onClick = a.onStop, Modifier.fillMaxWidth().heightIn(min = 56.dp),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
+            Icon(SelkieIcons.Stop, contentDescription = null, Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp)); Text("Stop container…")
+        }
+        MutedText("Stopping closes " + ContainerTile.closes(RunRecord(state.container, desktopHere, terminals = terminals)) +
+            " and the services behind them. It asks first.", Modifier.padding(horizontal = 4.dp))
+    }
+}
+
+/** Where the container stands with Android, on its Overview; opens the whole answer. */
+@Composable
+private fun AccessItem(level: TrustLevel, onAccess: () -> Unit) {
+    val (title, line) = when (level) {
+        TrustLevel.Connected -> "Connected to Android" to "Apps, files, notifications and clipboard are shared"
+        TrustLevel.Trusted -> "Not connected to Android" to "Its Linux apps stay inside Selkie"
+        TrustLevel.Unsigned -> "Nothing of Android's is shared" to "An unsigned image keeps it that way"
+    }
+    GroupItem(title, supporting = line, leading = { Icon(SelkieIcons.Open, contentDescription = null) },
+        trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) }, onClick = onAccess)
+}
+
+/** The container's less common actions, behind one button. */
+@Composable
+private fun MoreActions(running: Boolean, a: DetailActions, busy: Boolean) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) { Icon(SelkieIcons.More, contentDescription = "More container actions") }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            if (running) DropdownMenuItem(text = { Text("Stop…") }, onClick = { open = false; a.onStop() },
+                leadingIcon = { Icon(SelkieIcons.Stop, null) })
+            DropdownMenuItem(text = { Text("Back up") }, onClick = { open = false; a.onBackup() },
+                leadingIcon = { Icon(SelkieIcons.Download, null) })
+            DropdownMenuItem(text = { Text("Logs") }, onClick = { open = false; a.onLogs() },
+                leadingIcon = { Icon(SelkieIcons.Logs, null) })
+            DropdownMenuItem(text = { Text("Refresh status") }, onClick = { open = false; a.onRefresh() })
+            DropdownMenuItem(text = { Text("Remove…") }, enabled = !busy, onClick = { open = false; a.onRemove() },
+                leadingIcon = { Icon(SelkieIcons.Trash, null) })
+        }
+    }
+}
+
+/** Confirms closing everything a container has open. */
+@Composable
+internal fun StopContainerDialog(c: ContainerSummary, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(SelkieIcons.Stop, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+        title = { Text("Stop ${c.name}?") },
+        text = { Text("This closes " + ContainerTile.closes(RunRecord(c.name, c.desktop, terminals = c.terminals)) +
+            ", and its background services stop with them. Anything unsaved is lost. Your files stay.") },
+        confirmButton = { TextButton(onClick = onConfirm,
+            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Stop") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Keep running") } },
+    )
+}
+
+/** From this many containers on, the list has a search field. */
+internal const val SEARCH_FROM = 5
+
+/** The containers whose name or image holds every word of [query]. */
+internal fun matching(list: List<ContainerSummary>, query: String): List<ContainerSummary> {
+    val words = query.trim().lowercase(Locale.ROOT).split(Regex("\\s+")).filter { it.isNotEmpty() }
+    return list.filter { c -> words.all { it in "${c.name} ${imageTitle(c.imageRef)} ${c.imageRef.orEmpty()}".lowercase(Locale.ROOT) } }
 }
 
 @Composable
@@ -719,6 +875,21 @@ private fun Settings(state: ServiceState, a: DetailActions) {
             leading = { Icon(SelkieIcons.Logs, contentDescription = null) },
             trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
             onClick = a.onLogs)
+        GroupItem("Move or back up",
+            supporting = "Save ${state.container} to a file outside Selkie",
+            leading = { Icon(SelkieIcons.Download, contentDescription = null) },
+            trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
+            onClick = a.onBackup)
+    }
+    a.use?.let { u ->
+        SectionTitle("Storage")
+        Group {
+            GroupItem("Your files · ${formatBytes(u.yourFiles)}", supporting = "Home and /var. Kept across updates.",
+                leading = { Icon(SelkieIcons.Storage, contentDescription = null) },
+                trailing = a.onBrowse?.let { browse -> { TextButton(onClick = browse) { Text("Browse") } } })
+            GroupItem("System · ${formatBytes(u.system)}", supporting = "The image. Read-only; replaced on update.",
+                leading = { Icon(SelkieIcons.Images, contentDescription = null) })
+        }
     }
     Group {
         GroupItem("Android apps in the app grid",
@@ -739,10 +910,13 @@ private fun Settings(state: ServiceState, a: DetailActions) {
             trailing = { androidx.compose.material3.Switch(checked = a.startAtBoot && (!state.rootMode || state.rootSession),
                 onCheckedChange = a.onStartAtBoot, enabled = !state.rootMode || state.rootSession) })
     }
-    if (state.suFound || state.rootMode) {
-        SectionTitle("Administrator (root)")
-        RootModeItem(state, a.onRootMode)
+    SectionTitle("Administrator (root)")
+    Group {
+        GroupItem("Commands that run as root ask first",
+            supporting = "sudo, su and pkexec show the exact command on this device and wait for you",
+            leading = { Icon(SelkieIcons.Shield, contentDescription = null) })
     }
+    if (state.suFound || state.rootMode) RootModeItem(state, a.onRootMode)
     SectionTitle("Remove")
     Group {
         Row(
@@ -801,6 +975,11 @@ private fun RemoveDialog(
     busy: Boolean,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
+    /** The size of its home folder and /var, once it is known. */
+    yourFiles: Long? = null,
+    /** How many home screen icons open its apps. */
+    icons: Int = 0,
+    onBackup: () -> Unit = {},
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -808,8 +987,9 @@ private fun RemoveDialog(
         title = { Text("Remove $name?") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("This can't be undone. It deletes:")
-                RemoveLine(SelkieIcons.Storage, "Everything in its home folder and /var")
+                Text("This can't be undone unless you back it up first. It deletes:")
+                RemoveLine(SelkieIcons.Storage, "Everything in its home folder and /var" +
+                    (yourFiles?.let { " (${formatBytes(it)} of your files)" } ?: ""))
                 if (summary?.running == true) {
                     val what = listOfNotNull(
                         if (summary.desktop) "its desktop" else null,
@@ -817,11 +997,14 @@ private fun RemoveDialog(
                     ).joinToString(" and ")
                     RemoveLine(SelkieIcons.Stop, what.replaceFirstChar { it.uppercase() } + ", which close now")
                 }
+                if (icons > 0) RemoveLine(SelkieIcons.Apps, if (icons == 1) "Its home screen icon stops working"
+                    else "Its $icons home screen icons stop working")
                 val image = imageTitle(summary?.imageRef)
                 Text(
                     if (sharedWith.isNotEmpty()) "The $image image stays, because ${sharedWith.joinToString()} uses it."
                     else "The $image image is deleted too, unless another container still uses it.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedButton(onClick = onBackup, Modifier.fillMaxWidth()) { Text("Back up first") }
             }
         },
         confirmButton = {

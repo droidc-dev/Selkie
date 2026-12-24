@@ -47,6 +47,8 @@ fun RootRequestScreen(
     /** Further requests waiting after this one. */
     waiting: Int,
     onAnswer: (RootChoice) -> Unit,
+    /** The container runs through the phone's own root. */
+    rootMode: Boolean = false,
     /** Starts with the buttons awake, for previews and screenshots. */
     awake: Boolean = false,
 ) {
@@ -87,11 +89,20 @@ fun RootRequestScreen(
                         ?: "The container didn't say which program asked.",
                     muted = true)
             }
+            SelkieCard(Modifier.fillMaxWidth()) {
+                Text("What root changes", style = MaterialTheme.typography.titleMedium)
+                Text("$c's system files. They then no longer match the signed image, until the next update. " +
+                    if (rootMode) "It runs through this phone's own root, and $c is sealed off from your other containers."
+                    else "It is root inside $c only: it can't change Android.")
+                if (!rootMode) Text("Root adds no reach to other containers. Without root mode, programs in $c can already reach their files.")
+            }
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 val big = 24.dp; val small = 6.dp
                 RootAnswer("While $c is running", RoundedCornerShape(big, big, small, small), ready) { onAnswer(RootChoice.WhileRunning) }
                 RootAnswer("Only this time", RoundedCornerShape(small), ready) { onAnswer(RootChoice.Once) }
-                RootAnswer("Don't run", RoundedCornerShape(small, small, big, big), ready) { onAnswer(RootChoice.Deny) }
+                // Refusing is the safe answer, so it is the one that stands out.
+                androidx.compose.material3.Button({ onAnswer(RootChoice.Deny) }, Modifier.fillMaxWidth().height(56.dp),
+                    enabled = ready, shape = RoundedCornerShape(small, small, big, big)) { Text("Don't run") }
             }
             MutedText("\"While $c is running\" lets every root command in $c run without asking until its " +
                 "terminals and desktop stop.")

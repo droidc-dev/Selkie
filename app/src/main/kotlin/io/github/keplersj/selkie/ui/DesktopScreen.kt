@@ -147,9 +147,13 @@ fun DesktopScreen(service: SessionService, onTerminal: () -> Unit = {}, onBack: 
             modifier = Modifier.fillMaxSize(),
         )
         when (desktop) {
-            is DesktopState.Starting -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+            is DesktopState.Starting -> state.desktopApp?.let { app ->
+                androidx.compose.material3.Surface(Modifier.fillMaxSize()) {
+                    Box(contentAlignment = Alignment.Center) { AppStarting(app.name, state.desktopContainer, AppStartStep.Services) }
+                }
+            } ?: Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                 CircularProgressIndicator()
-                Text(state.desktopApp?.let { "Opening ${it.name}…" } ?: "Starting the session…", color = Color.White, modifier = Modifier.padding(top = 12.dp))
+                Text("Starting the session…", color = Color.White, modifier = Modifier.padding(top = 12.dp))
             }
             is DesktopState.Ended -> SessionEndedCard(desktop.session, desktop.container, desktop.at, desktop.logTail,
                 terminals = state.sessions.count { it.container == desktop.container && it.running },
@@ -166,14 +170,22 @@ fun DesktopScreen(service: SessionService, onTerminal: () -> Unit = {}, onBack: 
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(state.desktopApp?.let { "${it.name} stopped" } ?: "The session stopped", style = MaterialTheme.typography.titleMedium)
                     Text(desktop.message)
+                    if (state.desktopApp != null) MutedText("${state.container} is ready, but the app closed before it showed a window.")
                     if (desktop.logTail.isNotBlank()) Text(desktop.logTail,
                         Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()),
                         style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = {
                             service.dismissDesktopError()
                             size?.let { service.startDesktop(it.first, it.second) }
                         }) { Text("Try again") }
+                        if (state.desktopApp != null && state.graphical?.configured == true) TextButton(onClick = {
+                            service.prepareDesktop()
+                            size?.let { service.startDesktop(it.first, it.second) }
+                        }) { Text("Open it inside the desktop") }
+                        if (state.desktopApp == null && state.graphicalSessions.count { it.runnable } > 1)
+                            TextButton(onClick = { service.dismissDesktopError(); onSessions() }) { Text("Choose another session") }
+                        TextButton(onClick = { val c = state.container; service.dismissDesktopError(); onLogs(c) }) { Text("Show log") }
                         TextButton(onClick = { service.dismissDesktopError(); onBack() }) { Text("Back") }
                     }
                 }
@@ -182,9 +194,17 @@ fun DesktopScreen(service: SessionService, onTerminal: () -> Unit = {}, onBack: 
         }
         if (desktop !is DesktopState.Failed && desktop !is DesktopState.Ended) {
             DesktopControlsLayer(controls, paused = stopping || switching, onLeave = onBack) {
-                DesktopControls(
+                val appOnly = state.desktopApp
+                if (appOnly != null) AppPill(appOnly.name, state.desktopContainer ?: state.container,
+                    onKeyboard = {
+                        poke()
+                        viewRef?.let { v ->
+                            v.requestFocus()
+                            ctx.getSystemService(InputMethodManager::class.java).showSoftInput(v, 0)
+                        }
+                    }, onBack = onBack, onClose = { stopping = true })
+                else DesktopControls(
                     container = state.desktopContainer ?: state.container,
-                    app = state.desktopApp?.name,
                     size = (desktop as? DesktopState.Running)?.let { it.width to it.height },
                     onSuper = { poke(); sendKey(service, KEY_LEFTMETA) },
                     onKeyboard = {
@@ -427,6 +447,26 @@ fun DesktopControls(
                 keys()
                 Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(32.dp).background(cs.outlineVariant))
                 leave()
+            }
+        }
+    }
+}
+
+/** Selkie's controls over one app: whose it is, and the ways out. The app has its own menus for the rest. */
+@Composable
+internal fun AppPill(app: String, container: String, onKeyboard: () -> Unit, onBack: () -> Unit, onClose: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Box(Modifier.fillMaxSize()) {
+        Surface(Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp, start = 16.dp, end = 16.dp)
+            .semantics { paneTitle = "Selkie app controls" },
+            shape = RoundedCornerShape(32.dp), color = cs.surfaceContainerHigh, contentColor = cs.onSurface, shadowElevation = 6.dp) {
+            Row(Modifier.padding(start = 20.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Selkie · $container · $app", Modifier.weight(1f, fill = false).padding(end = 8.dp),
+                    style = MaterialTheme.typography.labelLarge, maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                IconButton(onClick = onKeyboard) { Icon(SelkieIcons.Keyboard, contentDescription = "Show keyboard") }
+                IconButton(onClick = onBack) { Icon(SelkieIcons.Back, contentDescription = "Leave, keep the app running") }
+                IconButton(onClick = onClose) { Icon(SelkieIcons.Close, contentDescription = "Close $app…") }
             }
         }
     }

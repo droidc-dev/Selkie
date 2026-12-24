@@ -104,6 +104,7 @@
         android:icon="@mipmap/ic_launcher"
         android:banner="@drawable/tv_banner"
         android:label="Selkie"
+        android:localeConfig="@xml/locales_config"
         android:manageSpaceActivity=".ManageSpaceActivity"
         android:requestLegacyExternalStorage="true"
         android:theme="@style/Theme.Selkie">

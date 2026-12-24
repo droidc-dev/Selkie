@@ -101,6 +101,13 @@ fun SettingsContent(
     /** The Quick Settings tile's container, or null where there is none to choose. */
     tileContainer: String? = null,
     onTile: () -> Unit = {},
+    /** Opens what each container may use of this device (camera, microphone, location and the rest). */
+    onPermissions: () -> Unit = {},
+    /** Asks the launcher to add Selkie's widget; null where it can't be asked. */
+    onWidget: (() -> Unit)? = null,
+    /** Opens Android's own language setting for Selkie; null before Android 13, which has none. */
+    onLanguage: (() -> Unit)? = null,
+    onPublishers: () -> Unit = {},
     /** Whether Selkie has All files access, for containers' shared storage (#112). */
     filesAccess: Boolean = true,
     onFilesAccess: () -> Unit = {},
@@ -179,20 +186,35 @@ fun SettingsContent(
                     trailing = { androidx.compose.material3.Switch(checked = rootConfirm, onCheckedChange = onRootConfirm) })
             }
 
-            if (tileContainer != null || integration != null) {
-                SectionTitle("Android", Modifier.padding(top = 8.dp))
-                Group {
-                    if (integration != null) GroupItem("Android integration",
-                        supporting = "$integration · what Linux apps may do on Android",
-                        leading = { Icon(SelkieIcons.Shield, contentDescription = null) },
-                        trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
-                        onClick = onIntegrations)
-                    if (tileContainer != null)
-                    GroupItem("Quick Settings tile",
-                        supporting = "Starts or stops $tileContainer from Android's Quick Settings. Stopping asks first.",
-                        leading = { Icon(SelkieIcons.Containers, contentDescription = null) },
-                        trailing = { TextButton(onClick = onTile) { Text("Change") } })
-                }
+            SectionTitle("Android", Modifier.padding(top = 8.dp))
+            Group {
+                if (integration != null) GroupItem("Android integration",
+                    supporting = "$integration · what Linux apps may do on Android",
+                    leading = { Icon(SelkieIcons.Shield, contentDescription = null) },
+                    trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
+                    onClick = onIntegrations)
+                if (integration != null) GroupItem("What each container may use",
+                    supporting = "Camera, microphone, location and the rest of this device",
+                    leading = { Icon(SelkieIcons.Shield, contentDescription = null) },
+                    trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
+                    onClick = onPermissions)
+                GroupItem("Time zone, language and hostname",
+                    supporting = "Containers follow this device. Nothing to set.",
+                    leading = { Icon(SelkieIcons.Device, contentDescription = null) })
+                if (tileContainer != null) GroupItem("Quick Settings tile",
+                    supporting = "Starts or stops $tileContainer from Android's Quick Settings. Stopping asks first.",
+                    leading = { Icon(SelkieIcons.Containers, contentDescription = null) },
+                    trailing = { TextButton(onClick = onTile) { Text("Change") } })
+                GroupItem("Home screen widget",
+                    supporting = if (onWidget != null) "Container status, with start and stop"
+                        else "Container status, with start and stop. Add it from your home screen's widget list.",
+                    leading = { Icon(SelkieIcons.Containers, contentDescription = null) },
+                    trailing = onWidget?.let { add -> { TextButton(onClick = add) { Text("Add") } } })
+                if (onLanguage != null) GroupItem("Selkie's language",
+                    supporting = "Set in Android's settings. Containers keep following the device.",
+                    leading = { Icon(SelkieIcons.Info, contentDescription = null) },
+                    trailing = { Icon(SelkieIcons.Open, contentDescription = null) },
+                    onClick = onLanguage)
             }
 
             SectionTitle("Terminal", Modifier.padding(top = 8.dp))
@@ -219,6 +241,14 @@ fun SettingsContent(
 
             SectionTitle("Advanced", Modifier.padding(top = 8.dp))
             Group {
+                GroupItem("Move or back up containers", supporting = "One file per container, kept outside Selkie",
+                    leading = { Icon(SelkieIcons.Download, contentDescription = null) },
+                    trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
+                    onClick = onTransfer)
+                GroupItem("Trusted publishers", supporting = "Who Selkie accepts signatures from",
+                    leading = { Icon(SelkieIcons.Shield, contentDescription = null) },
+                    trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
+                    onClick = onPublishers)
                 GroupItem("Container logs in logcat",
                     supporting = if (debugLogs) "On in this debug build. Logs can include paths and user names."
                         else "Only debug builds send them",
@@ -242,6 +272,8 @@ fun SettingsScreen(rail: Boolean, phantom: PhantomProcessCheck.State, suFound: B
                    onIntegrations: () -> Unit = {},
                    onTransfer: () -> Unit = {},
                    toBringBack: Int = 0,
+                   onPermissions: () -> Unit = {},
+                   onPublishers: () -> Unit = {},
                    /** The containers the Quick Settings tile can be for. */
                    containers: List<String> = emptyList(),
                    /** What uses the engine now ([io.github.keplersj.selkie.service.SessionService.engineBlockers]). */
@@ -305,6 +337,20 @@ fun SettingsScreen(rail: Boolean, phantom: PhantomProcessCheck.State, suFound: B
         onPauseDesktop = { io.github.keplersj.selkie.service.DesktopPause.set(prefs, it); pauseDesktop = it },
         tileContainer = tileContainer.takeIf { containers.isNotEmpty() }, onTile = { choosingTile = true },
         integration = integration, onIntegrations = onIntegrations, onTransfer = onTransfer, toBringBack = toBringBack,
+        onPermissions = onPermissions, onPublishers = onPublishers,
+        onWidget = remember {
+            val widgets = android.appwidget.AppWidgetManager.getInstance(ctx)
+            if (!widgets.isRequestPinAppWidgetSupported) null else ({
+                runCatching { widgets.requestPinAppWidget(ComponentName(ctx, io.github.keplersj.selkie.platform.ContainerListWidget::class.java), null, null) }
+                Unit
+            })
+        },
+        onLanguage = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) null else ({
+            runCatching {
+                ctx.startActivity(Intent(Settings.ACTION_APP_LOCALE_SETTINGS, android.net.Uri.fromParts("package", ctx.packageName, null)))
+            }
+            Unit
+        }),
         onPhantomHelp = onPhantomHelp,
         onNotificationSettings = {
             runCatching {

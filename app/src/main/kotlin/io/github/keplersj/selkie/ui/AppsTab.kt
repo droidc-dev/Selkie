@@ -16,6 +16,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import io.github.keplersj.selkie.platform.InsideDesktop
+import androidx.compose.material3.Switch
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.shape.RoundedCornerShape
+import io.github.keplersj.selkie.platform.AppShortcuts
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -24,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -105,6 +116,15 @@ fun appSupporting(app: AppEntry): String = when {
     else -> app.comment ?: app.genericName ?: mainCategory(app) ?: app.id.removeSuffix(".desktop")
 }
 
+/** Whether [app], or one of its actions, has a home screen icon among [pinned]. */
+fun isPinned(app: AppEntry, pinned: Set<String>): Boolean = pinned.any { it == app.id || it.startsWith(app.id + "#") }
+
+/** Whether every word of [query] is in what [app] says of itself. */
+fun matchesApp(app: AppEntry, query: String): Boolean {
+    val text = listOfNotNull(app.name, app.genericName, app.comment, app.id).joinToString(" ").lowercase()
+    return query.trim().lowercase().split(Regex("\\s+")).all { it in text }
+}
+
 /** The note under the list about entries left out; null when none are. */
 fun hiddenNote(hidden: List<HiddenApp>): String? {
     if (hidden.isEmpty()) return null
@@ -133,7 +153,21 @@ internal fun AppsTab(
     onOpen: (AppEntry) -> String?,
     onOpenDesktop: () -> Unit,
     initialSheet: String? = null,
+    /** The app ids with a home screen icon; previews give their own. */
+    initialPinned: Set<String> = emptySet(),
+    /** The image has a desktop session, so an app can open inside it. */
+    hasDesktop: Boolean = false,
 ) {
+    val ctx = LocalContext.current
+    var pinned by remember(container) { mutableStateOf(initialPinned) }
+    var inStep by remember { mutableStateOf(AppShortcuts.inStep(ctx)) }
+    // Android's own dialog adds the icon, so what is pinned is read again on the way back from it.
+    LifecycleResumeEffect(container, apps) {
+        AppShortcuts.pinned(ctx, container).takeIf { it.isNotEmpty() || initialPinned.isEmpty() }?.let { pinned = it }
+        onPauseOrDispose {}
+    }
+    var query by rememberSaveable { mutableStateOf("") }
+    var onHome by rememberSaveable { mutableStateOf(false) }
     var filter by rememberSaveable { mutableStateOf<String?>(null) }
     var showUnavailable by rememberSaveable { mutableStateOf(false) }
     var sheet by rememberSaveable { mutableStateOf(initialSheet) }
@@ -141,7 +175,7 @@ internal fun AppsTab(
     val open: (AppEntry) -> Unit = { app ->
         message = when (appOpen(app)) {
             AppOpen.Desktop -> { onOpenDesktop(); null }
-            else -> onOpen(app)
+            else -> if (hasDesktop && InsideDesktop.chosen(ctx, container, app.id)) { onOpenDesktop(); null } else onOpen(app)
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -158,28 +192,38 @@ internal fun AppsTab(
                 val available = apps.apps.filter { it.available }
                 val unavailable = apps.apps.filterNot { it.available }
                 val chips = categoryFilters(available)
-                if (chips.isNotEmpty() || filter != null) Row(
+                if (available.size >= SEARCH_FROM) OutlinedTextField(query, { query = it }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp),
+                    leadingIcon = { Icon(SelkieIcons.Search, contentDescription = null) },
+                    trailingIcon = if (query.isEmpty()) null else ({
+                        IconButton(onClick = { query = "" }) { Icon(SelkieIcons.Close, contentDescription = "Clear the search") }
+                    }),
+                    label = { Text("Search apps") })
+                val anyHome = available.any { isPinned(it, pinned) }
+                if (chips.isNotEmpty() || filter != null || anyHome) Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    FilterChip(selected = filter == null, onClick = { filter = null }, label = { Text("All") })
+                    FilterChip(selected = filter == null && !onHome, onClick = { filter = null; onHome = false }, label = { Text("All") })
+                    if (anyHome) FilterChip(selected = onHome, onClick = { onHome = !onHome }, label = { Text("On home screen") })
                     for (c in chips) FilterChip(selected = filter == c, onClick = { filter = if (filter == c) null else c },
                         label = { Text(c) })
                 }
                 message?.let { m ->
                     SelkieCard(Modifier.fillMaxWidth(), tone = CardTone.Tertiary) { Text(m) }
                 }
-                val shown = available.filter { filter == null || mainCategory(it) == filter }
+                val shown = available.filter { (filter == null || mainCategory(it) == filter) &&
+                    (!onHome || !anyHome || isPinned(it, pinned)) && matchesApp(it, query) }
                 if (apps.apps.isEmpty()) MutedText("This container has no apps with desktop entries.")
                 else if (available.isEmpty()) MutedText("This container has no apps that can start.")
-                else if (shown.isEmpty()) MutedText("No apps in $filter.")
+                else if (shown.isEmpty()) MutedText(if (query.isNotBlank()) "No app matches \"$query\"." else "No apps in $filter.")
                 for (g in AppGroup.entries) {
                     val inGroup = shown.filter { appGroup(it) == g }
                     if (inGroup.isEmpty()) continue
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         g.title?.let { SectionTitle(it) }
                         Group {
-                            for (app in inGroup) AppRow(app, onOpen = { open(app) }, onDetails = { sheet = app.id })
+                            for (app in inGroup) AppRow(app, isPinned(app, pinned), onOpen = { open(app) }, onDetails = { sheet = app.id })
                         }
                     }
                 }
@@ -198,20 +242,26 @@ internal fun AppsTab(
                         }
                     }
                 }
+                Group {
+                    GroupItem("Keep home screen icons in step",
+                        supporting = "Turn off an app's icon when the app is uninstalled or the container is removed. " +
+                            "Android lets Selkie disable an icon, not delete it.",
+                        trailing = { Switch(checked = inStep, onCheckedChange = { AppShortcuts.setInStep(ctx, it); inStep = it }) })
+                }
                 hiddenNote(apps.hidden)?.let { MutedText(it) }
             }
         }
     }
     val sheetApp = apps?.apps?.firstOrNull { it.id == sheet && it.available }
-    if (sheetApp != null) AppSheet(container, sheetApp, onDismiss = { sheet = null },
+    if (sheetApp != null) AppSheet(container, sheetApp, hasDesktop, onDismiss = { sheet = null },
         onOpen = { a -> sheet = null; open(a) })
 }
 
 @Composable
-private fun AppRow(app: AppEntry, onOpen: () -> Unit, onDetails: () -> Unit) {
+private fun AppRow(app: AppEntry, pinned: Boolean, onOpen: () -> Unit, onDetails: () -> Unit) {
     GroupItem(
         headline = app.name,
-        supporting = appSupporting(app),
+        supporting = appSupporting(app) + if (pinned) " · on home screen" else "",
         leading = { AppIconView(app) },
         trailing = {
             when (appOpen(app)) {
@@ -227,14 +277,24 @@ private fun AppRow(app: AppEntry, onOpen: () -> Unit, onDetails: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AppSheet(container: String, app: AppEntry, onDismiss: () -> Unit, onOpen: (AppEntry) -> Unit) {
+private fun AppSheet(container: String, app: AppEntry, hasDesktop: Boolean, onDismiss: () -> Unit, onOpen: (AppEntry) -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val canPin = androidx.compose.runtime.remember { io.github.keplersj.selkie.platform.AppShortcuts.canPin(ctx) }
+    var inside by androidx.compose.runtime.remember(app.id) { mutableStateOf(InsideDesktop.chosen(ctx, container, app.id)) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        AppSheetContent(container, app, onOpen)
+        AppSheetContent(container, app, onOpen, inside = inside,
+            onInside = if (hasDesktop) ({ InsideDesktop.set(ctx, container, app.id, it); inside = it }) else null,
+            onPin = if (canPin) ({ entry -> io.github.keplersj.selkie.platform.AppShortcuts.pin(ctx, container, entry) }) else null)
     }
 }
 
 @Composable
-internal fun AppSheetContent(container: String, app: AppEntry, onOpen: (AppEntry) -> Unit) {
+internal fun AppSheetContent(container: String, app: AppEntry, onOpen: (AppEntry) -> Unit,
+                             /** Asks the launcher for a home screen icon; null where the launcher takes none. */
+                             onPin: ((AppEntry) -> Unit)? = null,
+                             /** Whether the app opens inside the desktop, and the choice; null where there is no desktop. */
+                             inside: Boolean = false,
+                             onInside: ((Boolean) -> Unit)? = null) {
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)
             .padding(bottom = 24.dp),
@@ -253,12 +313,23 @@ internal fun AppSheetContent(container: String, app: AppEntry, onOpen: (AppEntry
             AppOpen.Desktop -> Button(onClick = { onOpen(app) }, Modifier.fillMaxWidth()) { Text("Open the desktop") }
             AppOpen.None -> {}
         }
+        if (onPin != null && app.available && appOpen(app) != AppOpen.None)
+            OutlinedButton(onClick = { onPin(app) }, Modifier.fillMaxWidth()) { Text("Add to home screen") }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SectionTitle("Opens as")
             Group {
                 when (appOpen(app)) {
-                    AppOpen.Alone -> GroupItem("Its own window", supporting = "Full screen, with nothing around it. " +
-                        "Back shows Selkie's controls.")
+                    AppOpen.Alone -> {
+                        val dot: (Boolean) -> (@Composable () -> Unit)? = { on ->
+                            if (onInside == null) null else ({ RadioButton(selected = inside == on, onClick = null) })
+                        }
+                        GroupItem("Its own window", supporting = "Straight into the app, with its own entry in Recents. " +
+                            "Back shows Selkie's controls.", leading = dot(false),
+                            onClick = onInside?.let { set -> { set(false) } })
+                        if (onInside != null) GroupItem("Inside the desktop",
+                            supporting = "Selkie starts the desktop, and you open the app in it", leading = dot(true),
+                            onClick = { onInside(true) })
+                    }
                     AppOpen.Desktop -> GroupItem("Inside the desktop", supporting = "Its entry is for " +
                         app.onlyShowIn.joinToString(", ") + ", so Selkie starts the desktop and you open it there.")
                     AppOpen.None -> GroupItem("A terminal program", supporting = "Run it from a terminal in $container.")
@@ -269,11 +340,15 @@ internal fun AppSheetContent(container: String, app: AppEntry, onOpen: (AppEntry
         if (actions.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SectionTitle("Actions from the app")
             Group {
-                for (a in actions) GroupItem(a.name, trailing = {
-                    OutlinedButton(onClick = {
-                        onOpen(app.copy(id = app.id + "#" + a.id, name = "${app.name}: ${a.name}", argv = a.argv, actions = emptyList()))
-                    }) { Text("Run") }
-                })
+                for (a in actions) {
+                    val entry = app.copy(id = app.id + "#" + a.id, name = "${app.name}: ${a.name}", argv = a.argv, actions = emptyList())
+                    GroupItem(a.name, trailing = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (onPin != null) TextButton(onClick = { onPin(entry) }) { Text("Add icon") }
+                            OutlinedButton(onClick = { onOpen(entry) }) { Text("Run") }
+                        }
+                    })
+                }
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -281,6 +356,9 @@ internal fun AppSheetContent(container: String, app: AppEntry, onOpen: (AppEntry
             Group {
                 if (app.exec.isNotBlank()) DetailItem("Command", app.exec, mono = true)
                 DetailItem("Entry", app.path, mono = true)
+                if (app.mimeTypes.isNotEmpty()) GroupItem("Android can send it files",
+                    supporting = "Offered under Open with › Selkie, then you pick this app. Sharing with Android is set for " +
+                        "the whole container, not per app.")
                 if (app.mimeTypes.isNotEmpty()) DetailItem("Opens", app.mimeTypes.take(4).joinToString(", ") +
                     if (app.mimeTypes.size > 4) " and ${app.mimeTypes.size - 4} more" else "")
             }

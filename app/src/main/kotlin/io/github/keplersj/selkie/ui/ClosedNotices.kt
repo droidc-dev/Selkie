@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.keplersj.selkie.service.Closed
+import io.github.keplersj.selkie.service.ClosedCause
 import io.github.keplersj.selkie.service.closedLine
 import io.github.keplersj.selkie.service.closedTitle
 
@@ -67,9 +68,13 @@ fun ClosedNotices(
         }
 
         val logs = closed.filter { it.logTail.isNotBlank() }
-        if (phantomRestricted || batteryLimited || logs.isNotEmpty()) {
+        val memory = closed.any { it.cause == ClosedCause.LowMemory }
+        if (memory || phantomRestricted || batteryLimited || logs.isNotEmpty()) {
             SectionTitle("Why this happens", Modifier.padding(top = 4.dp))
             Group {
+                if (memory) GroupItem("The device ran out of memory",
+                    supporting = "Android limits what each app may use. Close apps inside the container, or use a lighter image.",
+                    leading = { Icon(SelkieIcons.Warn, contentDescription = null, tint = MaterialTheme.colorScheme.error) })
                 if (phantomRestricted) GroupItem("Child process restrictions are back on",
                     supporting = "Turning Developer options off resets it. Fix it to stop this happening.",
                     leading = { Icon(SelkieIcons.Warn, contentDescription = null, tint = MaterialTheme.colorScheme.error) },

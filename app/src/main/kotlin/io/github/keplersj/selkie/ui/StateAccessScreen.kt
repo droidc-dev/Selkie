@@ -150,8 +150,8 @@ fun StateAccessContent(
                 else "One answer covers every container: without root mode they run as the same Android app, " +
                     "so Selkie can't give a file to one and keep it from another.",
                 Modifier.padding(horizontal = 4.dp))
-            MutedText("Camera, microphone, contacts, calendar and Bluetooth are not here: Selkie has no way to offer " +
-                "them to Linux programs yet, so it doesn't ask for them.", Modifier.padding(horizontal = 4.dp))
+            MutedText("The camera is not here: Selkie asks about it on its own screen, each time a Linux program " +
+                "first reaches for it.", Modifier.padding(horizontal = 4.dp))
         }
     }
     asking?.let { a ->

@@ -177,7 +177,7 @@ class AppActivity : ComponentActivity() {
             if (list.container.isNotEmpty() && list.container != target.container) {
                 problem = "Selkie received the app list for another container."; return@LaunchedEffect
             }
-            val app = list.apps.firstOrNull { it.id == target.app }
+            val app = AppShortcuts.resolve(list.apps, target.app)
             if (app == null) {
                 gone = true; problem = "${target.name} isn't in ${target.container} any more."; return@LaunchedEffect
             }
@@ -195,6 +195,12 @@ class AppActivity : ComponentActivity() {
             // "Open with": the app starts with the copy Selkie just put in the container.
             val file = intent?.getStringExtra(EXTRA_FILE)?.takeIf { it.startsWith("/home/") && ".." !in it.split('/') }
             val wanted = if (file != null) app.copy(argv = app.argv + file) else app
+            // Chosen in the app's sheet: the desktop opens, and the app is opened in it.
+            if (file == null && service.state.value.graphical?.configured == true &&
+                io.github.keplersj.selkie.platform.InsideDesktop.chosen(this@AppActivity, target.container, app.id)) {
+                service.prepareDesktop(); opened = true
+                return@LaunchedEffect
+            }
             val message = service.prepareApp(wanted)
             // Another app of this container is showing: this one opens beside it, in its own window.
             if (message != null && io.github.keplersj.selkie.service.BesideApps.problem(service.state.value, wanted) == null) {
@@ -263,6 +269,7 @@ class AppActivity : ComponentActivity() {
             }
             else -> DesktopScreen(service,
                 onTerminal = { openSelkie() },
+                onLogs = { openSelkie() },
                 onBack = { if (state.desktop is DesktopState.Stopped) finishAndRemoveTask() else moveTaskToBack(true) })
         }
     }
@@ -286,12 +293,8 @@ internal fun SendBack(name: String, container: String, problem: String?, onSave:
 
 @Composable
 private fun Starting(name: String, container: String?) {
-    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-        Text(name, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(8.dp))
-        if (container != null) MutedText("Starting $container…", textAlign = TextAlign.Center)
-        Spacer(Modifier.height(24.dp))
-        CircularProgressIndicator()
+    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp), Alignment.Center) {
+        io.github.keplersj.selkie.ui.AppStarting(name, container, io.github.keplersj.selkie.ui.AppStartStep.Container)
     }
 }
 
@@ -301,6 +304,7 @@ private fun Problem(target: AppShortcuts.Target, message: String, onTurnOff: (()
         SelkieCard(Modifier.widthIn(max = 480.dp).fillMaxWidth(), tone = CardTone.Low) {
             Text("Can't open ${target.name}", style = MaterialTheme.typography.titleLarge)
             MutedText(message)
+            if (onTurnOff != null) MutedText("Android won't let Selkie delete the icon. Press and hold it on your home screen to remove it.")
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp, Alignment.End)) {
                 if (onTurnOff != null) TextButton(onTurnOff) { Text("Turn off this icon") }
                 Button(onOpenSelkie) { Text("Open Selkie") }

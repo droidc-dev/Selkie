@@ -11,13 +11,13 @@ import android.os.CancellationSignal
 
 /**
  * Asking for the fingerprint, face or screen lock before a root request is allowed (canvas:
- * Perm-Quiet, "Fingerprint and face"). Off until turned on in Settings, and only where the phone
+ * Phone-RootRequest). On unless turned off in Settings, and only where the phone
  * has a screen lock. Refusing a request never asks.
  */
 object RootConfirm {
     const val KEY = "root.confirm"
 
-    fun enabled(prefs: SharedPreferences): Boolean = prefs.getBoolean(KEY, false)
+    fun enabled(prefs: SharedPreferences): Boolean = prefs.getBoolean(KEY, true)
     fun set(prefs: SharedPreferences, on: Boolean) = prefs.edit().putBoolean(KEY, on).apply()
 
     /** Whether the phone has a screen lock to ask for. */
