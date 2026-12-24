@@ -1289,6 +1289,13 @@ class SessionService : Service() {
             "sensors-wanted" -> if (allows(container, Bridge.Sensors)) SensorsWanted.parse(m.body).let { w ->
                 scope.launch(Dispatchers.Main) { sensorWatcher?.want(container, w) }
             }
+            // The Wallpaper portal: a Linux app's "Set as wallpaper", for a container connected to Android.
+            "set-wallpaper" -> if (allows(container, Bridge.DeviceControls))
+                io.github.keplersj.selkie.link.GuestWallpaper.parse(m.body)?.let { r ->
+                    scope.launch(Dispatchers.IO) {
+                        io.github.keplersj.selkie.link.GuestWallpaper.apply(this@SessionService, env.guestRun, r)
+                    }
+                }
             "file-saved" -> if (allows(container, Bridge.Files)) scope.launch(Dispatchers.IO) { FilePicker.saved(contentResolver, m.body) }
             else -> if (allows(container, Bridge.Devices)) AdbRequests.handle(this, container, m) { line -> linkOf(container)?.send(line) }
         }

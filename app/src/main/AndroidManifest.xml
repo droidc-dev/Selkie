@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <!-- Android's own prompt for fingerprint, face or screen lock before a root request is allowed, when turned on. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- "Set as wallpaper" in a Linux app, for a container connected to Android. -->
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
     <!-- "Start with the phone": only containers the person chose, after the first unlock. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Hides other apps' floating windows while Selkie asks about root or the camera. -->
