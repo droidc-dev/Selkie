@@ -48,6 +48,7 @@ internal object CameraAskText {
 fun CameraAskScreen(container: String, image: String?, onAnswer: (CameraChoice) -> Unit, awake: Boolean = false) {
     var ready by remember(container) { mutableStateOf(awake) }
     LaunchedEffect(container) { if (!ready) { delay(ROOT_BUTTONS_WAKE_MS); ready = true } }
+    HideOverlays()
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

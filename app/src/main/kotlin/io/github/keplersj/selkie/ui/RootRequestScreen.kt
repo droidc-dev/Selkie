@@ -55,6 +55,7 @@ fun RootRequestScreen(
         if (!ready) { delay(ROOT_BUTTONS_WAKE_MS); ready = true }
     }
     val c = request.container
+    HideOverlays()
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
