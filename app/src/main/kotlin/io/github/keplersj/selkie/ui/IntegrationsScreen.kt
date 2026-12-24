@@ -50,6 +50,31 @@ internal object TrustText {
         null -> "Selkie couldn't check this image"
     }
 
+    /** The top card: one switch where every container shares it, each on its own where all are sealed off. */
+    fun heroTitle(group: List<Trust.Member>, sealed: List<Trust.Member>): String =
+        if (group.isEmpty() && sealed.isNotEmpty()) "Connect a container once, then no more setup" else "One switch for every container"
+
+    fun heroBody(group: List<Trust.Member>, sealed: List<Trust.Member>): String = when {
+        group.isEmpty() && sealed.isNotEmpty() -> "In root mode each container is sealed off from the others, so each one " +
+            "is trusted and connected on its own."
+        sealed.isNotEmpty() -> "Without root mode, every container runs as the same Android app and can reach the others' " +
+            "files, so Selkie trusts those as a group: the group is only as trusted as its least trusted image. " +
+            "${names(sealed.map { it.name })} ${if (sealed.size == 1) "is" else "are"} sealed off in root mode and stand${if (sealed.size == 1) "s" else ""} alone."
+        else -> "Without root mode, every container runs as the same Android app and can reach the others' files. " +
+            "So Selkie trusts them as a group: the group is only as trusted as its least trusted image."
+    }
+
+    /** A sealed-off container's line: `Isolated · trusted image · connected`. */
+    fun sealedMember(m: Trust.Member, connected: Boolean): String = "Isolated · " + when (m.trusted) {
+        true -> "trusted image · " + if (connected) "connected" else "not connected"
+        false -> "unsigned image · kept apart from Android"
+        null -> "Selkie couldn't check this image · kept apart from Android"
+    }
+
+    const val SEALED_NOTE = "A sealed-off container is trusted and connected on its own, and an unsigned one can't reach " +
+        "the others or lower them. A container you run without root mode isn't sealed off: those form one group with " +
+        "one switch."
+
     /** Under the group's switch. */
     fun groupSwitch(members: List<Trust.Member>, choices: Trust.Choices): String {
         val group = Trust.group(members)
@@ -88,6 +113,8 @@ internal object TrustText {
             "everything else of Android's. It stays that way until this image is removed."
     }
 
+    const val UNSIGNED_SEALED = "Terminal and desktop only. Apart from time zone and language, nothing is shared with " +
+        "Android, and it can't be connected. It can't reach other containers."
     const val UNSIGNED = "Terminal and desktop only, for every container. Apart from time zone and language, nothing is " +
         "shared with Android, and Selkie can't be connected."
     const val TRUSTED = "Trusted means the image's signature was checked against the publishers droidc lists, when it " +
@@ -125,9 +152,8 @@ fun IntegrationsContent(
                 TextButton(onClick = onBack) { Text("Done") }
             }
             SelkieCard(tone = CardTone.Low) {
-                Text("One switch for every container", style = MaterialTheme.typography.titleLarge)
-                Text("Without root mode, every container runs as the same Android app and can reach the others' files. " +
-                    "So Selkie trusts them as a group: the group is only as trusted as its least trusted image.")
+                Text(TrustText.heroTitle(group, rooted), style = MaterialTheme.typography.titleLarge)
+                Text(TrustText.heroBody(group, rooted))
             }
 
             if (lowering.isNotEmpty()) SelkieCard(Modifier.fillMaxWidth(), tone = CardTone.Error) {
@@ -137,7 +163,9 @@ fun IntegrationsContent(
                     "${if (lowering.size == 1) "it is" else "they are"} removed or changed to a trusted image.")
             }
 
-            Group {
+            // Where every container is sealed off there is no group to switch.
+            val allSealed = group.isEmpty() && rooted.isNotEmpty()
+            if (!allSealed) Group {
                 val enabled = loaded && group.isNotEmpty() && lowering.isEmpty()
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(cs.surfaceContainer)
@@ -183,29 +211,34 @@ fun IntegrationsContent(
                             ContainerMark(m.name, size = 40.dp)
                             Column(Modifier.weight(1f)) {
                                 Text(m.name, style = MaterialTheme.typography.bodyLarge)
-                                Text(TrustText.member(m) + " · " + if (on) "connected" else "not connected",
+                                Text(TrustText.sealedMember(m, on),
                                     style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
                             }
                             Switch(checked = on, onCheckedChange = null, enabled = m.trusted == true)
                         }
                     }
                 }
-                MutedText("A sealed-off container is trusted and connected on its own, and an unsigned one doesn't " +
-                    "lower the others.", Modifier.padding(horizontal = 4.dp))
+                MutedText(TrustText.SEALED_NOTE, Modifier.padding(horizontal = 4.dp))
             }
 
-            if (lowering.isEmpty()) SelkieCard(tone = CardTone.Low) {
+            if (lowering.isEmpty() && !allSealed) SelkieCard(tone = CardTone.Low) {
                 Text("An unsigned image lowers every container", style = MaterialTheme.typography.titleMedium)
                 Text("Before you add one, Selkie says so and asks. Then it disconnects from Android, and nothing but " +
                     "time zone and language is shared with any container until the unsigned one is removed.")
             }
 
-            SectionTitle("What the group gets", Modifier.padding(top = 8.dp))
+            SectionTitle(if (allSealed) "What each level gets" else "What the group gets", Modifier.padding(top = 8.dp))
             Group {
                 val now = level.takeIf { loaded && group.isNotEmpty() }
-                LevelItem(SelkieIcons.Block, "Any image unsigned", TrustText.UNSIGNED, now == TrustLevel.Unsigned)
-                LevelItem(SelkieIcons.Shield, "Every image trusted", TrustText.TRUSTED, now == TrustLevel.Trusted)
-                LevelItem(SelkieIcons.Open, "Every image trusted, and connected", TrustText.CONNECTED, now == TrustLevel.Connected)
+                if (allSealed) {
+                    LevelItem(SelkieIcons.Block, "Unsigned image", TrustText.UNSIGNED_SEALED, false)
+                    LevelItem(SelkieIcons.Shield, "Trusted image", TrustText.TRUSTED, false)
+                    LevelItem(SelkieIcons.Open, "Trusted and connected", TrustText.CONNECTED, false)
+                } else {
+                    LevelItem(SelkieIcons.Block, "Any image unsigned", TrustText.UNSIGNED, now == TrustLevel.Unsigned)
+                    LevelItem(SelkieIcons.Shield, "Every image trusted", TrustText.TRUSTED, now == TrustLevel.Trusted)
+                    LevelItem(SelkieIcons.Open, "Every image trusted, and connected", TrustText.CONNECTED, now == TrustLevel.Connected)
+                }
             }
 
             Group {

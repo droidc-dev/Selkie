@@ -34,13 +34,26 @@ class AndroidStateTree(private val root: File, @Volatile var share: Boolean) {
     @Volatile var writable: Set<String> = emptySet()
 
     /**
+     * Files, and everything under them, that this container is not given although another is
+     * ([StateAccess.withheld]): written as files that can't be read, as if Android had refused them.
+     */
+    @Volatile var withheld: Set<String> = emptySet()
+
+    private fun own(values: Map<String, String?>): Map<String, String?> {
+        val keep = withheld
+        if (keep.isEmpty()) return values
+        fun kept(path: String) = keep.any { path == it || path.startsWith("$it/") }
+        return values.filterKeys { !kept(it) } + keep.associateWith { null }
+    }
+
+    /**
      * Makes the tree hold exactly [values] (a null value is a file that can't be read) and
      * [AndroidState.README]. Files that still hold their value are left alone, so a watcher on one
      * only wakes when it changes.
      */
     @Synchronized
     fun write(values: Map<String, String?>) {
-        val want = if (share) values + (AndroidState.README to AndroidState.README_TEXT.trimEnd('\n')) else emptyMap()
+        val want = if (share) own(values) + (AndroidState.README to AndroidState.README_TEXT.trimEnd('\n')) else emptyMap()
         try {
             if (!started) {
                 // Whatever an earlier run or the guest left: the tree starts from nothing.

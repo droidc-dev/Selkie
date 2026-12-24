@@ -52,6 +52,28 @@ object StateAccess {
         prefs.edit().putStringSet(KEY, next.map { it.key }.toSet()).apply()
     }
 
+    /**
+     * A sealed-off container's own answers ([io.github.keplersj.selkie.trust.Sealing]): it can be given a
+     * file the others are not, so it is asked on its own. [sealed] null is the group's one answer.
+     */
+    fun keyFor(sealed: String) = "$KEY.$sealed"
+
+    fun chosen(prefs: SharedPreferences, sealed: String?): Set<Access> =
+        if (sealed == null) chosen(prefs) else decode(prefs.getStringSet(keyFor(sealed), null))
+
+    fun choose(prefs: SharedPreferences, a: Access, on: Boolean, sealed: String?) {
+        if (sealed == null) return choose(prefs, a, on)
+        val next = if (on) chosen(prefs, sealed) + a else chosen(prefs, sealed) - a
+        prefs.edit().putStringSet(keyFor(sealed), next.map { it.key }.toSet()).apply()
+    }
+
+    /** Everything anyone was given: what Selkie has to read from Android at all. */
+    fun union(prefs: SharedPreferences, sealed: Collection<String>): Set<Access> =
+        sealed.fold(chosen(prefs)) { all, name -> all + chosen(prefs, name) }
+
+    /** The files to keep from a container that was given [own], while Selkie reads [all] for somebody. */
+    fun withheld(all: Set<Access>, own: Set<Access>): Set<String> = (all - own).flatMap { it.files }.toSet()
+
     /** What containers can read now. */
     fun active(context: Context, prefs: SharedPreferences): Set<Access> = chosen(prefs).filter { granted(context, it) }.toSet()
 }

@@ -55,6 +55,19 @@ internal object AccessText {
         Bridge.HomeScreen -> "Home screen icons" to "Linux apps on a long press of Selkie's icon"
     }
 
+    /** The sentence at the top for a container sealed off in root mode (canvas: Phone-AppPerms-Root). */
+    fun standingSealed(container: String, level: TrustLevel): String = when (level) {
+        TrustLevel.Unsigned -> "$container's image is unsigned, so nothing of Android's is shared with it. It is sealed off " +
+            "in root mode, so the other containers keep what they have."
+        TrustLevel.Trusted -> "$container is from a trusted publisher and sealed off in root mode. It isn't connected to " +
+            "Android, so its Linux apps stay inside Selkie."
+        TrustLevel.Connected -> "$container is from a trusted publisher, sealed off in root mode, and connected to Android. " +
+            "Its apps behave like Android apps."
+    }
+
+    const val SEALED_INTRO = "Access is given to the whole container. Every Linux app in it shares what you allow here. " +
+        "Other containers get none of it."
+
     /** The sentence at the top: where this container stands and why. */
     fun standing(container: String, level: TrustLevel, lowering: List<String>): String = when (level) {
         TrustLevel.Unsigned ->
@@ -96,6 +109,8 @@ fun ContainerAccessContent(
     onPermissions: () -> Unit,
     onStorage: () -> Unit,
     onBack: () -> Unit,
+    /** Whether the container is sealed off in root mode, with a level and answers of its own. */
+    sealed: Boolean = false,
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
         Column(Modifier.widthIn(max = 840.dp).fillMaxWidth().align(Alignment.CenterHorizontally),
@@ -105,10 +120,12 @@ fun ContainerAccessContent(
                 TextButton(onClick = onBack) { Text("Done") }
             }
             SelkieCard(Modifier.fillMaxWidth(), tone = if (level == TrustLevel.Unsigned) CardTone.Error else CardTone.Default) {
-                Text(AccessText.standing(container, level, lowering))
+                Text(if (sealed) AccessText.standingSealed(container, level) else AccessText.standing(container, level, lowering))
             }
+            if (sealed) MutedText(AccessText.SEALED_INTRO, Modifier.padding(horizontal = 4.dp))
             Group {
-                GroupItem("Android integration", supporting = "Connect or disconnect Selkie, for every container",
+                GroupItem("Android integration",
+                    supporting = if (sealed) "Connect or disconnect $container" else "Connect or disconnect Selkie, for every container",
                     leading = { Icon(SelkieIcons.Shield, contentDescription = null) },
                     trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) }, onClick = onIntegrations)
             }
@@ -123,7 +140,7 @@ fun ContainerAccessContent(
                 }
             }
 
-            SectionTitle("Added when Selkie is connected", Modifier.padding(top = 8.dp))
+            SectionTitle(if (sealed) "Added when it is connected" else "Added when Selkie is connected", Modifier.padding(top = 8.dp))
             Group {
                 for (b in Bridge.entries.filter { it.needs == TrustLevel.Connected }) {
                     val (title, what) = AccessText.bridge(b)
@@ -137,8 +154,10 @@ fun ContainerAccessContent(
                     supporting = StateAccessText.files(a) + " · " + AccessText.accessState(a in chosen, a in granted, level),
                     trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) }, onClick = onPermissions)
             }
-            MutedText("Without root mode every container runs as the same Android app, so these answers are the same for " +
-                "all of them. The time zone and language are always shared.", Modifier.padding(horizontal = 4.dp))
+            MutedText(if (sealed) "These answers are $container's alone. If its image is ever signed by someone else, Selkie " +
+                    "disconnects it and asks again. The time zone and language are always shared."
+                else "Without root mode every container runs as the same Android app, so these answers are the same for " +
+                    "all of them. The time zone and language are always shared.", Modifier.padding(horizontal = 4.dp))
         }
     }
 }
@@ -150,14 +169,15 @@ fun ContainerAccessScreen(service: SessionService, container: String, onIntegrat
     val state by service.state.collectAsState()
     fun grantedNow() = Access.entries.filter { StateAccess.granted(ctx, it) }.toSet()
     var granted by remember { mutableStateOf(grantedNow()) }
-    var chosen by remember { mutableStateOf(service.chosenStateAccess()) }
-    LifecycleResumeEffect(Unit) {
-        granted = grantedNow(); chosen = service.chosenStateAccess()
+    val sealed = state.trustMembers.any { it.name == container && it.root }
+    var chosen by remember(sealed) { mutableStateOf(service.chosenStateAccess(container)) }
+    LifecycleResumeEffect(sealed) {
+        granted = grantedNow(); chosen = service.chosenStateAccess(container)
         onPauseOrDispose {}
     }
     ContainerAccessContent(container,
         level = Trust.level(container, state.trustMembers, state.trustChoices),
         lowering = Trust.lowering(state.trustMembers).map { it.name },
         chosen = chosen, granted = granted,
-        onIntegrations = onIntegrations, onPermissions = onPermissions, onStorage = onStorage, onBack = onBack)
+        onIntegrations = onIntegrations, onPermissions = onPermissions, onStorage = onStorage, onBack = onBack, sealed = sealed)
 }

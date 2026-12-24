@@ -208,6 +208,8 @@ class MainActivity : ComponentActivity() {
         // After a failed create, choosing another image keeps the name that was typed.
         var retryName by rememberSaveable { mutableStateOf<String?>(null) }
         var imageShown by rememberSaveable { mutableStateOf<String?>(null) }
+        /** The sealed-off container whose own permissions are shown; null for the group's. */
+        var permissionsFor by rememberSaveable { mutableStateOf<String?>(null) }
         var section by rememberSaveable { mutableStateOf(Section.Containers) }
         // Images' Container button starts a new container from that image.
         var newRef by rememberSaveable { mutableStateOf<String?>(null) }
@@ -482,13 +484,14 @@ class MainActivity : ComponentActivity() {
                         },
                         onBack = { screen = "auto" },
                         onSpecialAccess = { screen = "special" },
-                        onPermissions = { screen = "permissions" })
+                        onPermissions = { permissionsFor = null; screen = "permissions" })
                 }
                 screen == "permissions" -> {
                     BackHandler { screen = "integrations" }
                     StateAccessScreen(service,
                         lowered = Trust.groupLevel(state.trustMembers, state.trustChoices) == TrustLevel.Unsigned,
-                        onBack = { screen = "integrations" })
+                        onBack = { screen = if (permissionsFor != null) "access" else "integrations" },
+                        container = permissionsFor)
                 }
                 screen == "image" && imageShown != null -> {
                     BackHandler { screen = "auto" }
@@ -502,7 +505,8 @@ class MainActivity : ComponentActivity() {
                     BackHandler { screen = "auto" }
                     ContainerAccessScreen(service, state.container,
                         onIntegrations = { screen = "integrations" },
-                        onPermissions = { screen = "permissions" },
+                        // A sealed-off container is asked on its own; the rest share the group's answers.
+                        onPermissions = { permissionsFor = service.sealedName(state.container); screen = "permissions" },
                         onStorage = { screen = "storage" },
                         onBack = { screen = "auto" })
                 }

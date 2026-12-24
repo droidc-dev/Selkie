@@ -88,6 +88,16 @@ internal object StateAccessText {
             "is listening. Takes effect the next time a desktop starts."
     }
 
+    /** The question for one sealed-off container (canvas: Phone-Permission-Root). */
+    fun askSealed(a: Access, container: String): String =
+        ask(a).replace("Let Linux programs ", "Let the container \"$container\" ").replace("Let Linux ", "Let the container \"$container\" ")
+
+    /** [detail], said of one sealed-off container: the others get none of it. */
+    fun detailSealed(a: Access, container: String): String =
+        detail(a).replace("Every program in every container", "Everything running in $container")
+            .replace("every program in that container", "everything running in $container") +
+            " Other containers will not get it."
+
     /** What the row says under its title. [chosen] is Selkie's switch; [granted] is Android's answer. */
     fun status(a: Access, chosen: Boolean, granted: Boolean): String = files(a) + when {
         chosen && !granted -> " · Android's permission is off"
@@ -107,13 +117,16 @@ fun StateAccessContent(
     lowered: Boolean,
     onChange: (Access, Boolean) -> Unit,
     onBack: () -> Unit,
+    /** The sealed-off container these answers are for; null for the group's one answer. */
+    sealed: String? = null,
 ) {
     var asking by remember { mutableStateOf<Access?>(null) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
         Column(Modifier.widthIn(max = 840.dp).fillMaxWidth().align(Alignment.CenterHorizontally),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Android permissions", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                Text(if (sealed == null) "Android permissions" else "Android permissions for $sealed",
+                    style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
                 TextButton(onClick = onBack) { Text("Done") }
             }
             MutedText("Each of these adds a few read-only files under /run/android. All are off until you turn them on, " +
@@ -130,7 +143,9 @@ fun StateAccessContent(
                         onClickLabel = if (on) "Turn off" else "Turn on")
                 }
             }
-            MutedText(if (lowered) "While any image is unsigned, no container is shown these files, whatever is on here."
+            MutedText(if (sealed != null) "These answers are for $sealed alone. It is sealed off in root mode, so what you " +
+                    "allow here goes to everything running in it and to no other container."
+                else if (lowered) "While any image is unsigned, no container is shown these files, whatever is on here."
                 else "One answer covers every container: without root mode they run as the same Android app, " +
                     "so Selkie can't give a file to one and keep it from another.",
                 Modifier.padding(horizontal = 4.dp))
@@ -141,10 +156,10 @@ fun StateAccessContent(
     asking?.let { a ->
         AlertDialog(
             onDismissRequest = { asking = null },
-            title = { Text(StateAccessText.ask(a)) },
+            title = { Text(if (sealed == null) StateAccessText.ask(a) else StateAccessText.askSealed(a, sealed)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(StateAccessText.detail(a))
+                    Text(if (sealed == null) StateAccessText.detail(a) else StateAccessText.detailSealed(a, sealed))
                     Text((if (a.files.isEmpty()) "" else "Files: ${StateAccessText.files(a)}. ") +
                         "Android asks next; you can turn this off here at any time.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -157,9 +172,10 @@ fun StateAccessContent(
 }
 
 @Composable
-fun StateAccessScreen(service: SessionService, lowered: Boolean, onBack: () -> Unit) {
+fun StateAccessScreen(service: SessionService, lowered: Boolean, onBack: () -> Unit, container: String? = null) {
     val ctx = LocalContext.current
-    var chosen by remember { mutableStateOf(service.chosenStateAccess()) }
+    val sealed = service.sealedName(container)
+    var chosen by remember { mutableStateOf(service.chosenStateAccess(sealed)) }
     fun grantedNow() = Access.entries.filter { StateAccess.granted(ctx, it) }.toSet()
     var granted by remember { mutableStateOf(grantedNow()) }
     var denied by remember { mutableStateOf<Access?>(null) }
@@ -178,14 +194,14 @@ fun StateAccessScreen(service: SessionService, lowered: Boolean, onBack: () -> U
     }
     StateAccessContent(chosen, granted, lowered,
         onChange = { a, on ->
-            service.setStateAccess(a, on)
-            chosen = service.chosenStateAccess()
+            service.setStateAccess(a, on, sealed)
+            chosen = service.chosenStateAccess(sealed)
             if (on && a !in granted) {
                 pending = a
                 launcher.launch(StateAccess.permissions(a).toTypedArray())
             }
         },
-        onBack = onBack)
+        onBack = onBack, sealed = sealed)
     denied?.let { a ->
         AlertDialog(
             onDismissRequest = { denied = null },

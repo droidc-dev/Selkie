@@ -867,6 +867,35 @@ fun IntegrationsPreview() = PreviewFrame {
         onConnect = { _, _ -> }, onOpenContainer = {}, onBack = noop)
 }
 
+/** Canvas: Phone-Integrations-Root. Every container sealed off in root mode, each on its own. */
+@PhonePreviews
+@Composable
+fun IntegrationsRootPreview() = PreviewFrame {
+    IntegrationsContent(listOf(Trust.Member("default", true, root = true), Trust.Member("scratch", true, root = true),
+        Trust.Member("dev", false, root = true)), Trust.Choices(root = setOf("default")), loaded = true,
+        onConnect = { _, _ -> }, onOpenContainer = {}, onBack = noop)
+}
+
+/** Canvas: Phone-AppPerms-Root. */
+@PhonePreviews
+@Composable
+fun ContainerAccessRootPreview() = PreviewFrame {
+    ContainerAccessContent("default", io.github.keplersj.selkie.trust.TrustLevel.Connected, lowering = emptyList(),
+        chosen = setOf(io.github.keplersj.selkie.link.AndroidState.Access.Location),
+        granted = setOf(io.github.keplersj.selkie.link.AndroidState.Access.Location),
+        onIntegrations = noop, onPermissions = noop, onStorage = noop, onBack = noop, sealed = true)
+}
+
+/** Canvas: Phone-Permission-Root. One sealed-off container's own answers. */
+@PhonePreviews
+@Composable
+fun StateAccessRootPreview() = PreviewFrame {
+    StateAccessContent(
+        chosen = setOf(io.github.keplersj.selkie.link.AndroidState.Access.Location),
+        granted = setOf(io.github.keplersj.selkie.link.AndroidState.Access.Location), lowered = false,
+        onChange = { _, _ -> }, onBack = noop, sealed = "default")
+}
+
 @PhonePreviews
 @Composable
 fun IntegrationsUnsignedPreview() = PreviewFrame {

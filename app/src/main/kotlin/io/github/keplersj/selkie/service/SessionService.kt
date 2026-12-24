@@ -1088,7 +1088,7 @@ class SessionService : Service() {
                         screenIn = { w, h -> b.screenIn(w, h, io.github.keplersj.selkie.screen.ScreenShare.FPS) }
                         if (allows(env.container, Bridge.Camera) &&
                             packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_ANY)) startCamera(b, env)
-                        if (allows(env.container, Bridge.Sound) && AndroidState.Access.Microphone in stateAccess())
+                        if (allows(env.container, Bridge.Sound) && AndroidState.Access.Microphone in stateAccessFor(env.container))
                             mic = io.github.keplersj.selkie.audio.GuestMic(b.audioIn(), env.audioLog).apply { start() }
                             updateForeground(force = true)
                         if (allows(env.container, Bridge.MediaControls)) startMedia(b, env)
@@ -1578,14 +1578,38 @@ class SessionService : Service() {
         (androidStateWatcher ?: AndroidStateWatcher(this, ::stateAccess) { emptyList() }).snapshot()
 
     /** What the person allowed containers to read that Android also granted; see [StateAccess]. */
-    private fun stateAccess(): Set<AndroidState.Access> = StateAccess.active(this, prefs)
+    private fun stateAccess(): Set<AndroidState.Access> =
+        StateAccess.union(prefs, sealedNames()).filter { StateAccess.granted(this, it) }.toSet()
 
-    /** What the person turned on in Selkie, whether or not Android has granted it yet. */
-    fun chosenStateAccess(): Set<AndroidState.Access> = StateAccess.chosen(prefs)
+    /** The containers sealed off in root mode, each asked on its own. */
+    private fun sealedNames(): List<String> = trustMembers.filter { it.root }.map { it.name }
 
-    /** Turns one on or off for every container. Android's own permission is asked for by the screen. */
-    fun setStateAccess(a: AndroidState.Access, on: Boolean) {
-        StateAccess.choose(prefs, a, on)
+    /** [container] if it is sealed off and so has answers of its own, else null: the group's. */
+    fun sealedName(container: String?): String? = container?.takeIf { it in sealedNames() }
+
+    /** What [container] itself was given and Android granted. */
+    private fun stateAccessFor(container: String): Set<AndroidState.Access> =
+        StateAccess.chosen(prefs, sealedName(container)).filter { StateAccess.granted(this, it) }.toSet()
+
+    /** Keeps from each container's files what only another container was given. */
+    private fun applyStateAccess() {
+        val all = StateAccess.union(prefs, sealedNames())
+        for ((name, tree) in stateTrees) tree.withheld = StateAccess.withheld(all, StateAccess.chosen(prefs, sealedName(name)))
+    }
+
+    /**
+     * What the person turned on in Selkie, whether or not Android has granted it yet: for the group, or
+     * for [container] when it is sealed off.
+     */
+    fun chosenStateAccess(container: String? = null): Set<AndroidState.Access> = StateAccess.chosen(prefs, sealedName(container))
+
+    /**
+     * Turns one on or off: for every container of the group, or for [container] alone when it is sealed
+     * off. Android's own permission is asked for by the screen.
+     */
+    fun setStateAccess(a: AndroidState.Access, on: Boolean, container: String? = null) {
+        StateAccess.choose(prefs, a, on, sealedName(container))
+        applyStateAccess()
         androidStateWatcher?.accessChanged()
         stopMicIfRefused()
     }
@@ -1811,6 +1835,7 @@ class SessionService : Service() {
         trustChoices = choices
         _state.update { it.copy(trustMembers = members, trustChoices = choices, trustLoaded = true) }
         for ((name, tree) in stateTrees) tree.share = allows(name, Bridge.StateFiles)
+        applyStateAccess()
         updateStateWrites()
         for (m in members) {
             val now = trustLevel(m.name)
@@ -1861,6 +1886,7 @@ class SessionService : Service() {
                     android.provider.Settings.System.canWrite(this@SessionService),
                     getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted)
             })?.remove()
+            applyStateAccess()
             services[env.container] = ContainerServices(
                 container = env.container,
                 keeper = startService(b.userServices(), env.userServicesLog),
