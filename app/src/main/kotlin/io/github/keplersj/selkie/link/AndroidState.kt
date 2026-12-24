@@ -268,6 +268,12 @@ object AndroidState {
         Contacts("contacts", listOf(CONTACTS)),
         Calendar("calendar", listOf(CALENDAR)),
         Bluetooth("bluetooth", listOf(BLUETOOTH_STATE, BLUETOOTH_DEVICES)),
+        /**
+         * Not files: printers, file servers and other devices on the Wi-Fi network, by ordinary
+         * sockets. Android gives or refuses it to the whole app, so Selkie's own switch can't take
+         * it back; Android's settings can.
+         */
+        LocalNetwork("lan", emptyList()),
         /** Not files: a microphone for the desktop's programs, through `droidc audio-in`. */
         Microphone("microphone", emptyList()),
     }

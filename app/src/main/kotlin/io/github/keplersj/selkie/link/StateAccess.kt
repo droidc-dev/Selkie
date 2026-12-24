@@ -13,6 +13,8 @@ import io.github.keplersj.selkie.link.AndroidState.Access
  */
 object StateAccess {
     const val KEY = "state.access"
+    /** `Manifest.permission.ACCESS_LOCAL_NETWORK`, new in Android 17. */
+    const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
 
     /** The Android permissions each needs. For location either precision will do. */
     fun permissions(a: Access): List<String> = when (a) {
@@ -24,6 +26,8 @@ object StateAccess {
         Access.Contacts -> listOf(Manifest.permission.READ_CONTACTS)
         Access.Calendar -> listOf(Manifest.permission.READ_CALENDAR)
         Access.Microphone -> listOf(Manifest.permission.RECORD_AUDIO)
+        // Before Android 17 an app with internet access reaches the local network without asking.
+        Access.LocalNetwork -> if (android.os.Build.VERSION.SDK_INT >= 37) listOf(LOCAL_NETWORK) else emptyList()
         // Before Android 12 the list of paired devices needed only a permission Android grants silently.
         Access.Bluetooth -> if (android.os.Build.VERSION.SDK_INT >= 31) listOf(Manifest.permission.BLUETOOTH_CONNECT) else emptyList()
     }

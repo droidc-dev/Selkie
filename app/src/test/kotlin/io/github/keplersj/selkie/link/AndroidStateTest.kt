@@ -507,6 +507,15 @@ class AndroidStateTest {
         org.junit.Assert.assertTrue(AndroidState.refused(emptySet()).containsAll(m.keys))
     }
 
+    @org.junit.Test fun the_local_network_is_an_access_with_no_files() {
+        org.junit.Assert.assertEquals(emptyList<String>(), AndroidState.Access.LocalNetwork.files)
+        org.junit.Assert.assertEquals("Printers, file servers and other devices on your Wi-Fi",
+            io.github.keplersj.selkie.ui.StateAccessText.files(AndroidState.Access.LocalNetwork))
+        org.junit.Assert.assertEquals(setOf(AndroidState.Access.LocalNetwork), StateAccess.decode(setOf("lan")))
+        org.junit.Assert.assertFalse(io.github.keplersj.selkie.display.KeyboardCapture.supported(36))
+        org.junit.Assert.assertTrue(io.github.keplersj.selkie.display.KeyboardCapture.supported(37))
+    }
+
     @org.junit.Test fun the_microphone_is_an_access_with_no_files() {
         org.junit.Assert.assertEquals(emptyList<String>(), AndroidState.Access.Microphone.files)
         org.junit.Assert.assertEquals(listOf(android.Manifest.permission.RECORD_AUDIO), StateAccess.permissions(AndroidState.Access.Microphone))

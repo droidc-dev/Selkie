@@ -224,9 +224,15 @@ fun DesktopScreen(service: SessionService, onTerminal: () -> Unit = {}, onBack: 
 @Composable
 internal fun VisibleGuestSource(service: SessionService, container: String?, available: Boolean = true) {
     val source = remember(service) { Any() }
+    val activity = androidx.activity.compose.LocalActivity.current
     LifecycleResumeEffect(service, container, available) {
         if (container != null && available) service.guestVisibility.show(source, container)
-        onPauseOrDispose { service.guestVisibility.hide(source) }
+        // Alt+Tab and other system shortcuts go to the Linux desktop while it has the screen (Android 17).
+        val capture = container != null && available && io.github.keplersj.selkie.display.KeyboardCapture.set(activity, true)
+        onPauseOrDispose {
+            if (capture) io.github.keplersj.selkie.display.KeyboardCapture.set(activity, false)
+            service.guestVisibility.hide(source)
+        }
     }
 }
 

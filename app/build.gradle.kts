@@ -91,14 +91,16 @@ tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(stageNativeLi
 
 android {
     namespace = "io.github.keplersj.selkie"
-    compileSdk = 36
+    compileSdk {
+        version = release(37) { minorApiLevel = 0 }
+    }
     // Android Automotive's driving state; the library is on the car's system image, not in the APK.
     useLibrary("android.car")
 
     defaultConfig {
         applicationId = "io.github.keplersj.selkie"
         minSdk = 29
-        targetSdk = 35
+        targetSdk = 37
         versionCode = appVersionCode
         versionName = appVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

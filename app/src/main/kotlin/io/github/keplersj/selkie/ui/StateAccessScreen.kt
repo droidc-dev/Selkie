@@ -45,10 +45,12 @@ internal object StateAccessText {
         Access.Calendar -> "Calendar"
         Access.Bluetooth -> "Bluetooth devices"
         Access.Microphone -> "Microphone"
+        Access.LocalNetwork -> "Local network"
     }
 
     /** `location/latitude, longitude, accuracy` */
-    fun files(a: Access): String = if (a.files.isEmpty()) "A microphone for programs in a desktop" else a.files.first().substringBefore('/') + "/" + a.files.joinToString(", ") { it.substringAfter('/') }
+    fun files(a: Access): String = if (a == Access.LocalNetwork) "Printers, file servers and other devices on your Wi-Fi"
+        else if (a.files.isEmpty()) "A microphone for programs in a desktop" else a.files.first().substringBefore('/') + "/" + a.files.joinToString(", ") { it.substringAfter('/') }
 
     fun ask(a: Access): String = when (a) {
         Access.Location -> "Let Linux read where this phone is?"
@@ -59,6 +61,7 @@ internal object StateAccessText {
         Access.Calendar -> "Let Linux read your calendar?"
         Access.Bluetooth -> "Let Linux read which Bluetooth devices this phone is paired with?"
         Access.Microphone -> "Let Linux programs use this phone's microphone?"
+        Access.LocalNetwork -> "Let Linux reach devices on your Wi-Fi network?"
     }
 
     fun detail(a: Access): String = when (a) {
@@ -76,6 +79,10 @@ internal object StateAccessText {
             "next ${io.github.keplersj.selkie.link.AndroidState.CALENDAR_DAYS} days, as one iCalendar file. Linux can't change them."
         Access.Bluetooth -> "Linux gets whether Bluetooth is on, and the name, kind and address of each paired device. " +
             "It can't connect to them, pair or scan: headphones and speakers stay Android's."
+        Access.LocalNetwork -> "Every program in every container can connect to printers, file servers and other " +
+            "devices on this network, and find them by name. The internet works without this. Android gives this to " +
+            "all of Selkie at once: to take it back, turn it off in Android's settings. Before Android 17 the local " +
+            "network is always reachable."
         Access.Microphone -> "While a desktop or Linux app is open and Selkie is on screen, every program in that " +
             "container can listen. Android's microphone indicator stays on the whole time, whether or not a program " +
             "is listening. Takes effect the next time a desktop starts."

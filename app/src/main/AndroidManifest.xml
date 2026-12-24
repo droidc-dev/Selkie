@@ -59,6 +59,10 @@
     <!-- Contacts and the calendar as read-only files under /run/android, each only after the person turns it on. -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <!-- Android 17: printers, file servers and other devices on the Wi-Fi network, for containers. Asked for from "Android permissions". -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+    <!-- Android 17: Alt+Tab and other system shortcuts go to the Linux desktop while it has the screen. -->
+    <uses-permission android:name="android.permission.CAPTURE_KEYBOARD" />
     <!-- A microphone for Linux programs in a desktop, only after the person turns it on. Heard only while Selkie is on screen. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
