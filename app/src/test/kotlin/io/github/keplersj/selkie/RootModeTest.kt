@@ -135,6 +135,14 @@ class RootModeTest {
         val shell = b.interactiveShell(File("/cache/root-sessions/s1.pid")).argv[2]
         assertTrue(shell, shell.startsWith("echo $$ > /cache/root-sessions/s1.pid; umask 022; exec "))
         assertTrue(shell, " enter --join /cache/root-sessions/keeper.pid " in shell)
+        // The desktop and apps join it too, in the runtime directory Selkie's compositor listens in.
+        val desktop = b.graphicalSession(1280, 800, pidFile = File("/cache/root-sessions/desktop.pid")).argv[2]
+        assertTrue(desktop, desktop.startsWith("echo $$ > /cache/root-sessions/desktop.pid; umask 022; exec "))
+        assertTrue(desktop, " --env XDG_RUNTIME_DIR=/run/user/${rootEnv.uid} " in desktop && " --env WAYLAND_DISPLAY=wayland-0 " in desktop)
+        assertTrue(desktop, " -- /usr/bin/droidc supervise --session --systemd auto --width 1280 --height 800 " in desktop)
+        val beside = b.app(listOf("gnome-text-editor"), display = "wayland-2").argv[2]
+        assertTrue(beside, " --env WAYLAND_DISPLAY=wayland-2 " in beside && beside.endsWith(" -- gnome-text-editor"))
+        assertTrue(script, " --env XDG_RUNTIME_DIR=/run/user/${rootEnv.uid} " in script)
         // Unsealed where the engine can't: the same container, without the flag.
         val plain = io.github.keplersj.selkie.proot.ProotCommandBuilder(rootEnv, spec,
             root = io.github.keplersj.selkie.proot.RootLauncher("/system/bin/su", keeperPid, seal = false)).userServices().argv[2]

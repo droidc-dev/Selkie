@@ -125,6 +125,8 @@ data class ServiceState(
     val appsError: String? = null,
     /** Root mode is on for the selected container (droidc's mutating commands and terminals run through su). */
     val rootMode: Boolean = false,
+    /** Root mode with an engine that runs a whole session in it: the desktop and apps, not only terminals. */
+    val rootSession: Boolean = false,
     /** An su binary exists on this device. */
     val suFound: Boolean = false,
     /** Waiting for the root manager's grant prompt. */

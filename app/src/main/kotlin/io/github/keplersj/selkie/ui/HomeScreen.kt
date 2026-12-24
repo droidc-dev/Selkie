@@ -709,10 +709,10 @@ private fun Settings(state: ServiceState, a: DetailActions) {
             trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
             onClick = if (state.rootMode) null else a.onStorage)
         GroupItem("Android state as files",
-            supporting = if (state.rootMode) "Not in root mode yet" else "Battery, network and display, for scripts to read",
+            supporting = if (state.rootMode && !state.rootSession) "Not in root mode yet" else "Battery, network and display, for scripts to read",
             leading = { Icon(SelkieIcons.Device, contentDescription = null) },
             trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
-            onClick = if (state.rootMode) null else a.onAndroidState)
+            onClick = if (state.rootMode && !state.rootSession) null else a.onAndroidState)
         GroupItem("Logs",
             supporting = "The last session, its services, and installs and updates",
             leading = { Icon(SelkieIcons.Logs, contentDescription = null) },

@@ -187,6 +187,7 @@ class SessionService : Service() {
         if (saved != null) _state.update { it.copy(container = saved) }
         val env = newEnv()
         _state.update { it.copy(rootMode = env.rootMode, suFound = env.su != null) }
+        refreshRootSession()
         noticeRestart()
         refreshStatus()
         usbBridge = UsbBridge(this, env).apply { start() }
@@ -336,7 +337,8 @@ class SessionService : Service() {
         prefs.edit().putString(KEY_CONTAINER, name).apply()
         val root = newEnv(name).rootMode
         _state.update { it.copy(container = name, status = null, statusError = null, statusLoaded = false, graphical = null, graphicalSessions = emptyList(),
-            apps = null, appsError = null, rootMode = root, rootMessage = null) }
+            apps = null, appsError = null, rootMode = root, rootSession = false, rootMessage = null) }
+        refreshRootSession()
     }
 
     /**
@@ -444,7 +446,8 @@ class SessionService : Service() {
             if (granted) setRootModeEnabled(this@SessionService, container, true)
             _state.update { it.copy(rootProbing = false, rootMessage = msg) }
             if (_state.value.container != container) return@launch
-            _state.update { it.copy(rootMode = granted) }
+            _state.update { it.copy(rootMode = granted, rootSession = false) }
+            refreshRootSession()
             val cur = _state.value.status?.current
             if (granted && cur != null && !cur.imageOwned) fixOwnership()
         } else {
@@ -452,7 +455,7 @@ class SessionService : Service() {
             val imageOwned = listOfNotNull(s?.current, s?.previous).any { it.imageOwned }
             val off = {
                 setRootModeEnabled(this, container, false)
-                _state.update { if (it.container == container) it.copy(rootMode = false, rootMessage = "Root mode is off.") else it }
+                _state.update { if (it.container == container) it.copy(rootMode = false, rootSession = false, rootMessage = "Root mode is off.") else it }
             }
             if (imageOwned) start(OpKind.UNDO_OWNERSHIP, null, false, onSuccess = off) { it.fixOwnership(undo = true) }
             else off()
@@ -964,7 +967,7 @@ class SessionService : Service() {
             val what = st.desktopApp?.name ?: "the desktop"
             return "Close $what in ${st.desktopContainer} first. Selkie shows one at a time."
         }
-        if (st.rootMode) return "Apps don't open in root mode yet. Turn root mode off for this container to use them."
+        if (st.rootMode && !st.rootSession) return "Apps don't open in root mode yet. Turn root mode off for this container to use them."
         pendingApp = app
         _state.update { it.copy(desktop = DesktopState.Stopped, desktopApp = app) }
         return null
@@ -1045,20 +1048,20 @@ class SessionService : Service() {
                     val chosen = if (app == null) SessionChoice.choose(spec.sessions, spec.session?.id, pick) else null
                     if (app == null && spec.session?.configured != true && chosen == null) error("This image declares no graphical session. Configure one first.")
                     _state.update { it.copy(desktopSession = chosen?.title ?: spec.session?.name, desktopSessionId = chosen?.id) }
-                    // Root mode leaves the files image-owned, which the app-uid proot below can't write to.
-                    if (env.useRoot) error(if (app != null) "Apps don't open in root mode yet. Turn root mode off for this container to use them."
+                    // Root mode leaves the files image-owned, which an app-uid proot can't write to: it takes
+                    // an engine that runs the whole session as root.
+                    val launcher = rootLauncher(env, _state.value.takeIf { it.container == env.container }?.status?.current?.id)
+                    if (env.useRoot && launcher == null) error(if (app != null) "Apps don't open in root mode yet. Turn root mode off for this container to use them."
                         else "The desktop doesn't run in root mode yet. Turn root mode off for this container to use it.")
-                    val storage = storageFor(env, spec)
-                    val b = ensureServices(env) {
-                        ProotCommandBuilder(env, spec, GuestFiles.prepare(env, spec, extraBinds = storage.binds),
-                            overlays = GuestFiles.prepareIdentity(env, spec) + GuestFiles.prepareSelinuxHiding(env),
-                            guestEnv = GuestFiles.guestEnv(env, spec), storage = storage.binds)
-                    }
+                    val b = ensureServices(env) { builder(env, spec, launcher) }
+                    val rootPid = launcher?.let { File(env.rootSessions.apply { mkdirs() }, "desktop.pid") }
+                    desktopRootPid = rootPid
                     val phone = app == null && DisplayScale.phoneSession(
                         io.github.keplersj.selkie.engine.ShapeChange.shapeOf(resources.configuration),
                         if (chosen != null) chosen.renderer else spec.session?.renderer)
                     val (sw, sh) = if (phone) width to height else DisplayScale.sessionSize(width, height)
-                    val inv = if (app != null) b.app(app.argv) else b.graphicalSession(sw, sh, scale, sessionId = chosen?.id)
+                    val inv = if (app != null) b.app(app.argv, pidFile = rootPid)
+                        else b.graphicalSession(sw, sh, scale, sessionId = chosen?.id, pidFile = rootPid)
                     // An app runs in app mode at the display's scale, so adaptive apps get about the
                     // width an Android app has, and its menus and popovers show. The session's own
                     // scale is [scale], applied by GNOME; screencast and non-phone compositors stay 1x.
@@ -1155,6 +1158,8 @@ class SessionService : Service() {
     private class BesideRun(val socket: String) {
         @Volatile var compositor: NativeCompositor? = null
         @Volatile var process: Process? = null
+        /** Root mode: the file with the app's root process id. */
+        @Volatile var rootPid: File? = null
         var job: kotlinx.coroutines.Job? = null
     }
     private val besideRuns = java.util.concurrent.ConcurrentHashMap<String, BesideRun>()
@@ -1186,13 +1191,11 @@ class SessionService : Service() {
                     val outcome = DroidcClient(env).shellSpec()
                     val spec = (outcome as? DroidcOutcome.Success)?.shellSpec()
                         ?: error("shell-spec failed: ${(outcome as? DroidcOutcome.Failure)?.error?.message}")
-                    val storage = storageFor(env, spec)
-                    val b = ensureServices(env) {
-                        ProotCommandBuilder(env, spec, GuestFiles.prepare(env, spec, extraBinds = storage.binds),
-                            overlays = GuestFiles.prepareIdentity(env, spec) + GuestFiles.prepareSelinuxHiding(env),
-                            guestEnv = GuestFiles.guestEnv(env, spec), storage = storage.binds)
-                    }
-                    val inv = b.app(app.argv).let { it.copy(env = it.env + ("WAYLAND_DISPLAY" to run.socket)) }
+                    val launcher = rootLauncher(env, _state.value.takeIf { it.container == env.container }?.status?.current?.id)
+                    if (env.useRoot && launcher == null) error("Apps don't open in root mode yet. Turn root mode off for this container to use them.")
+                    val b = ensureServices(env) { builder(env, spec, launcher) }
+                    run.rootPid = launcher?.let { File(env.rootSessions.apply { mkdirs() }, "app-${run.socket}.pid") }
+                    val inv = b.app(app.argv, display = run.socket, pidFile = run.rootPid)
                     run.compositor = NativeCompositor.startApp(java.io.File(env.guestRuntimeDir, run.socket), width, height,
                         DisplayScale.of(this@SessionService)).also {
                         val owner = env.container
@@ -1234,6 +1237,7 @@ class SessionService : Service() {
             p.destroy()
             Thread { if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly() }.start()
         }
+        stopRootFile(run.rootPid)
         run.compositor?.stop(); run.compositor = null
         _state.update { s -> s.copy(besideApps = s.besideApps.filterNot { it.key == key }) }
     }
@@ -1253,6 +1257,8 @@ class SessionService : Service() {
             p.destroy()
             Thread { if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly() }.start()
         }
+        stopRootFile(desktopRootPid)
+        desktopRootPid = null
         stopCompositor()
         pendingApp = null
         _state.update { it.copy(desktop = DesktopState.Stopped, desktopContainer = null, desktopSession = null, desktopSessionId = null, desktopApp = null) }
@@ -2138,9 +2144,44 @@ class SessionService : Service() {
      * the pid it wrote; droidc enter then tears the whole namespace down.
      */
     private fun stopRoot(id: String) {
-        val f = rootPidFiles.remove(id) ?: return
+        stopRootFile(rootPidFiles.remove(id))
+    }
+
+    /** Stops the root process that wrote its id to [f] (a root-mode desktop, app or terminal). */
+    private fun stopRootFile(f: File?) {
+        if (f == null) return
         val su = newEnv().su ?: return
         Thread { runCatching { ProcessBuilder(RootShell.killFromFile(su, f)).start().waitFor() } }.start()
+    }
+
+    /** The root process of a root-mode desktop or first app, which ending its `su` doesn't reach. */
+    @Volatile private var desktopRootPid: File? = null
+
+    /**
+     * The commands of [env]'s container: proot's, or with [launcher] root mode's (`droidc enter`), which
+     * has no shared storage yet and no identity to fake. Creates the host files they bind.
+     */
+    private fun builder(env: EngineEnv, spec: io.github.keplersj.selkie.engine.ShellSpec,
+                        launcher: io.github.keplersj.selkie.proot.RootLauncher?): ProotCommandBuilder {
+        val storage = storageFor(env, spec)
+        if (launcher != null) {
+            GuestFiles.prepare(env, spec, extraBinds = storage.binds)
+            return ProotCommandBuilder(env, spec, overlays = GuestFiles.prepareSelinuxHiding(env),
+                guestEnv = GuestFiles.guestEnv(env, spec), root = launcher)
+        }
+        return ProotCommandBuilder(env, spec, GuestFiles.prepare(env, spec, extraBinds = storage.binds),
+            overlays = GuestFiles.prepareIdentity(env, spec) + GuestFiles.prepareSelinuxHiding(env),
+            guestEnv = GuestFiles.guestEnv(env, spec), storage = storage.binds)
+    }
+
+    /** Sets [ServiceState.rootSession] for the container on screen. Asks the engine once; off the main thread. */
+    private fun refreshRootSession() {
+        val container = _state.value.container
+        scope.launch(Dispatchers.IO) {
+            val env = newEnv(container)
+            val full = env.useRoot && io.github.keplersj.selkie.trust.Sealing.JOIN in featuresOf(env).orEmpty()
+            _state.update { if (it.container == container) it.copy(rootSession = full) else it }
+        }
     }
 
     private fun stopEverything() {

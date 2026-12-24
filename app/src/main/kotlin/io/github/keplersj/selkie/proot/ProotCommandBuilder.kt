@@ -140,6 +140,9 @@ class ProotCommandBuilder(
         for ((k, v) in guestEnv) if (!k.startsWith("LD_") && k !in spec.env) guest[k] = v
         if (BuildConfig.DEBUG) guest["DROIDC_LOGCAT"] = "auto"
         if ("ADB_SERVER_SOCKET" !in spec.env) guest["ADB_SERVER_SOCKET"] = ADB_SERVER_SOCKET
+        // The guest is root, whose own runtime directory would be /run/user/0; Selkie's compositor and
+        // every other command of the container meet in the one Selkie made.
+        guest["XDG_RUNTIME_DIR"] = "/run/user/${env.uid}"
         guest.putAll(extra)
         val args = buildList {
             addAll(io.github.keplersj.selkie.engine.DroidcArgs.global(env, json = false))
@@ -284,12 +287,12 @@ class ProotCommandBuilder(
      * `$XDG_RUNTIME_DIR/wayland-0`. [width]/[height] are the session size in pixels, [scale] the
      * session scale (`{scale}`; a `screencast` session sets its monitor to it, see `DisplayScale`).
      */
-    fun graphicalSession(width: Int, height: Int, scale: Float = 1f, sessionId: String? = null): Invocation {
+    fun graphicalSession(width: Int, height: Int, scale: Float = 1f, sessionId: String? = null, pidFile: File? = null): Invocation {
         val inv = command(listOf("/usr/bin/droidc", "supervise", "--session", "--systemd", "auto") +
             (if (sessionId != null) listOf("--session-id", sessionId) else emptyList()) +
             listOf("--width", width.toString(), "--height", height.toString(), "--scale", scale.toString()),
             extra = systemdDiagnostics + sessionDefaults + joinUserServices +
-                mapOf("WAYLAND_DISPLAY" to EngineEnv.WAYLAND_DISPLAY))
+                mapOf("WAYLAND_DISPLAY" to EngineEnv.WAYLAND_DISPLAY), pidFile = pidFile)
         return inv
     }
 
@@ -297,11 +300,11 @@ class ProotCommandBuilder(
      * One app of the deployment on its own ([argv] from its desktop entry), shown full screen by Selkie's
      * compositor like the session, with the session's services but no desktop around it.
      */
-    fun app(argv: List<String>): Invocation {
+    fun app(argv: List<String>, display: String = EngineEnv.WAYLAND_DISPLAY, pidFile: File? = null): Invocation {
         require(argv.isNotEmpty()) { "no command" }
         return command(listOf("/usr/bin/droidc", "supervise", "--systemd", "auto", "--") + argv,
             extra = systemdDiagnostics + sessionDefaults + joinUserServices + waylandOnly +
-                mapOf("WAYLAND_DISPLAY" to EngineEnv.WAYLAND_DISPLAY))
+                mapOf("WAYLAND_DISPLAY" to display), pidFile = pidFile)
     }
 
     /** Toolkits that would try X11 first (there is no X server) go straight to Wayland. */

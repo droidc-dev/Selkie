@@ -28,7 +28,7 @@ object BesideApps {
             first == null -> "Close the desktop in ${state.desktopContainer} first. Its apps open inside it."
             state.desktopContainer != state.container ->
                 "Close ${first.name} in ${state.desktopContainer} first. Apps open side by side only within one container."
-            state.rootMode -> "Apps don't open in root mode yet. Turn root mode off for this container to use them."
+            state.rootMode && !state.rootSession -> "Apps don't open in root mode yet. Turn root mode off for this container to use them."
             state.besideApps.count { it.state !is DesktopState.Stopped && it.state !is DesktopState.Failed } >= MAX ->
                 "Close an app first. Selkie shows up to ${MAX + 1} at a time."
             else -> null
