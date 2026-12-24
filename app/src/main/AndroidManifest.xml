@@ -149,6 +149,14 @@
             android:excludeFromRecents="true"
             android:theme="@android:style/Theme.NoDisplay" />
 
+        <!-- A Linux program asked for a fingerprint (VerifyActivity): Android's own prompt, with no window of its own. -->
+        <activity
+            android:name=".VerifyActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- A container asked for the camera (CameraAskActivity): Selkie's own screen, started by the service. -->
         <activity
             android:name=".CameraAskActivity"

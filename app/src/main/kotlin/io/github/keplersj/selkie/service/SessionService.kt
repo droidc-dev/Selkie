@@ -1292,6 +1292,16 @@ class SessionService : Service() {
             "sensors-wanted" -> if (allows(container, Bridge.Sensors)) SensorsWanted.parse(m.body).let { w ->
                 scope.launch(Dispatchers.Main) { sensorWatcher?.want(container, w) }
             }
+            // fprintd's stand-in: a Linux program asks for a fingerprint. Android's own prompt answers,
+            // for a container connected to Android; anything that stops it being shown is a no.
+            "verify-user" -> io.github.keplersj.selkie.link.GuestVerify.parse(m.body)?.let { id ->
+                val answer = { ok: Boolean -> linkOf(container)?.send(io.github.keplersj.selkie.link.GuestVerify.answerLine(id, ok)); Unit }
+                val shown = allows(container, Bridge.DeviceControls) &&
+                    io.github.keplersj.selkie.link.GuestVerify.begin(id, android.os.SystemClock.elapsedRealtime(), answer) &&
+                    (runCatching { startActivity(io.github.keplersj.selkie.link.GuestVerify.intent(this, id, container)) }.isSuccess ||
+                        run { io.github.keplersj.selkie.link.GuestVerify.finish(id, false); true })
+                if (!shown) answer(false)
+            }
             // The Wallpaper portal: a Linux app's "Set as wallpaper", for a container connected to Android.
             "set-wallpaper" -> if (allows(container, Bridge.DeviceControls))
                 io.github.keplersj.selkie.link.GuestWallpaper.parse(m.body)?.let { r ->
