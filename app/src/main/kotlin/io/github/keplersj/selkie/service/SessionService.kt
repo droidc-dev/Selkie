@@ -886,7 +886,41 @@ class SessionService : Service() {
     @Volatile private var media: GuestMedia? = null
     @Volatile private var mediaBridge: MediaBridge? = null
     /** The guest's notifications in Android's shade (and so on a paired watch). */
-    internal val guestVisibility = GuestVisibility { getSystemService(PowerManager::class.java)?.isInteractive == true }
+    internal val guestVisibility = GuestVisibility(onChange = { desktopShownChanged() }) {
+        getSystemService(PowerManager::class.java)?.isInteractive == true
+    }
+    /** The desktop's process is stopped (DesktopPause). */
+    @Volatile private var desktopPaused = false
+    private var pauseJob: Job? = null
+
+    /** Pauses the desktop a moment after its screen goes, and continues it as soon as one is back. */
+    private fun desktopShownChanged() {
+        val container = _state.value.desktopContainer
+        val shown = container != null && guestVisibility.isShown(container)
+        pauseJob?.cancel()
+        pauseJob = null
+        if (shown || !DesktopPause.enabled(prefs)) { resumeDesktop(); return }
+        pauseJob = scope.launch {
+            delay(DesktopPause.DELAY_MS)
+            val c = _state.value.desktopContainer ?: return@launch
+            val busy = screen != null || screenWanted || cameraSending || mic != null
+            if (!DesktopPause.shouldPause(DesktopPause.enabled(prefs), desktop?.isAlive == true, guestVisibility.isShown(c), busy)) return@launch
+            val pid = desktop?.let(DesktopPause::pidOf) ?: return@launch
+            desktopPaused = true
+            android.os.Process.sendSignal(pid, DesktopPause.SIGSTOP)
+            android.util.Log.i(TAG, "desktop paused while off screen")
+        }
+    }
+
+    /** Continues a paused desktop. Always before it is stopped: a stopped process ignores "quit" until continued. */
+    private fun resumeDesktop() {
+        pauseJob?.cancel()
+        pauseJob = null
+        if (!desktopPaused) return
+        desktopPaused = false
+        desktop?.let(DesktopPause::pidOf)?.let { android.os.Process.sendSignal(it, DesktopPause.SIGCONT) }
+        android.util.Log.i(TAG, "desktop continued")
+    }
     private val guestNotifier by lazy { GuestNotifier(this, guestVisibility::isVisible) }
     private var batteryWatcher: BatteryWatcher? = null
     private var powerSaveWatcher: PowerSaveWatcher? = null
@@ -1194,6 +1228,7 @@ class SessionService : Service() {
 
     /** Stops the session (proot `--kill-on-exit` takes the guest processes with it) and the compositor. */
     fun stopDesktop() {
+        resumeDesktop()
         // Selkie stopping the first app stops the ones beside it: they share its container's services.
         besideRuns.keys.toList().forEach(::closeBeside)
         val p = desktop
@@ -1424,6 +1459,7 @@ class SessionService : Service() {
     }
 
     private fun stopAudio() {
+        resumeDesktop()
         audio?.stop()
         audio = null
         mic?.stop()

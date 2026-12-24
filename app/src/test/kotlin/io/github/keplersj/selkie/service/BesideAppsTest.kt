@@ -59,4 +59,12 @@ class BesideAppsTest {
         assertEquals("Camera in use", ForegroundUse.text(false, true))
         assertEquals(null, ForegroundUse.text(false, false))
     }
+
+    @Test fun the_desktop_pauses_only_off_screen_and_never_mid_call() {
+        assertEquals(true, DesktopPause.shouldPause(enabled = true, running = true, shown = false, busy = false))
+        assertEquals(false, DesktopPause.shouldPause(enabled = false, running = true, shown = false, busy = false))
+        assertEquals(false, DesktopPause.shouldPause(enabled = true, running = false, shown = false, busy = false))
+        assertEquals(false, DesktopPause.shouldPause(enabled = true, running = true, shown = true, busy = false))
+        assertEquals(false, DesktopPause.shouldPause(enabled = true, running = true, shown = false, busy = true))
+    }
 }

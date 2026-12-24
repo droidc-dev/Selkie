@@ -112,6 +112,8 @@ fun SettingsContent(
     /** Whether a root request must be confirmed with the screen lock; null where the phone has none. */
     rootConfirm: Boolean? = null,
     onRootConfirm: (Boolean) -> Unit = {},
+    pauseDesktop: Boolean = false,
+    onPauseDesktop: (Boolean) -> Unit = {},
 ) {
     val cs = MaterialTheme.colorScheme
     Column(
@@ -166,6 +168,11 @@ fun SettingsContent(
                     supporting = if (suFound) "Turn root mode on for a container in its Settings tab"
                         else "Root mode needs Magisk, KernelSU or APatch",
                     leading = { Icon(SelkieIcons.Root, contentDescription = null) })
+                GroupItem("Pause the desktop when you leave",
+                    supporting = "Experimental. The desktop is frozen while Selkie is off the screen, so Android has " +
+                        "less reason to close it. Terminals keep running; music from a Linux app stops.",
+                    leading = { Icon(SelkieIcons.Device, contentDescription = null) },
+                    trailing = { androidx.compose.material3.Switch(checked = pauseDesktop, onCheckedChange = onPauseDesktop) })
                 if (rootConfirm != null) GroupItem("Confirm root with your screen lock",
                     supporting = "Fingerprint, face or PIN before a container's command runs as root",
                     leading = { Icon(SelkieIcons.Root, contentDescription = null) },
@@ -290,9 +297,12 @@ fun SettingsScreen(rail: Boolean, phantom: PhantomProcessCheck.State, suFound: B
         onDismiss = { choosingTile = false })
     val canConfirm = remember { io.github.keplersj.selkie.service.RootConfirm.available(ctx) }
     var rootConfirm by remember { mutableStateOf(io.github.keplersj.selkie.service.RootConfirm.enabled(prefs)) }
+    var pauseDesktop by remember { mutableStateOf(io.github.keplersj.selkie.service.DesktopPause.enabled(prefs)) }
     SettingsContent(rail, phantom, notificationsOn, used, free, suFound, BuildConfig.DEBUG, BuildConfig.VERSION_NAME,
         rootConfirm = rootConfirm.takeIf { canConfirm },
         onRootConfirm = { io.github.keplersj.selkie.service.RootConfirm.set(prefs, it); rootConfirm = it },
+        pauseDesktop = pauseDesktop,
+        onPauseDesktop = { io.github.keplersj.selkie.service.DesktopPause.set(prefs, it); pauseDesktop = it },
         tileContainer = tileContainer.takeIf { containers.isNotEmpty() }, onTile = { choosingTile = true },
         integration = integration, onIntegrations = onIntegrations, onTransfer = onTransfer, toBringBack = toBringBack,
         onPhantomHelp = onPhantomHelp,
