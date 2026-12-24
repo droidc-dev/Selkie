@@ -63,7 +63,7 @@ fun ShareContent(
                     SelkieCard(Modifier.fillMaxWidth(), tone = CardTone.Outlined) {
                         Text("No container can take this yet", style = MaterialTheme.typography.titleMedium)
                         MutedText("Sharing into Linux needs Selkie connected to Android: Settings, Android integration. " +
-                            "A root-mode container can't take shared files.")
+                            "A root-mode container also needs its home folder set up, which happens the first time it runs.")
                         FilledTonalButton(onClick = onOpenSelkie, modifier = Modifier.padding(top = 12.dp)) { Text("Open Selkie") }
                     }
                 }

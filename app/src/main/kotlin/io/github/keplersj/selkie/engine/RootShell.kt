@@ -66,6 +66,9 @@ object RootShell {
      * Empties [dirs] as root, keeping the directories: what a root-mode container wrote under Selkie's
      * own `/run` and `/tmp` belongs to root, and the app can't remove it.
      */
+    /** Runs [script] as root. */
+    fun script(su: String, script: String): List<String> = listOf(su, "-c", script)
+
     fun clear(su: String, dirs: List<File>): List<String> =
         listOf(su, "-c", dirs.joinToString("; ") { "find ${quote(it.path)} -mindepth 1 -delete" })
 

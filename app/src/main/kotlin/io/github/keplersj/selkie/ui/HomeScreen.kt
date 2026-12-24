@@ -728,11 +728,15 @@ private fun Settings(state: ServiceState, a: DetailActions) {
             trailing = { androidx.compose.material3.Switch(checked = a.androidApps && !state.rootMode,
                 onCheckedChange = a.onAndroidApps, enabled = !state.rootMode) })
         GroupItem("Start with the phone",
-            supporting = if (state.rootMode) "Not in root mode"
-                else "After the phone starts and is unlocked, a terminal opens in the background so this container's services run",
+            supporting = when {
+                state.rootMode && !state.rootSession -> "Not in root mode"
+                state.rootMode -> "After the phone starts and is unlocked, a terminal opens in the background so this " +
+                    "container's services run. Your root manager has to allow Selkie without asking."
+                else -> "After the phone starts and is unlocked, a terminal opens in the background so this container's services run"
+            },
             leading = { Icon(SelkieIcons.Device, contentDescription = null) },
-            trailing = { androidx.compose.material3.Switch(checked = a.startAtBoot && !state.rootMode,
-                onCheckedChange = a.onStartAtBoot, enabled = !state.rootMode) })
+            trailing = { androidx.compose.material3.Switch(checked = a.startAtBoot && (!state.rootMode || state.rootSession),
+                onCheckedChange = a.onStartAtBoot, enabled = !state.rootMode || state.rootSession) })
     }
     if (state.suFound || state.rootMode) {
         SectionTitle("Administrator (root)")

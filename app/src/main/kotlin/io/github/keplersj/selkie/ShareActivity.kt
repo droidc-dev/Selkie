@@ -66,8 +66,12 @@ class ShareActivity : ComponentActivity() {
                     val root = remember { engineEnvFrom(this, dns = emptyList()).droidcRoot }
                     val targets = if (service == null || state == null || !state.trustLoaded) null
                     else state.containers.map { it.name }
-                        .filter { service.allows(it, Bridge.Files) && !rootModeEnabled(this, it) }
-                        .mapNotNull { name -> HomeFiles.top(HomeFiles.homeDir(root, name))?.let { ShareTarget(name, folder) } }
+                        .filter { service.allows(it, Bridge.Files) }
+                        // A root-mode container's home isn't Selkie's to read: root copies into it.
+                        .mapNotNull { name ->
+                            if (rootModeEnabled(this, name)) ShareTarget(name, folder).takeIf { rootSu != null }
+                            else HomeFiles.top(HomeFiles.homeDir(root, name))?.let { ShareTarget(name, folder) }
+                        }
                     // One shared file that is a Selkie backup: offer to restore it, as its sender meant.
                     val backup by androidx.compose.runtime.produceState<io.github.keplersj.selkie.transfer.ContainerBackup.Note?>(null) {
                         value = items.singleOrNull()?.uri?.let { u ->
@@ -126,8 +130,12 @@ class ShareActivity : ComponentActivity() {
                         onSave = { t ->
                             busy = true
                             scope.launch {
-                                val top = HomeFiles.top(HomeFiles.homeDir(root, t.container))
-                                val saved = withContext(Dispatchers.IO) { items.count { top != null && save(top, t.folder, it) } }
+                                val su = rootSu.takeIf { rootModeEnabled(this@ShareActivity, t.container) }
+                                val top = if (su != null) null else HomeFiles.top(HomeFiles.homeDir(root, t.container))
+                                val saved = withContext(Dispatchers.IO) {
+                                    if (su != null) saveAsRoot(su, HomeFiles.homeDir(root, t.container), t.folder, items)
+                                    else items.count { top != null && save(top, t.folder, it) }
+                                }
                                 busy = false
                                 result = ShareIn.result(saved, items.size - saved, ShareIn.count(items.map { it.mime }), t.container, t.folder)
                             }
@@ -139,6 +147,37 @@ class ShareActivity : ComponentActivity() {
                         onDone = { finish() })
                 }
             }
+        }
+    }
+
+    private val rootSu: String? by lazy { io.github.keplersj.selkie.engine.RootShell.findSu() }
+
+    /**
+     * Root mode: the items are copied to Selkie's cache, then by root into the container's home. Returns
+     * how many arrived.
+     */
+    private fun saveAsRoot(su: String, homeDir: File, folder: String, items: List<Item>): Int {
+        val stage = File(cacheDir, "share-in/${java.util.UUID.randomUUID()}")
+        return try {
+            if (!stage.mkdirs()) return 0
+            val staged = items.mapIndexedNotNull { i, item ->
+                runCatching {
+                    val input = item.uri?.let { contentResolver.openInputStream(it) } ?: item.text?.byteInputStream() ?: return@runCatching null
+                    val f = File(stage, "$i")
+                    input.use { src -> f.outputStream().use { src.copyTo(it) } }
+                    f to item.name
+                }.getOrNull()
+            }
+            val script = ShareIn.rootScript(homeDir, folder, staged) ?: return 0
+            val p = ProcessBuilder(io.github.keplersj.selkie.engine.RootShell.script(su, script)).redirectErrorStream(true).start()
+            val out = p.inputStream.bufferedReader().readLines()
+            p.waitFor()
+            out.count { it == "saved" }
+        } catch (_: Exception) {
+            0
+        } finally {
+            stage.listFiles()?.forEach { it.delete() }
+            stage.delete()
         }
     }
 

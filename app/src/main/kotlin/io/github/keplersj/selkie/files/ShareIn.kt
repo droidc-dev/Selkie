@@ -42,6 +42,51 @@ object ShareIn {
         else -> "Saved $saved to $container's $folder. $failed couldn't be copied."
     }
 
+    /** The name [wanted] becomes ([HomeFiles.freeName]'s cleaning), split where a number would go; null if unusable. */
+    fun nameParts(wanted: String): Pair<String, String>? {
+        val clean = wanted.ifBlank { "shared" }.replace('/', '_').replace("\u0000", "").trim().trimStart('.').take(200)
+        if (!HomeFiles.isShown(clean)) return null
+        val dot = clean.lastIndexOf('.').takeIf { it > 0 } ?: return clean to ""
+        return clean.substring(0, dot) to clean.substring(dot)
+    }
+
+    /**
+     * Root mode's [save]: a shell script, for root, that copies each of [files] (a file of Selkie's and
+     * the name to give it) into [folder] of the one person's home under [homeDir], owned like that home.
+     * The container's files belong to its own users, so Selkie can't write them itself. Prints `saved`
+     * for each file it copied. Nothing is followed through a link, and nothing is replaced.
+     */
+    fun rootScript(homeDir: File, folder: String, files: List<Pair<File, String>>): String? {
+        if (!HomeFiles.isShown(folder)) return null
+        val q = io.github.keplersj.selkie.engine.RootShell::quote
+        val copies = files.mapNotNull { (src, name) -> nameParts(name)?.let { (stem, ext) -> "put ${q(src.path)} ${q(stem)} ${q(ext)}" } }
+        return """
+            |home=${q(homeDir.path)}
+            |top=; n=0
+            |for d in "${'$'}home"/*; do
+            |  [ -d "${'$'}d" ] && [ ! -L "${'$'}d" ] || continue
+            |  case "${'$'}{d##*/}" in .*) continue;; esac
+            |  top=${'$'}d; n=${'$'}((n+1))
+            |done
+            |[ "${'$'}n" = 1 ] || exit 3
+            |own=${'$'}(stat -c %u:%g "${'$'}top") || exit 3
+            |dir="${'$'}top"/${q(folder)}
+            |[ -L "${'$'}dir" ] && exit 4
+            |if [ ! -e "${'$'}dir" ]; then mkdir "${'$'}dir" && chown "${'$'}own" "${'$'}dir" || exit 4; fi
+            |[ -d "${'$'}dir" ] || exit 4
+            |put() {
+            |  t="${'$'}dir/${'$'}2${'$'}3"; i=1
+            |  while [ -e "${'$'}t" ] || [ -L "${'$'}t" ]; do
+            |    [ "${'$'}i" -gt 999 ] && return 1
+            |    t="${'$'}dir/${'$'}2 (${'$'}i)${'$'}3"; i=${'$'}((i+1))
+            |  done
+            |  (set -C; cat "${'$'}1" > "${'$'}t") 2>/dev/null && chown "${'$'}own" "${'$'}t" && chmod 644 "${'$'}t" && echo saved
+            |}
+            |${copies.joinToString("\n")}
+            |exit 0
+        """.trimMargin()
+    }
+
     /**
      * Copies [input] into [folder] of the home folder [top] as [name], or the next free name, and returns
      * the file. Null when the folder is a link or can't be made, or the name can't be used.

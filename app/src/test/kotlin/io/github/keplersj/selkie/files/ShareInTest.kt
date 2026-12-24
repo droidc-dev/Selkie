@@ -58,4 +58,33 @@ class ShareInTest {
         assertEquals("cat (1).jpg", ShareIn.save(top, "Pictures", "cat.jpg", "x".byteInputStream())!!.name)
         assertEquals(0, private.list()!!.size)
     }
+
+    /** Root mode's copy, run by this machine's shell as whoever runs the tests. */
+    @Test fun theRootScriptCopiesWithoutReplacingOrFollowing() {
+        val home = tmp.newFolder("home")
+        val me = java.io.File(home, "me").apply { mkdir() }
+        java.io.File(home, ".hidden").mkdir()
+        val a = tmp.newFile("0").apply { writeText("one") }
+        val b = tmp.newFile("1").apply { writeText("two") }
+        fun run(script: String): Pair<Int, List<String>> {
+            val p = ProcessBuilder("sh", "-c", script).redirectErrorStream(true).start()
+            val out = p.inputStream.bufferedReader().readLines()
+            return p.waitFor() to out
+        }
+        val script = ShareIn.rootScript(home, "Downloads", listOf(a to "it's a note.txt", b to "it's a note.txt", a to "../up", b to ""))!!
+        assertEquals(0 to listOf("saved", "saved", "saved", "saved"), run(script))
+        val dir = java.io.File(me, "Downloads")
+        assertEquals(listOf("_up", "it's a note (1).txt", "it's a note.txt", "shared"), dir.list()!!.sorted())
+        assertEquals("one", java.io.File(dir, "it's a note.txt").readText())
+        assertEquals("two", java.io.File(dir, "it's a note (1).txt").readText())
+
+        // A link where the folder should be is refused, and so is a home with two people or none.
+        val elsewhere = tmp.newFolder("elsewhere")
+        java.nio.file.Files.createSymbolicLink(java.io.File(me, "Pictures").toPath(), elsewhere.toPath())
+        assertEquals(4, run(ShareIn.rootScript(home, "Pictures", listOf(a to "x.png"))!!).first)
+        assertEquals(emptyList<String>(), elsewhere.list()!!.toList())
+        java.io.File(home, "other").mkdir()
+        assertEquals(3, run(ShareIn.rootScript(home, "Downloads", listOf(a to "y"))!!).first)
+        assertEquals(null, ShareIn.rootScript(home, ".ssh", listOf(a to "y")))
+    }
 }

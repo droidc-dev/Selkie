@@ -649,14 +649,17 @@ class SessionService : Service() {
 
     /**
      * The phone started: one background terminal for each container chosen to start with it, which
-     * brings its services up. A container that is gone, has no image or is in root mode is skipped.
+     * brings its services up. A container that is gone or has no image is skipped, and so is one in root
+     * mode unless the engine runs whole sessions there (the root manager must already allow Selkie:
+     * nobody is there to answer its question).
      */
     private fun startChosenAtBoot() {
         val chosen = io.github.keplersj.selkie.platform.StartAtBoot.chosen(prefs)
         scope.launch {
             for (name in chosen) {
                 if (!EngineEnv.isValidContainerName(name) || terminals.values.any { it.container == name }) continue
-                if (newEnv(name).useRoot) continue
+                val env = newEnv(name)
+                if (env.rootMode && withContext(Dispatchers.IO) { rootLauncher(env, null) } == null) continue
                 runCatching { openSession(name) }
                     .onFailure { android.util.Log.w(TAG, "$name did not start with the phone", it) }
             }
