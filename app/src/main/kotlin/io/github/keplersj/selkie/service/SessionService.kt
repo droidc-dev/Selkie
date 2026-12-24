@@ -68,6 +68,7 @@ import io.github.keplersj.selkie.link.BatteryWatcher
 import io.github.keplersj.selkie.link.FilePicker
 import io.github.keplersj.selkie.link.DoNotDisturbWatcher
 import io.github.keplersj.selkie.link.LockStateWatcher
+import io.github.keplersj.selkie.link.MemoryWatcher
 import io.github.keplersj.selkie.link.PowerSaveWatcher
 import io.github.keplersj.selkie.link.GuestLink
 import io.github.keplersj.selkie.link.GuestLinkMessage
@@ -1167,6 +1168,7 @@ class SessionService : Service() {
     private val guestNotifier by lazy { GuestNotifier(this, guestVisibility::isVisible) }
     private var batteryWatcher: BatteryWatcher? = null
     private var powerSaveWatcher: PowerSaveWatcher? = null
+    private var memoryWatcher: MemoryWatcher? = null
     private var lockStateWatcher: LockStateWatcher? = null
     private var doNotDisturbWatcher: DoNotDisturbWatcher? = null
     /** Hands the guest the USB devices Android granted (fastboot, adb). */
@@ -1538,6 +1540,8 @@ class SessionService : Service() {
                 batteryWatcher = BatteryWatcher(this@SessionService) { line -> sendToLinks(Bridge.Power, line) }.apply { start() }
             if (powerSaveWatcher == null)
                 powerSaveWatcher = PowerSaveWatcher(this@SessionService) { line -> sendToLinks(Bridge.Power, line) }.apply { start() }
+            if (memoryWatcher == null)
+                memoryWatcher = MemoryWatcher(this@SessionService) { line -> sendToLinks(Bridge.Power, line) }.apply { start() }
             if (lockStateWatcher == null)
                 lockStateWatcher = LockStateWatcher(this@SessionService) { line -> sendToLinks(Bridge.DeviceState, line) }.apply { start() }
             if (doNotDisturbWatcher == null)
@@ -1670,6 +1674,7 @@ class SessionService : Service() {
                 null -> {}
             }
             // The Wallpaper portal: a Linux app's "Set as wallpaper", for a container connected to Android.
+            "print" -> io.github.keplersj.selkie.link.GuestPrint.parse(m.body)?.let { r -> printFor(container, env, r) }
             "set-wallpaper" -> if (allows(container, Bridge.DeviceControls))
                 io.github.keplersj.selkie.link.GuestWallpaper.parse(m.body)?.let { r ->
                     scope.launch(Dispatchers.IO) {
@@ -1732,6 +1737,27 @@ class SessionService : Service() {
      * Sends [line] to the link of every container that [bridge] is open for: Android's look and battery
      * are the same for all of them, but only trusted images are told.
      */
+    /** Opens Android's print screen for a Linux app, or says why not: the app itself was only told that it's on its way. */
+    private fun printFor(container: String, env: EngineEnv, r: io.github.keplersj.selkie.link.GuestPrint.Request) {
+        val allowed = allows(container, Bridge.Printing)
+        scope.launch {
+            val file = if (allowed) withContext(Dispatchers.IO) {
+                io.github.keplersj.selkie.link.GuestPrint.take(this@SessionService, env.guestRun, r)
+            } else null
+            val opened = file != null && runCatching {
+                overImmersive()
+                startActivity(io.github.keplersj.selkie.PrintActivity.intent(this@SessionService, file,
+                    io.github.keplersj.selkie.link.GuestPrint.jobTitle(r, container)))
+            }.isSuccess
+            if (!opened) {
+                file?.delete()
+                android.widget.Toast.makeText(this@SessionService,
+                    if (allowed) "Couldn't print from $container" else "$container isn't allowed to print through Android",
+                    android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     private fun sendToLinks(bridge: Bridge, line: String) {
         val links = synchronized(services) { services.values.filter { it.link != null && allows(it.container, bridge) }.mapNotNull { it.link } }
         links.forEach { it.send(line) }
@@ -2519,6 +2545,8 @@ class SessionService : Service() {
                 androidStateWatcher?.stop(); androidStateWatcher = null
                 batteryWatcher?.stop(); batteryWatcher = null
                 powerSaveWatcher?.stop(); powerSaveWatcher = null
+                memoryWatcher?.stop(); memoryWatcher = null
+                io.github.keplersj.selkie.link.GuestPrint.clear(this@SessionService)
                 lockStateWatcher?.stop(); lockStateWatcher = null
                 doNotDisturbWatcher?.stop(); doNotDisturbWatcher = null
                 networkWatcher?.stop(); networkWatcher = null

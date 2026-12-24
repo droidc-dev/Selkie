@@ -60,6 +60,7 @@ internal object AccessText {
         Bridge.Clipboard -> "Clipboard" to "Copy and paste between Android and Linux apps"
         Bridge.Links -> "Links open in Android" to "Web and mail links from Linux apps"
         Bridge.Files -> "Android's file picker, Share and Open with" to "Files you pick go in as copies"
+        Bridge.Printing -> "Printing" to "Android's print screen opens when a Linux app prints"
         Bridge.Passwords -> "Saved passwords and fingerprint" to "Kept encrypted by Selkie; Android asks before they are read"
         Bridge.ScreenShare -> "Screen sharing" to "Android asks every time"
         Bridge.DeviceControls -> "Volume, vibration and brightness" to "For programs that set them"

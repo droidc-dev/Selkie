@@ -178,6 +178,16 @@
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
+        <!-- A Linux app printed something (PrintActivity): Android's print screen, with no window of its own. It stays
+             through a turn or fold, since the print screen goes with it. -->
+        <activity
+            android:name=".PrintActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode|keyboard|keyboardHidden|navigation|locale|layoutDirection|fontScale"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- A Linux program asked for a fingerprint (VerifyActivity): Android's own prompt, with no window of its own. -->
         <activity
             android:name=".VerifyActivity"

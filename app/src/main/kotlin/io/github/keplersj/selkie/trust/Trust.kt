@@ -53,6 +53,8 @@ enum class Bridge(val needs: TrustLevel) {
     Links(TrustLevel.Connected),
     /** Android's document picker for a Linux app's open and save dialogs. */
     Files(TrustLevel.Connected),
+    /** Android's print screen for a Linux app's Print. */
+    Printing(TrustLevel.Connected),
     /** Passwords Linux apps save, kept encrypted by Selkie, and Android's fingerprint prompt. */
     Passwords(TrustLevel.Connected),
     /** The screen, shared with a Linux app. Android asks every time. */
