@@ -69,6 +69,10 @@ internal fun systemRestoreWarning(backupImage: String, installedImage: String?):
     "Also restore system changes (/var). " + if (installedImage == backupImage) "They replace what this container has there."
     else "This backup is from ${imageTitle(backupImage)}, not this container's image, so the container may stop working."
 
+/** Selkie can't tell when this is about to happen, so the card always shows where there is something to lose. */
+internal const val REPLACED_NOTE = "Moving to a differently signed build of Selkie means uninstalling this one, and " +
+    "Android then deletes every container. Uninstalling Selkie does the same. Back them up first."
+
 internal fun backupAllTitle(rows: List<BackupRow>): String = "Back up all ${rows.count { it.enabled }}"
 
 /** Where they go, and which containers are left out and why they would be. */
@@ -166,6 +170,10 @@ fun TransferContent(
                     leading = { Icon(SelkieIcons.Rollback, contentDescription = null) },
                     trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
                     onClick = if (busy == null) onRestore else null)
+            }
+            if (backups.isNotEmpty()) SelkieCard(Modifier.fillMaxWidth(), tone = CardTone.Low) {
+                Text("Before Selkie is replaced", style = MaterialTheme.typography.titleMedium)
+                MutedText(REPLACED_NOTE)
             }
             Group {
                 GroupItem("Include system changes",
