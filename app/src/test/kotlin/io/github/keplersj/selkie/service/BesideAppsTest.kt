@@ -47,4 +47,16 @@ class BesideAppsTest {
             "root.confirm" to true, "boot.n" to "yes")
         assertEquals(listOf("default", "work"), io.github.keplersj.selkie.platform.StartAtBoot.chosen(all))
     }
+
+    @Test fun the_service_declares_capture_only_while_it_is_in_use() {
+        assertEquals(0, ForegroundUse.types(33, microphone = true, camera = true))
+        assertEquals(android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE, ForegroundUse.types(34, false, false))
+        assertEquals(android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
+            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE, ForegroundUse.types(35, true, false))
+        assertEquals(android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
+            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
+            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA, ForegroundUse.types(35, true, true))
+        assertEquals("Camera in use", ForegroundUse.text(false, true))
+        assertEquals(null, ForegroundUse.text(false, false))
+    }
 }

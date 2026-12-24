@@ -864,6 +864,8 @@ class SessionService : Service() {
     private var cameraOwner: String? = null
     /** Android's microphone for the desktop, only while the person allows it. */
     @Volatile private var mic: io.github.keplersj.selkie.audio.GuestMic? = null
+    /** Frames are going to the guest's camera now. */
+    @Volatile private var cameraSending = false
     /** Follows Android's look while any container's host-link runs. */
     private var appearanceWatcher: AppearanceWatcher? = null
     /** Fills each running container's `/run/android`; see [AndroidState]. */
@@ -1026,6 +1028,7 @@ class SessionService : Service() {
                             packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_ANY)) startCamera(b, env)
                         if (allows(env.container, Bridge.Sound) && AndroidState.Access.Microphone in stateAccess())
                             mic = io.github.keplersj.selkie.audio.GuestMic(b.audioIn(), env.audioLog).apply { start() }
+                            updateForeground(force = true)
                         if (allows(env.container, Bridge.MediaControls)) startMedia(b, env)
                     }
                 }
@@ -1390,6 +1393,7 @@ class SessionService : Service() {
         audio = null
         mic?.stop()
         mic = null
+        cameraSending = false
         camera?.stop()
         camera = null
         cameraOwner = null
@@ -1509,8 +1513,8 @@ class SessionService : Service() {
         when (action) {
             io.github.keplersj.selkie.camera.CameraGate.Action.Send ->
                 if (checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED)
-                    camera?.send(true)
-            io.github.keplersj.selkie.camera.CameraGate.Action.Stop -> camera?.send(false)
+                { camera?.send(true); cameraSending = camera != null; updateForeground(force = true) }
+            io.github.keplersj.selkie.camera.CameraGate.Action.Stop -> { camera?.send(false); cameraSending = false; updateForeground(force = true) }
             io.github.keplersj.selkie.camera.CameraGate.Action.Ask -> {
                 val owner = cameraOwner ?: return
                 val image = _state.value.containers.firstOrNull { it.name == owner }?.current?.imageRef
@@ -1535,7 +1539,7 @@ class SessionService : Service() {
 
     /** Taking the microphone back takes effect at once; giving it waits for the next desktop. */
     private fun stopMicIfRefused() {
-        if (AndroidState.Access.Microphone !in stateAccess()) { mic?.stop(); mic = null }
+        if (AndroidState.Access.Microphone !in stateAccess() && mic != null) { mic?.stop(); mic = null; updateForeground(force = true) }
     }
 
     /** Android's answer to a permission changed: running containers see it now. */
@@ -2014,10 +2018,24 @@ class SessionService : Service() {
         lastNotify = now
         if (op is Operation.Running) operationNotifications?.update(op)
         val n = buildNotification(op)
-        val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
-        ServiceCompat.startForeground(this, NOTIF_ID, n, type)
+        val type = ForegroundUse.types(Build.VERSION.SDK_INT, micInUse(), cameraInUse())
+        // Android refuses a capture type started from the background or without its permission:
+        // then the service stays up as before, and capture stops when Selkie leaves the screen.
+        try {
+            ServiceCompat.startForeground(this, NOTIF_ID, n, type)
+        } catch (e: Exception) {
+            if (type == ForegroundUse.types(Build.VERSION.SDK_INT, false, false)) throw e
+            android.util.Log.w(TAG, "capture not declared to Android: ${e.message}")
+            ServiceCompat.startForeground(this, NOTIF_ID, n, ForegroundUse.types(Build.VERSION.SDK_INT, false, false))
+        }
         foreground = true
     }
+
+    private fun micInUse(): Boolean = mic != null &&
+        checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    private fun cameraInUse(): Boolean = cameraSending &&
+        checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
     private fun buildNotification(op: Operation): Notification {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java)
@@ -2042,6 +2060,7 @@ class SessionService : Service() {
             listOfNotNull(
                 "Desktop running".takeIf { desktopActive() },
                 "$n terminal${if (n == 1) "" else "s"} running".takeIf { n > 0 },
+                ForegroundUse.text(micInUse(), cameraInUse()),
             ).joinToString(" · ").ifEmpty { "Container operation running" }
         }
         val content = cpuGroupNotificationText(text, cpuWarning)
