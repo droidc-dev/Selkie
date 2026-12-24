@@ -811,6 +811,12 @@ private fun Updates(state: ServiceState, a: DetailActions) {
                 supporting = "Get the newest version of this image. Your files are kept, and you can go back.",
                 leading = { Icon(SelkieIcons.Upgrade, contentDescription = null) },
                 trailing = { FilledTonalButton(onClick = a.onUpgrade, enabled = !busy) { Text("Update") } })
+            if (cur.insecure) GroupItem("Updates aren't checked",
+                supporting = "This image was installed without a signature check, so Selkie can't tell who made an update to it.",
+                leading = { Icon(SelkieIcons.Warn, contentDescription = null, tint = MaterialTheme.colorScheme.error) })
+            else GroupItem("Signed updates only",
+                supporting = "An update is checked against the same list. One that isn't signed as this version is, is refused.",
+                leading = { Icon(SelkieIcons.Shield, contentDescription = null) })
         }
         GroupItem("Change image",
             supporting = "Move this container to a different image and keep your files",

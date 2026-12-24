@@ -188,6 +188,8 @@ class SessionService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        // Whatever was running went with the last process, and so did answers given for that time only.
+        StateAccess.endThisTime(prefs)
         io.github.keplersj.selkie.platform.NotificationRelay.onChange = { androidStateWatcher?.extraChanged() }
         io.github.keplersj.selkie.platform.AppShortcuts.migrateBranding(this)
         ensureChannel()
@@ -450,7 +452,16 @@ class SessionService : Service() {
         }
     }
 
-    fun upgrade() = start(OpKind.UPGRADE, _state.value.status?.current?.imageRef, false) { it.upgrade() }
+    /** An image installed without a check is updated without one too, and the progress screen says so. */
+    fun upgrade() = start(OpKind.UPGRADE, _state.value.status?.current?.imageRef,
+        uncheckedUpdate()) { it.upgrade() }
+
+    /** As the engine decides it: an image nobody on its list covers. One it covers by now is checked after all. */
+    private fun uncheckedUpdate(): Boolean {
+        val cur = _state.value.status?.current?.takeIf { it.insecure } ?: return false
+        val p = io.github.keplersj.selkie.trust.Publishers
+        return p.publisherOf(p.read(io.github.keplersj.selkie.engine.engineEnvFrom(this, dns = emptyList()).droidcRoot), cur.imageRef) == null
+    }
     fun rollback() = start(OpKind.ROLLBACK, null, false) { it.rollback() }
     fun fixOwnership() = start(OpKind.FIX_OWNERSHIP, null, false) { it.fixOwnership(undo = false) }
 
@@ -506,7 +517,7 @@ class SessionService : Service() {
         if (_state.value.container != f.container) showContainer(f.container)
         when (f.kind) {
             OpKind.SWITCH -> switchTo(f.ref ?: return, insecure)
-            OpKind.UPGRADE -> start(OpKind.UPGRADE, f.ref, false) { it.upgrade() }
+            OpKind.UPGRADE -> upgrade()
             OpKind.ROLLBACK -> rollback()
             OpKind.FIX_OWNERSHIP -> fixOwnership()
             OpKind.UNDO_OWNERSHIP -> setRootMode(false)
@@ -1757,8 +1768,9 @@ class SessionService : Service() {
      * Turns one on or off: for every container of the group, or for [container] alone when it is sealed
      * off. Android's own permission is asked for by the screen.
      */
-    fun setStateAccess(a: AndroidState.Access, on: Boolean, container: String? = null) {
+    fun setStateAccess(a: AndroidState.Access, on: Boolean, container: String? = null, thisTime: Boolean = false) {
         StateAccess.choose(prefs, a, on, sealedName(container))
+        if (on && thisTime) StateAccess.thisTime(prefs, a, sealedName(container)) else StateAccess.forGood(prefs, a, sealedName(container))
         applyStateAccess()
         androidStateWatcher?.accessChanged()
         stopMicIfRefused()
@@ -1787,7 +1799,7 @@ class SessionService : Service() {
                 val image = _state.value.containers.firstOrNull { it.name == owner }?.current?.imageRef
                     ?.let { io.github.keplersj.selkie.ui.imageTitle(it) }
                 // From the background Android refuses the screen; the camera then stays off, as if nobody answered.
-                runCatching { startActivity(io.github.keplersj.selkie.CameraAskActivity.intent(this, owner, image)) }
+                runCatching { startActivity(io.github.keplersj.selkie.CameraAskActivity.intent(this, owner, image, sealed = sealedName(owner) != null)) }
                     .onFailure { synchronized(gate) { gate.answer(io.github.keplersj.selkie.camera.CameraChoice.Deny); gate.forget() } }
             }
             io.github.keplersj.selkie.camera.CameraGate.Action.Nothing -> {}
@@ -2221,6 +2233,8 @@ class SessionService : Service() {
         busy += starting.keys
         val idle = synchronized(services) { services.keys.filter { it !in busy }.map { services.remove(it)!! } }
         idle.forEach { stopServices(it, wait = false) }
+        // "Until everything stops" ends here.
+        if (busy.isEmpty() && StateAccess.endThisTime(prefs)) { applyStateAccess(); androidStateWatcher?.accessChanged() }
         stopLinkWatchersIfIdle()
         activateEngineIfIdle()
     }
@@ -2689,7 +2703,8 @@ class SessionService : Service() {
             listOfNotNull(
                 "Desktop running".takeIf { desktopActive() },
                 "$n terminal${if (n == 1) "" else "s"} running".takeIf { n > 0 },
-                ForegroundUse.text(micInUse(), cameraInUse(), screen != null),
+                ForegroundUse.text(micInUse(), cameraInUse(), screen != null)
+                    ?.let { use -> _state.value.desktopContainer?.let { "$use by $it" } ?: use },
             ).joinToString(" · ").ifEmpty { "Container operation running" }
         }
         val content = cpuGroupNotificationText(text, cpuWarning)

@@ -861,7 +861,7 @@ fun StateAccessPreview() = PreviewFrame {
     StateAccessContent(
         chosen = setOf(io.github.keplersj.selkie.link.AndroidState.Access.Location, io.github.keplersj.selkie.link.AndroidState.Access.PhoneStatus),
         granted = setOf(io.github.keplersj.selkie.link.AndroidState.Access.Location), lowered = false,
-        onChange = { _, _ -> }, onBack = noop)
+        onChange = { _, _, _ -> }, onBack = noop)
 }
 
 @PhonePreviews
@@ -897,6 +897,11 @@ fun SpecialAccessRootPreview() = PreviewFrame {
         eligible = listOf("default"), notified = "default", notificationAccess = true)
 }
 
+/** Canvas: Phone-Permission-Root, the camera's question. */
+@PhonePreviews
+@Composable
+fun CameraAskSealedPreview() = PreviewFrame { CameraAskScreen("default", "Bluefin LTS", onAnswer = {}, awake = true, sealed = true) }
+
 /** Canvas: Phone-AppPerms-Root. */
 @PhonePreviews
 @Composable
@@ -916,7 +921,7 @@ fun StateAccessRootPreview() = PreviewFrame {
     StateAccessContent(
         chosen = setOf(io.github.keplersj.selkie.link.AndroidState.Access.Location),
         granted = setOf(io.github.keplersj.selkie.link.AndroidState.Access.Location), lowered = false,
-        onChange = { _, _ -> }, onBack = noop, sealed = "default")
+        onChange = { _, _, _ -> }, onBack = noop, sealed = "default")
 }
 
 @PhonePreviews

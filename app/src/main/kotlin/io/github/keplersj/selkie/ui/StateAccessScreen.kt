@@ -66,7 +66,7 @@ internal object StateAccessText {
 
     fun detail(a: Access): String = when (a) {
         Access.Location -> "Every program in every container can read the phone's position while a container runs, " +
-            "including when Selkie is in the background."
+            "including while Selkie is off screen with something still running."
         Access.WifiDetails -> "A network's name often says where you are, so Android asks for precise location " +
             "before giving it. Linux gets the name of your network, and the names, strength and open or secured of " +
             "the networks Android last heard nearby. Selkie never scans itself, and joining one stays in Android."
@@ -116,7 +116,8 @@ fun StateAccessContent(
     granted: Set<Access>,
     /** Whether any image is unsigned, in which case no container sees these files at all. */
     lowered: Boolean,
-    onChange: (Access, Boolean) -> Unit,
+    /** The person's answer; the last argument is "until everything stops". */
+    onChange: (Access, Boolean, Boolean) -> Unit,
     onBack: () -> Unit,
     /** The sealed-off container these answers are for; null for the group's one answer. */
     sealed: String? = null,
@@ -140,7 +141,7 @@ fun StateAccessContent(
                         supporting = StateAccessText.status(a, on, a in granted),
                         leading = { Icon(SelkieIcons.Device, contentDescription = null) },
                         trailing = { Switch(checked = on, onCheckedChange = null) },
-                        onClick = { if (on) onChange(a, false) else asking = a },
+                        onClick = { if (on) onChange(a, false, false) else asking = a },
                         onClickLabel = if (on) "Turn off" else "Turn on")
                 }
             }
@@ -166,8 +167,15 @@ fun StateAccessContent(
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
-            confirmButton = { TextButton(onClick = { asking = null; onChange(a, true) }) { Text("Continue") } },
-            dismissButton = { TextButton(onClick = { asking = null }) { Text("Not now") } },
+            confirmButton = {
+                Column(horizontalAlignment = Alignment.End) {
+                    TextButton(onClick = { asking = null; onChange(a, true, false) }) { Text("Allow") }
+                    // Android gives the local network to all of Selkie, and the microphone waits for the next desktop.
+                    if (a != Access.LocalNetwork && a != Access.Microphone)
+                        TextButton(onClick = { asking = null; onChange(a, true, true) }) { Text("Only until everything stops") }
+                    TextButton(onClick = { asking = null; onChange(a, false, false) }) { Text("Don't allow") }
+                }
+            },
         )
     }
 }
@@ -194,8 +202,8 @@ fun StateAccessScreen(service: SessionService, lowered: Boolean, onBack: () -> U
         onPauseOrDispose {}
     }
     StateAccessContent(chosen, granted, lowered,
-        onChange = { a, on ->
-            service.setStateAccess(a, on, sealed)
+        onChange = { a, on, thisTime ->
+            service.setStateAccess(a, on, sealed, thisTime)
             chosen = service.chosenStateAccess(sealed)
             if (on && a !in granted) {
                 pending = a

@@ -67,6 +67,37 @@ object StateAccess {
         prefs.edit().putLong(whenKey(a, sealed), System.currentTimeMillis()).putStringSet(keyFor(sealed), next.map { it.key }.toSet()).apply()
     }
 
+    private const val KEY_THIS_TIME = "$KEY.this-time"
+
+    /** A new answer for good replaces one given for this time. */
+    fun forGood(prefs: SharedPreferences, a: Access, sealed: String?) {
+        val now = prefs.getStringSet(KEY_THIS_TIME, null).orEmpty()
+        prefs.edit().putStringSet(KEY_THIS_TIME, now - (a.key + "\n" + sealed.orEmpty())).apply()
+    }
+
+    /** Marks an answer as good only until everything has stopped; [endThisTime] then takes it back. */
+    fun thisTime(prefs: SharedPreferences, a: Access, sealed: String?) {
+        val now = prefs.getStringSet(KEY_THIS_TIME, null).orEmpty()
+        prefs.edit().putStringSet(KEY_THIS_TIME, now + (a.key + "\n" + sealed.orEmpty())).apply()
+    }
+
+    fun isThisTime(prefs: SharedPreferences, a: Access, sealed: String?): Boolean =
+        (a.key + "\n" + sealed.orEmpty()) in prefs.getStringSet(KEY_THIS_TIME, null).orEmpty()
+
+    /** Takes back every answer given for this time only, so it is asked again. True if there was one. */
+    fun endThisTime(prefs: SharedPreferences): Boolean {
+        val given = prefs.getStringSet(KEY_THIS_TIME, null).orEmpty()
+        if (given.isEmpty()) return false
+        val e = prefs.edit().remove(KEY_THIS_TIME)
+        for ((sealed, keys) in given.groupBy({ it.substringAfter('\n') }, { it.substringBefore('\n') })) {
+            val who = sealed.ifEmpty { null }
+            e.putStringSet(if (who == null) KEY else keyFor(who), chosen(prefs, who).map { it.key }.toSet() - keys.toSet())
+            for (a in decode(keys.toSet())) e.remove(whenKey(a, who))
+        }
+        e.apply()
+        return true
+    }
+
     private fun whenKey(a: Access, sealed: String?) = "$KEY.when.${a.key}" + sealed?.let { ".$it" }.orEmpty()
 
     /** When the person last answered for [a], or null if they were never asked. */

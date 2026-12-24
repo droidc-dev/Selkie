@@ -35,6 +35,9 @@ internal object CameraAskText {
     const val TITLE = "Let Selkie's containers use the camera?"
     fun body(container: String) = "$container asked. Without root mode containers can reach each other, so " +
         "everything in every container will be able to use it."
+    fun titleSealed(container: String) = "Let the container \"$container\" use the camera?"
+    fun bodySealed(container: String) = "Everything running in $container will be able to use it. It is sealed off in " +
+        "root mode, so other containers will not."
     fun whileRunning(container: String) = "While $container is running"
     fun foot(container: String) = "The camera turns off when the program lets go of it, and when $container's desktop " +
         "stops. It works only while Selkie is on screen; Android shows its camera indicator while it is on."
@@ -45,7 +48,9 @@ internal object CameraAskText {
  * tap meant for the app underneath can't land on one.
  */
 @Composable
-fun CameraAskScreen(container: String, image: String?, onAnswer: (CameraChoice) -> Unit, awake: Boolean = false) {
+fun CameraAskScreen(container: String, image: String?, onAnswer: (CameraChoice) -> Unit, awake: Boolean = false,
+                    /** Sealed off in root mode: the answer is this container's alone. */
+                    sealed: Boolean = false) {
     var ready by remember(container) { mutableStateOf(awake) }
     LaunchedEffect(container) { if (!ready) { delay(ROOT_BUTTONS_WAKE_MS); ready = true } }
     HideOverlays()
@@ -62,8 +67,8 @@ fun CameraAskScreen(container: String, image: String?, onAnswer: (CameraChoice) 
                 Icon(SelkieIcons.Camera, contentDescription = null, Modifier.size(32.dp))
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(CameraAskText.TITLE, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
-                MutedText(CameraAskText.body(container), style = MaterialTheme.typography.bodyLarge)
+                Text(if (sealed) CameraAskText.titleSealed(container) else CameraAskText.TITLE, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+                MutedText(if (sealed) CameraAskText.bodySealed(container) else CameraAskText.body(container), style = MaterialTheme.typography.bodyLarge)
             }
             Group {
                 DetailItem("Asked by", listOfNotNull(container, image).joinToString(" · "))

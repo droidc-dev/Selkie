@@ -129,11 +129,14 @@ object AndroidState {
         hdr: Boolean,
         densityDpi: Int,
         cutout: Boolean,
+        /** Android's "Screen timeout" in milliseconds, or null where it can't be read. */
+        timeoutMs: Int? = null,
         /** Whether Selkie's windows are in a screen recording; null where Android doesn't say (before 15). */
         recording: Boolean? = null,
     ): Map<String, String> = mapOf(
         "display/recording" to (recording?.let(::yesNo) ?: UNKNOWN),
         "display/brightness" to (brightness?.coerceIn(0, 255)?.toString() ?: UNKNOWN),
+        TIMEOUT to (timeoutMs?.takeIf { it > 0 }?.let { (it / 1000).toString() } ?: UNKNOWN),
         "display/rotation" to ((rotation.coerceIn(0, 3)) * 90).toString(),
         "display/refresh_rate" to if (refreshRate > 0f) decimal(refreshRate.toDouble(), 0) else UNKNOWN,
         "display/hdr" to yesNo(hdr),
@@ -419,6 +422,8 @@ object AndroidState {
     // ---------------- the three files a container may write ----------------
 
     const val BRIGHTNESS = "display/brightness"
+    /** Seconds before the screen turns off by itself. */
+    const val TIMEOUT = "display/timeout"
     const val VOLUME = "audio/volume"
     /** Holds 0; writing a number of milliseconds vibrates the phone that long. */
     const val VIBRATE = "haptics/vibrate"
@@ -432,6 +437,7 @@ object AndroidState {
     sealed interface Write {
         /** Android's brightness setting, 0 to 255. */
         data class Brightness(val level: Int) : Write
+        data class Timeout(val seconds: Int) : Write
         data class Volume(val percent: Int) : Write
         data class Vibrate(val ms: Int) : Write
         /** A `NotificationManager` interruption filter. */
@@ -446,7 +452,7 @@ object AndroidState {
      */
     fun writable(connected: Boolean, canWriteSettings: Boolean, canSetDnd: Boolean = false): Set<String> =
         if (!connected) emptySet()
-        else setOf(VOLUME, VIBRATE) + (if (canWriteSettings) setOf(BRIGHTNESS) else emptySet()) +
+        else setOf(VOLUME, VIBRATE) + (if (canWriteSettings) setOf(BRIGHTNESS, TIMEOUT) else emptySet()) +
             // Do Not Disturb waits for Android's "Do Not Disturb access".
             (if (canSetDnd) setOf(DND) else emptySet())
 
@@ -466,6 +472,7 @@ object AndroidState {
         val n = text.trim().takeIf { it.length in 1..5 && it.all(Char::isDigit) }?.toInt() ?: return null
         return when (name) {
             BRIGHTNESS -> Write.Brightness(n).takeIf { n in 0..255 }
+            TIMEOUT -> Write.Timeout(n).takeIf { n in 15..1800 }
             VOLUME -> Write.Volume(n).takeIf { n in 0..100 }
             VIBRATE -> Write.Vibrate(n).takeIf { n in 1..MAX_VIBRATE_MS }
             else -> null
@@ -486,7 +493,7 @@ object AndroidState {
         wifi/       signal (dBm); ssid, and nearby (strength 0-4, open or secured, name a line, tabs
                     between), need Wi-Fi network names allowed
         telephony/  operator, signal (0-4), call_state (idle, ringing, offhook): need phone status allowed
-        display/    brightness (0-255), rotation (degrees), refresh_rate (Hz), hdr, density (dpi), cutout,
+        display/    brightness (0-255), timeout (seconds until the screen turns off), rotation (degrees), refresh_rate (Hz), hdr, density (dpi), cutout,
                     recording (yes while the desktop is in a screen recording; Android 15 and later)
         audio/      volume (percent), output, ringer_mode
         haptics/    vibrate: write milliseconds (1-5000) to vibrate the phone
@@ -509,7 +516,7 @@ object AndroidState {
 
         Read-only, with three exceptions once Selkie is connected to Android: write 0-100 to
         audio/volume, milliseconds to haptics/vibrate and, with "Modify system settings" allowed
-        for Selkie, 0-255 to display/brightness. A file that is not writable yet says so:
+        for Selkie, 0-255 to display/brightness and 15-1800 to display/timeout. A file that is not writable yet says so:
         the write fails with "Permission denied".
     """.trimIndent() + "\n"
 

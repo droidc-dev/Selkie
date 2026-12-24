@@ -88,6 +88,8 @@ class AndroidStateTest {
     @Test fun display_values() {
         val d = AndroidState.display(brightness = 300, rotation = 1, refreshRate = 119.88f, hdr = true, densityDpi = 420, cutout = true)
         assertEquals("255", d["display/brightness"])
+        assertEquals("unknown", d["display/timeout"])
+        assertEquals("30", AndroidState.display(1, 0, 0f, false, 0, false, timeoutMs = 30_000)["display/timeout"])
         assertEquals("90", d["display/rotation"])
         assertEquals("120", d["display/refresh_rate"])
         assertEquals("yes", d["display/hdr"])
@@ -318,7 +320,7 @@ class AndroidStateTest {
     @Test fun only_connected_containers_get_writable_files() {
         assertEquals(emptySet<String>(), AndroidState.writable(connected = false, canWriteSettings = true))
         assertEquals(setOf("audio/volume", "haptics/vibrate"), AndroidState.writable(connected = true, canWriteSettings = false))
-        assertEquals(setOf("display/brightness", "audio/volume", "haptics/vibrate"),
+        assertEquals(setOf("display/brightness", "display/timeout", "audio/volume", "haptics/vibrate"),
             AndroidState.writable(connected = true, canWriteSettings = true))
     }
 
@@ -329,6 +331,10 @@ class AndroidStateTest {
         for (bad in listOf("", "loud", "-1", "4 0", "1e2", "40\n50", "999999"))
             assertEquals(bad, null, AndroidState.parseWrite("audio/volume", bad))
         assertEquals(null, AndroidState.parseWrite("display/brightness", "256"))
+        assertEquals(AndroidState.Write.Timeout(60), AndroidState.parseWrite("display/timeout", "60"))
+        // Neither a screen that goes off at once nor one that never does.
+        assertEquals(null, AndroidState.parseWrite("display/timeout", "0"))
+        assertEquals(null, AndroidState.parseWrite("display/timeout", "1801"))
         assertEquals(null, AndroidState.parseWrite("audio/volume", "101"))
         assertEquals(null, AndroidState.parseWrite("haptics/vibrate", "0"))
         assertEquals(null, AndroidState.parseWrite("haptics/vibrate", "5001"))

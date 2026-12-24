@@ -63,6 +63,9 @@ fun SpecialAccessContent(
     /** Android lets Selkie ring alarms on the second ("Alarms and reminders"). */
     exactAlarms: Boolean = true,
     onExactAlarms: () -> Unit = {},
+    /** Android leaves Selkie's battery use unrestricted. */
+    unrestricted: Boolean = false,
+    onBattery: () -> Unit = {},
 ) {
     var asking by remember { mutableStateOf(false) }
     var askingNotified by remember { mutableStateOf(false) }
@@ -79,7 +82,7 @@ fun SpecialAccessContent(
 
             SectionTitle("For every container", Modifier.padding(top = 8.dp))
             Group {
-                GroupItem("Screen brightness",
+                GroupItem("Screen brightness and timeout",
                     supporting = "Modify system settings · " + when {
                         !brightness -> "Off"
                         connected -> "Allowed"
@@ -104,6 +107,13 @@ fun SpecialAccessContent(
                     leading = { Icon(SelkieIcons.Device, contentDescription = null) },
                     trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
                     onClick = onExactAlarms)
+                GroupItem("Never stop in the background",
+                    supporting = "Battery use · " + (if (unrestricted) "Unrestricted" else "Optimised") +
+                        ". A long build or server keeps its full speed while Selkie is off screen" +
+                        (if (unrestricted) ", and uses more battery." else " once this is Unrestricted. It uses more battery."),
+                    leading = { Icon(SelkieIcons.Device, contentDescription = null) },
+                    trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
+                    onClick = onBattery)
                 GroupItem("Full-screen alarms and calls",
                     supporting = "Full-screen notifications · " + (if (fullScreen) "Allowed" else "Off") +
                         ". An urgent alarm or incoming call from a Linux app lights the screen, as Android's own do.",
@@ -158,12 +168,13 @@ fun SpecialAccessContent(
     )
     if (asking) AlertDialog(
         onDismissRequest = { asking = false },
-        title = { Text("Let Linux change the screen brightness?") },
+        title = { Text("Let Linux change the screen brightness and timeout?") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("A Linux program that writes /run/android/display/brightness will move the phone's real " +
-                    "backlight. Adaptive brightness turns off when one does.")
-                Text("Android calls this \"Modify system settings\". Selkie uses it for brightness only.",
+                    "backlight. Adaptive brightness turns off when one does. Writing seconds to display/timeout sets how " +
+                    "long the screen stays on when nobody touches it.")
+                Text("Android calls this \"Modify system settings\". Selkie uses it for these two only.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
@@ -216,7 +227,10 @@ fun SpecialAccessScreen(service: SessionService, connected: Boolean, onBack: () 
     var notified by remember(eligible) { mutableStateOf(service.notificationsChoice()) }
     var notificationAccess by remember { mutableStateOf(io.github.keplersj.selkie.platform.NotificationRelay.granted(ctx)) }
     var exactAlarms by remember { mutableStateOf(io.github.keplersj.selkie.platform.TimerAlarms.exact(ctx)) }
+    val power = remember { ctx.getSystemService(android.os.PowerManager::class.java) }
+    var unrestricted by remember { mutableStateOf(power.isIgnoringBatteryOptimizations(ctx.packageName)) }
     LifecycleResumeEffect(Unit) {
+        unrestricted = power.isIgnoringBatteryOptimizations(ctx.packageName)
         exactAlarms = io.github.keplersj.selkie.platform.TimerAlarms.exact(ctx)
         notificationAccess = io.github.keplersj.selkie.platform.NotificationRelay.granted(ctx)
         service.notificationAccessChanged()
@@ -230,7 +244,11 @@ fun SpecialAccessScreen(service: SessionService, connected: Boolean, onBack: () 
     }
     SpecialAccessContent(brightness, files, connected, dnd = dnd, fullScreen = fullScreen,
         eligible = eligible, notified = notified, notificationAccess = notificationAccess,
-        exactAlarms = exactAlarms,
+        exactAlarms = exactAlarms, unrestricted = unrestricted,
+        onBattery = {
+            // Android's list, where the person picks: asking for it outright takes a permission of its own.
+            runCatching { ctx.startActivity(android.content.Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+        },
         onExactAlarms = {
             runCatching {
                 ctx.startActivity(if (android.os.Build.VERSION.SDK_INT >= 31)

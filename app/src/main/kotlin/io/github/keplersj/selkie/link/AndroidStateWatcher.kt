@@ -102,6 +102,8 @@ class AndroidStateWatcher(
                         Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
                     Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, write.level)
                 }
+                is AndroidState.Write.Timeout -> if (Settings.System.canWrite(context))
+                    Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_OFF_TIMEOUT, write.seconds * 1000)
                 is AndroidState.Write.Volume -> context.getSystemService(AudioManager::class.java)?.let { am ->
                     am.setStreamVolume(AudioManager.STREAM_MUSIC,
                         AndroidState.volumeSteps(write.percent, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)), 0)
@@ -238,6 +240,8 @@ class AndroidStateWatcher(
         runCatching {
             context.contentResolver.registerContentObserver(
                 Settings.System.getUriFor(Settings.System.SCREEN_BRIGHTNESS), false, observer)
+            context.contentResolver.registerContentObserver(
+                Settings.System.getUriFor(Settings.System.SCREEN_OFF_TIMEOUT), false, observer)
             settings = observer
         }
         val heat = PowerManager.OnThermalStatusChangedListener { changed() }
@@ -604,6 +608,7 @@ class AndroidStateWatcher(
         val config = context.resources.configuration
         putAll(AndroidState.display(
             brightness = runCatching { Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS) }.getOrNull(),
+            timeoutMs = runCatching { Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_OFF_TIMEOUT) }.getOrNull(),
             rotation = display?.rotation ?: 0,
             refreshRate = display?.refreshRate ?: 0f,
             hdr = display?.isHdr == true,

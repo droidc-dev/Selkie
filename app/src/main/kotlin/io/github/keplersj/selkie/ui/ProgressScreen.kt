@@ -193,7 +193,8 @@ private fun StepItem(s: InstallStep, state: StepState, op: Operation.Running) {
     val cs = MaterialTheme.colorScheme
     val (headline, supporting) = when (s) {
         InstallStep.Signature -> when {
-            op.insecure -> "Signature not checked" to "You chose to install this image without a check"
+            op.insecure -> "Signature not checked" to if (op.kind == OpKind.UPGRADE) "This image was installed without a check, so its updates aren't checked either"
+            else "You chose to install this image without a check"
             state == StepState.Done -> "Signature verified" to "Signed by a publisher Selkie trusts"
             else -> s.title to "Before anything is downloaded"
         }
@@ -255,7 +256,8 @@ private fun Failed(
     var cleaning by remember { mutableStateOf(false) }
     var cleanResult by remember { mutableStateOf<String?>(null) }
     // Only for addresses the user typed: never offered for the images Selkie lists.
-    val offerInsecure = e.kind == ErrorKind.SIGNATURE && !op.insecure && op.ref != null && !Images.isKnown(op.ref)
+    // Nor for an update: one that fails its check is refused, and the container stays on what it has.
+    val offerInsecure = e.kind == ErrorKind.SIGNATURE && op.kind != OpKind.UPGRADE && !op.insecure && op.ref != null && !Images.isKnown(op.ref)
 
     val (reason, help) = when (e.kind) {
         ErrorKind.SIGNATURE -> signatureFailure(op.kind, op.container)

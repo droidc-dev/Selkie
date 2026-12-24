@@ -46,7 +46,8 @@ class CameraAskActivity : ComponentActivity() {
         setContent {
             SelkieTheme {
                 Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
-                    CameraAskScreen(container, image = intent.getStringExtra(EXTRA_IMAGE), onAnswer = ::answer)
+                    CameraAskScreen(container, image = intent.getStringExtra(EXTRA_IMAGE),
+                        sealed = intent.getBooleanExtra(EXTRA_SEALED, false), onAnswer = ::answer)
                 }
             }
         }
@@ -73,8 +74,10 @@ class CameraAskActivity : ComponentActivity() {
     companion object {
         const val EXTRA_CONTAINER = "container"
         const val EXTRA_IMAGE = "image"
-        fun intent(context: Context, container: String, image: String?): Intent =
+        const val EXTRA_SEALED = "sealed"
+        fun intent(context: Context, container: String, image: String?, sealed: Boolean = false): Intent =
             Intent(context, CameraAskActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra(EXTRA_CONTAINER, container).putExtra(EXTRA_IMAGE, image)
+                .putExtra(EXTRA_SEALED, sealed)
     }
 }
