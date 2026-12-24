@@ -870,6 +870,10 @@ class DesktopE2ETest {
         waitFor("the container's apps", 5 * 60_000L, 2000) { s.state.value.apps?.apps?.any { it.id == id } == true }
         val app = s.state.value.apps!!.apps.first { it.id == id }
         val container = s.state.value.container
+        // A home screen icon opens its app only while the container is connected to Android.
+        waitFor("trust", 60_000) { s.state.value.trustLoaded }
+        inst.runOnMainSync { s.setConnected(container, true) }
+        waitFor("$container connected", 30_000) { s.allows(container, io.github.keplersj.selkie.trust.Bridge.HomeScreen) }
         val dm = ctx.resources.displayMetrics
         log("display ${dm.widthPixels}x${dm.heightPixels} density=${dm.density}")
         ctx.startActivity(io.github.keplersj.selkie.platform.AppShortcuts.intent(ctx, container, app)

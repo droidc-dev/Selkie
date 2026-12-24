@@ -91,4 +91,10 @@ class RunningTextTest {
         assertEquals(false, usesGpu(null))
         assertEquals(true, usesGpu(listOf("sh", "-c", "test -S \$SELKIE_VENUS_SOCKET && exec gamescope")))
     }
+
+    @Test fun unpackingCountsFiles() {
+        assertEquals("12,345 files", filesSoFar("layer 3/68, 12345 files"))
+        assertEquals(null, filesSoFar("layer 3/68"))
+        assertEquals(null, filesSoFar(null))
+    }
 }

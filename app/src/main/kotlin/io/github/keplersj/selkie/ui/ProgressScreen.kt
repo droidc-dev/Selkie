@@ -228,6 +228,10 @@ internal fun CancelTaskDialog(op: Operation.Running, onDismiss: () -> Unit, onCo
     dismissButton = { TextButton(onClick = onDismiss) { Text("Keep going") } },
 )
 
+/** `12,345 files` from droidc's `layer 3/68, 12345 files`; null from an engine that doesn't count them. */
+internal fun filesSoFar(message: String?): String? =
+    message?.let { Regex(", (\\d{1,12}) files$").find(it) }?.let { String.format(Locale.US, "%,d files", it.groupValues[1].toLong()) }
+
 private enum class StepState { Done, Now, Later }
 
 @Composable
@@ -243,7 +247,8 @@ private fun StepItem(s: InstallStep, state: StepState, op: Operation.Running) {
         InstallStep.Download -> (if (state == StepState.Done) "Downloaded" else "Downloading layers") to
             "Resumes if the connection drops"
         InstallStep.Unpack -> (if (state == StepState.Done) "Unpacked" else s.title) to
-            (if (state == StepState.Now && op.unit != null && op.unit != "bytes") amount(op.current, op.total, op.unit) else null)
+            (if (state == StepState.Now && op.unit != null && op.unit != "bytes")
+                listOfNotNull(amount(op.current, op.total, op.unit), filesSoFar(op.message)).joinToString(" · ") else null)
         InstallStep.Activate -> s.title to "Keeps your files, then switches in one step"
     }
     GroupItem(

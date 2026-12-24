@@ -1585,7 +1585,9 @@ class SessionService : Service() {
         _keepAwake.value = null
         if (p != null) {
             p.destroy()
-            Thread { if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly() }.start()
+            endLater(_state.value.desktopContainer ?: _state.value.container) {
+                if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly()
+            }
         }
         stopInside()
         stopRootFile(desktopRootPid)
@@ -2432,6 +2434,9 @@ class SessionService : Service() {
     }
 
     private fun ensureServices(env: EngineEnv, prepare: () -> ProotCommandBuilder): ProotCommandBuilder {
+        // Off the lock: what this container ran last may still be ending, on the bus and in the /run that
+        // new services would take over. An app opened right then would talk to a dying bus.
+        awaitEnding(env.container)
         synchronized(services) {
             if (services[env.container]?.alive == true) return prepare()
         }
@@ -2651,6 +2656,24 @@ class SessionService : Service() {
      * Ends both processes; proot's `--kill-on-exit` takes the keeper's bus and user manager with it. With
      * [keepSpawner], the spawner goes on running, for the services that replace these.
      */
+    /** Threads ending what a container ran, each done within seconds. */
+    private val ending = java.util.concurrent.ConcurrentHashMap<Thread, String>()
+
+    private fun endLater(container: String, end: () -> Unit) {
+        val t = object : Thread("selkie-end-$container") {
+            override fun run() { try { end() } finally { ending.remove(this) } }
+        }
+        // Listed before it runs, so it can't finish before it is.
+        ending[t] = container
+        t.start()
+    }
+
+    private fun awaitEnding(container: String) {
+        val until = SystemClock.elapsedRealtime() + ENDING_MS
+        for (t in ending.filterValues { it == container }.keys)
+            t.join((until - SystemClock.elapsedRealtime()).coerceAtLeast(1))
+    }
+
     private fun stopServices(s: ContainerServices, wait: Boolean, keepSpawner: Boolean = false) {
         s.link?.stop()
         if (synchronized(services) { services[s.container] } == null) timerAlarms.unwatch(s.container)
@@ -2662,11 +2685,11 @@ class SessionService : Service() {
         // The keeper's `enter` is the container: ending it ends every command that joined it.
         s.rootKeeper?.let { (su, f) ->
             val kill = { runCatching { ProcessBuilder(RootShell.killFromFile(su, f)).start().waitFor() }; Unit }
-            if (wait) kill() else Thread(kill).start()
+            if (wait) kill() else endLater(s.container, kill)
         }
         procs.forEach { it.destroy() }
         val reap = { procs.forEach { if (!it.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) it.destroyForcibly() } }
-        if (wait) reap() else Thread(reap).start()
+        if (wait) reap() else endLater(s.container, reap)
     }
 
     fun dismissDesktopError() {
@@ -3154,6 +3177,8 @@ class SessionService : Service() {
         /** What a Linux app's file dialog is told while its container isn't connected. */
         private const val NOT_CONNECTED = "Selkie isn't connected to Android. Turn that on in Selkie's settings."
         private const val CPU_GROUP_REFRESH_MS = 5_000L
+        /** Longer than the three seconds a process gets to end by itself. */
+        private const val ENDING_MS = 5_000L
         /** The operations [OperationNotifications] shows as Live Updates. */
         private val LIVE_KINDS = setOf(OpKind.SWITCH, OpKind.UPGRADE, OpKind.ROLLBACK, OpKind.PULL)
         /** Bytes between two updates of a backup's progress. */
