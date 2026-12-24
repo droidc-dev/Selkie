@@ -136,6 +136,13 @@ data class GuestNotification(
             else -> null
         }
 
+        /**
+         * Whether a notification may take the screen as Android's own alarms and calls do: an alarm
+         * or an incoming call, and only when the app marked it urgent.
+         */
+        fun fullScreen(category: String?, priority: String): Boolean =
+            priority == "urgent" && (category?.substringBefore('.') == "alarm" || category == "call.incoming" || category == "x-gnome.call.incoming")
+
         /** Which of the three desktop channels a priority goes to. */
         fun channelFor(priority: String): String = when (priority) {
             "low" -> CHANNEL_LOW
@@ -201,6 +208,12 @@ class GuestNotifier(private val context: Context, private val isVisible: (String
     private fun allowed(): Boolean = Build.VERSION.SDK_INT < 33 ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
         PackageManager.PERMISSION_GRANTED
+
+    private fun isSilent(n: GuestNotification): Boolean =
+        n.priority == "low" || GuestNotification.splitScopedKey(n.key)?.first?.let(isVisible) == true
+
+    private fun canFullScreen(): Boolean = android.os.Build.VERSION.SDK_INT < 34 ||
+        context.getSystemService(NotificationManager::class.java)?.canUseFullScreenIntent() == true
 
     private fun serviceIntent(action: String, key: String, button: String? = null) =
         Intent(context, SessionService::class.java).setAction(action)
@@ -279,6 +292,8 @@ class GuestNotifier(private val context: Context, private val isVisible: (String
             b.setContentText(body).setStyle(NotificationCompat.BigTextStyle().bigText(body))
         }
         GuestNotification.androidCategory(n.category)?.let { b.setCategory(it) }
+        // Lights the screen for an urgent alarm or incoming call, where Android lets Selkie (Special access).
+        if (GuestNotification.fullScreen(n.category, n.priority) && !isSilent(n) && canFullScreen()) b.setFullScreenIntent(tap, true)
         b.setPriority(when (n.priority) {
             "low" -> NotificationCompat.PRIORITY_LOW
             "high", "urgent" -> NotificationCompat.PRIORITY_HIGH

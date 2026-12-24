@@ -136,4 +136,14 @@ class GuestNotificationTest {
         assertNull(GuestNotification.splitScopedKey("9:short:x"))
         assertNull(GuestNotification.splitScopedKey(""))
     }
+
+    @org.junit.Test fun only_an_urgent_alarm_or_incoming_call_takes_the_screen() {
+        org.junit.Assert.assertTrue(GuestNotification.fullScreen("alarm", "urgent"))
+        org.junit.Assert.assertTrue(GuestNotification.fullScreen("alarm.clock", "urgent"))
+        org.junit.Assert.assertTrue(GuestNotification.fullScreen("call.incoming", "urgent"))
+        org.junit.Assert.assertFalse(GuestNotification.fullScreen("call.ended", "urgent"))
+        org.junit.Assert.assertFalse(GuestNotification.fullScreen("alarm", "high"))
+        org.junit.Assert.assertFalse(GuestNotification.fullScreen("im.received", "urgent"))
+        org.junit.Assert.assertFalse(GuestNotification.fullScreen(null, "urgent"))
+    }
 }

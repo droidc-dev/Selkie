@@ -48,6 +48,9 @@ fun SpecialAccessContent(
     /** "Do Not Disturb access" is allowed for Selkie. */
     dnd: Boolean = false,
     onDnd: () -> Unit = {},
+    /** Android lets Selkie's notifications take the screen. */
+    fullScreen: Boolean = false,
+    onFullScreen: () -> Unit = {},
 ) {
     var asking by remember { mutableStateOf(false) }
     var askingDnd by remember { mutableStateOf(false) }
@@ -81,6 +84,12 @@ fun SpecialAccessContent(
                     leading = { Icon(SelkieIcons.Device, contentDescription = null) },
                     trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
                     onClick = { if (dnd) onDnd() else askingDnd = true })
+                GroupItem("Full-screen alarms and calls",
+                    supporting = "Full-screen notifications · " + (if (fullScreen) "Allowed" else "Off") +
+                        ". An urgent alarm or incoming call from a Linux app lights the screen, as Android's own do.",
+                    leading = { Icon(SelkieIcons.Device, contentDescription = null) },
+                    trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
+                    onClick = onFullScreen)
                 GroupItem("Your phone's files",
                     supporting = "All files access · " + if (files) "Allowed" else "Off",
                     leading = { Icon(SelkieIcons.Storage, contentDescription = null) },
@@ -125,7 +134,10 @@ fun SpecialAccessScreen(service: SessionService, connected: Boolean, onBack: () 
     var files by remember { mutableStateOf(StorageAccess.granted(ctx)) }
     val notifications = remember { ctx.getSystemService(android.app.NotificationManager::class.java) }
     var dnd by remember { mutableStateOf(notifications.isNotificationPolicyAccessGranted) }
+    fun canFullScreen() = android.os.Build.VERSION.SDK_INT < 34 || notifications.canUseFullScreenIntent()
+    var fullScreen by remember { mutableStateOf(canFullScreen()) }
     LifecycleResumeEffect(Unit) {
+        fullScreen = canFullScreen()
         dnd = notifications.isNotificationPolicyAccessGranted
         brightness = Settings.System.canWrite(ctx)
         files = StorageAccess.granted(ctx)
@@ -133,7 +145,14 @@ fun SpecialAccessScreen(service: SessionService, connected: Boolean, onBack: () 
         service.updateStateWrites()
         onPauseOrDispose {}
     }
-    SpecialAccessContent(brightness, files, connected, dnd = dnd,
+    SpecialAccessContent(brightness, files, connected, dnd = dnd, fullScreen = fullScreen,
+        onFullScreen = {
+            runCatching {
+                ctx.startActivity(if (android.os.Build.VERSION.SDK_INT >= 34)
+                    Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, android.net.Uri.parse("package:" + ctx.packageName))
+                else Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName))
+            }
+        },
         onDnd = { runCatching { ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) } },
         onBrightness = {
             runCatching {

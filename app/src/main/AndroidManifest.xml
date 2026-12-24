@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <!-- Android's own prompt for fingerprint, face or screen lock before a root request is allowed, when turned on. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- An urgent alarm or incoming call from a Linux app may light the screen. Since Android 14 the person allows this under Special access. -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <!-- "Set as wallpaper" in a Linux app, for a container connected to Android. -->
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
     <!-- "Start with the phone": only containers the person chose, after the first unlock. -->
