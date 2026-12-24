@@ -41,6 +41,8 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
 
     /** Whether Android's clip may be offered to the container on screen; its level decides (see `Trust`). */
     var clipboardAllowed: () -> Boolean = { false }
+    /** Whether the container's players are in Android's media controls, so its media keys are too. */
+    var mediaShared: () -> Boolean = { false }
     private val clipChanged = ClipboardManager.OnPrimaryClipChangedListener {
         if (hasWindowFocus()) offerClipboard()
     }
@@ -310,7 +312,7 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
 
     private fun key(e: KeyEvent, pressed: Boolean): Boolean {
         if (gamepadKey?.invoke(e) == true || GamepadBridge.current?.key(e) == true) return true
-        if (e.keyCode == KeyEvent.KEYCODE_BACK) return false
+        if (e.keyCode == KeyEvent.KEYCODE_BACK || KeyMap.androidHandles(e.keyCode, mediaShared())) return false
         val code = KeyMap.evdev(e.keyCode, e.scanCode) ?: return false
         followLayout(e.device)
         send(NativeCompositor.KEY, code, pressed)

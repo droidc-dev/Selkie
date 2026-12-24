@@ -116,9 +116,20 @@ class ContainerDocuments : DocumentsProvider() {
                 .add(Root.COLUMN_TITLE, name)
                 .add(Root.COLUMN_SUMMARY, HomeFiles.summary(name in running))
                 .add(Root.COLUMN_ICON, R.mipmap.ic_launcher)
-                .add(Root.COLUMN_FLAGS, Root.FLAG_SUPPORTS_CREATE or Root.FLAG_SUPPORTS_IS_CHILD or Root.FLAG_LOCAL_ONLY)
+                .add(Root.COLUMN_FLAGS, Root.FLAG_SUPPORTS_CREATE or Root.FLAG_SUPPORTS_IS_CHILD or Root.FLAG_LOCAL_ONLY or
+                    Root.FLAG_SUPPORTS_RECENTS)
                 .add(Root.COLUMN_AVAILABLE_BYTES, top.usableSpace)
         }
+        return out
+    }
+
+    /** Recent files in Files, across the containers. Root-mode homes are left out: looking there takes root. */
+    override fun queryRecentDocuments(rootId: String?, projection: Array<out String>?): Cursor {
+        val out = MatrixCursor(projection ?: DOCUMENT_COLUMNS)
+        val name = HomeFiles.parse(rootId?.let { HomeFiles.Doc(it, "").id })?.container ?: return out
+        if (!shown(ctx, name)) return out
+        val top = top(name) ?: return out
+        for ((path, f) in HomeFiles.recent(top)) row(out, HomeFiles.Doc(name, path), f)
         return out
     }
 
@@ -215,6 +226,11 @@ class ContainerDocuments : DocumentsProvider() {
             return
         }
         val f = file(d)
+        // Into the Linux desktop's own Trash, where there is one, to be put back or emptied there.
+        val top = top(d.container)
+        if (top != null) OpenWith.guestHome(home(d.container), top)?.let { guest ->
+            if (HomeFiles.trash(top, f, "$guest/${d.path}")) { changed(parent); return }
+        }
         // deleteRecursively doesn't follow links: one inside is removed as a link.
         if (!(if (f.isDirectory) f.deleteRecursively() else f.delete())) throw FileNotFoundException("could not delete ${d.id}")
         changed(parent)

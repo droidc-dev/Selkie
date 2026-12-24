@@ -98,6 +98,49 @@ object HomeFiles {
         return null
     }
 
+    /**
+     * The files changed last under [top], newest first, as paths from it: what Files shows under Recent. Looks at
+     * the folders it lists, a few levels down and at most [visit] entries, so a big source tree can't hold it up.
+     */
+    fun recent(top: File, most: Int = 40, visit: Int = 4000, depth: Int = 4): List<Pair<String, File>> {
+        val found = mutableListOf<Pair<String, File>>()
+        val folders = ArrayDeque(listOf(Triple("", top, 0)))
+        var seen = 0
+        while (folders.isNotEmpty() && seen < visit) {
+            val (path, dir, level) = folders.removeFirst()
+            for (f in children(dir)) {
+                if (++seen > visit) break
+                val at = if (path.isEmpty()) f.name else "$path/${f.name}"
+                if (!f.isDirectory) found += at to f
+                else if (level < depth) folders += Triple(at, f, level + 1)
+            }
+        }
+        return found.map { it to it.second.lastModified() }.sortedByDescending { it.second }.take(most).map { it.first }
+    }
+
+    /**
+     * Moves [f] to the Trash of the desktop whose home is [top], as its file manager does (freedesktop.org Trash 1.0),
+     * noting that it was at [guestPath]. False, and nothing moved, when that home has no Trash: an image without a
+     * file manager would only fill up with files nobody can see.
+     */
+    fun trash(top: File, f: File, guestPath: String, now: java.time.LocalDateTime = java.time.LocalDateTime.now()): Boolean {
+        var bin = top
+        for (step in listOf(".local", "share", "Trash")) { bin = File(bin, step); if (!isRealDir(bin)) return false }
+        val files = File(bin, "files"); val info = File(bin, "info")
+        if (!isRealDir(files) || !isRealDir(info)) return false
+        val name = (0..999).map { if (it == 0) f.name else "${f.name}.$it" }.firstOrNull { n ->
+            !Files.exists(File(files, n).toPath(), NOFOLLOW_LINKS) && !Files.exists(File(info, "$n.trashinfo").toPath(), NOFOLLOW_LINKS)
+        } ?: return false
+        val note = File(info, "$name.trashinfo")
+        val path = guestPath.split('/').joinToString("/") { java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
+        return try {
+            Files.write(note.toPath(), "[Trash Info]\nPath=$path\nDeletionDate=${now.withNano(0).format(java.time.format.DateTimeFormatter.ISO_LOCAL_DATE_TIME)}\n"
+                .toByteArray(), java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE)
+            // A rename, so nothing is copied and what is inside moves as it is.
+            f.renameTo(File(files, name)).also { if (!it) note.delete() }
+        } catch (_: java.io.IOException) { false }
+    }
+
     /** `Linux home folder · running` */
     fun summary(running: Boolean): String = "Linux home folder · " + if (running) "running" else "stopped"
 

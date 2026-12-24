@@ -1,11 +1,19 @@
 package io.github.keplersj.selkie.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,6 +29,7 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -61,18 +70,31 @@ fun SectionScaffold(
     orbiter: Boolean = false,
     /** What the navigation offers; the car has three. */
     sections: List<Section> = Section.entries,
+    /**
+     * Told while the section goes edge to edge: its list scrolls under the status bar ([topInsetInside]) and the
+     * navigation bar reaches the bottom, so the caller must leave the top and bottom insets to it. With a rail,
+     * or a container open, the caller keeps everything inside the system bars as before.
+     */
+    onEdge: (Boolean) -> Unit = {},
     content: @Composable (rail: Boolean) -> Unit,
 ) {
     val book = LocalFold.current?.book == true
     BoxWithConstraints(modifier.fillMaxSize()) {
         val rail = useRail(maxWidth, book)
+        val edge = showNavigation && !rail && !orbiter && !book
+        DisposableEffect(edge) { onEdge(edge); onDispose { onEdge(false) } }
         // [content] keeps one place in the tree whether the bar or rail shows or not. Moving it between
         // branches would start it over, and Home would lose the container it had just opened.
         Row(Modifier.fillMaxSize()) {
             if (showNavigation && orbiter) XrNavigationOrbiter(section, onSection, onNewContainer, railFooter)
             else if (showNavigation && rail) SectionRail(section, onSection, onNewContainer, railFooter, sections)
-            Column(Modifier.weight(1f).fillMaxHeight()) {
-                Box(Modifier.weight(1f).fillMaxWidth()) { content(rail) }
+            Column(Modifier.weight(1f).fillMaxHeight().then(if (edge) Modifier.imePadding() else Modifier)) {
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    content(rail)
+                    // Keeps the clock readable over whatever scrolls under it.
+                    if (edge) Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.safeDrawing)
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)))
+                }
                 if (showNavigation && !rail && !orbiter) {
                     // Open like a book, the bar keeps to the list's half: nothing is placed across the hinge.
                     val hinge = LocalFold.current?.takeIf { it.book }?.start
@@ -83,6 +105,10 @@ fun SectionScaffold(
         }
     }
 }
+
+/** Room for the status bar inside a scrolling list, which then goes under it; nothing where the insets are already kept. */
+@Composable
+internal fun Modifier.topInsetInside(): Modifier = windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
 
 @Composable
 fun SectionBar(section: Section, onSection: (Section) -> Unit, sections: List<Section> = Section.entries) {

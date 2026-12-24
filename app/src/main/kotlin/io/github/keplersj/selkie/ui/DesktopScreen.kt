@@ -160,6 +160,9 @@ fun DesktopScreen(service: SessionService, onTerminal: () -> Unit = {}, onBack: 
                 CompositorView(c) { service.compositor() }.also { v ->
                     v.gamepadKey = service::gamepadKey
                     v.gamepadMotion = service::gamepadMotion
+                    v.mediaShared = {
+                        service.state.value.desktopContainer?.let { service.allows(it, Bridge.MediaControls) } == true
+                    }
                     v.clipboardAllowed = {
                         service.state.value.desktopContainer?.let { service.allows(it, Bridge.Clipboard) } == true
                     }

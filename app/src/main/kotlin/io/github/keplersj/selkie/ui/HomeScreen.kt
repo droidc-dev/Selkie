@@ -333,7 +333,7 @@ private fun ContainerList(
     val shown = if (searchable) matching(list, query) else list
     Box(modifier) {
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).topInsetInside()
                 .padding(start = 16.dp, end = if (wide) 12.dp else 16.dp, top = 8.dp, bottom = if (wide) 24.dp else 104.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -498,7 +498,7 @@ private fun Modifier.onSecondaryClick(onClick: () -> Unit): Modifier = composed 
 /** No container has an image yet: say what a container is, and make one. */
 @Composable
 private fun EmptyContainers(free: Long, onNew: () -> Unit) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).topInsetInside().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Text("Containers", Modifier.padding(start = 4.dp, top = 8.dp).semantics { heading() },
             style = MaterialTheme.typography.displaySmall)
         Column(

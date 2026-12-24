@@ -95,4 +95,36 @@ class HomeFilesTest {
         assertEquals("Linux home folder · running", HomeFiles.summary(true))
         assertEquals("Linux home folder · stopped", HomeFiles.summary(false))
     }
+
+    private fun person(): File = tmp.newFolder("person")
+
+    @Test fun `recent files come newest first, without hidden ones or links`() {
+        val top = person()
+        val docs = File(top, "Documents").apply { mkdir() }
+        fun file(at: File, time: Long) = at.apply { writeText("x"); setLastModified(time) }
+        file(File(top, "old.txt"), 1_000_000); file(File(docs, "new.txt"), 3_000_000); file(File(top, "mid.txt"), 2_000_000)
+        file(File(top, ".bash_history"), 9_000_000)
+        java.nio.file.Files.createSymbolicLink(File(top, "link.txt").toPath(), File(docs, "new.txt").toPath())
+        assertEquals(listOf("Documents/new.txt", "mid.txt", "old.txt"), HomeFiles.recent(top).map { it.first })
+        assertEquals(1, HomeFiles.recent(top, most = 1).size)
+        assertEquals(listOf("mid.txt", "old.txt"), HomeFiles.recent(top, depth = 0).map { it.first })
+    }
+
+    @Test fun `deleting moves to the desktop's Trash when it has one`() {
+        val top = person()
+        val f = File(top, "a b.txt").apply { writeText("one") }
+        val at = java.time.LocalDateTime.of(2026, 12, 24, 10, 5, 7)
+        assertEquals(false, HomeFiles.trash(top, f, "/home/me/a b.txt", at))
+        assertEquals(true, f.exists())
+        val bin = File(top, ".local/share/Trash")
+        File(bin, "files").mkdirs(); File(bin, "info").mkdirs()
+        assertEquals(true, HomeFiles.trash(top, f, "/home/me/a b.txt", at))
+        assertEquals("one", File(bin, "files/a b.txt").readText())
+        assertEquals("[Trash Info]\nPath=/home/me/a%20b.txt\nDeletionDate=2026-12-24T10:05:07\n", File(bin, "info/a b.txt.trashinfo").readText())
+        // A second of the same name takes nobody's place.
+        f.writeText("two")
+        assertEquals(true, HomeFiles.trash(top, f, "/home/me/a b.txt", at))
+        assertEquals("two", File(bin, "files/a b.txt.1").readText())
+        assertEquals("one", File(bin, "files/a b.txt").readText())
+    }
 }

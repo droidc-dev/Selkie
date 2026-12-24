@@ -34,7 +34,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
@@ -454,8 +459,13 @@ class MainActivity : ComponentActivity() {
                 metered = onMetered, sizes = sizes, onMore = { moreImages = true })
             } }
         }
+        var edge by remember { mutableStateOf(false) }
         val main: @Composable () -> Unit = { Box(
-            if (phoneDesktop) Modifier.fillMaxSize() else Modifier.fillMaxSize().safeDrawingPadding()
+            when {
+                phoneDesktop -> Modifier.fillMaxSize()
+                edge -> Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                else -> Modifier.fillMaxSize().safeDrawingPadding()
+            }
         ) {
             when {
                 // A flip phone's cover screen: fixed rules. Root is never approved there, a desktop is
@@ -801,7 +811,8 @@ class MainActivity : ComponentActivity() {
                     } else SectionScaffold(section, onSection = { section = it }, onNewContainer = newContainer,
                         showNavigation = !(section == Section.Containers && homeDetail),
                         railFooter = if (xr) ({ XrSpaceRailItem(full, setSpace) }) else null, orbiter = full,
-                        sections = if (car) io.github.keplersj.selkie.ui.CAR_SECTIONS else Section.entries) { rail -> body(rail) }
+                        sections = if (car) io.github.keplersj.selkie.ui.CAR_SECTIONS else Section.entries,
+                        onEdge = { edge = it }) { rail -> body(rail) }
                 }
             }
         } }
