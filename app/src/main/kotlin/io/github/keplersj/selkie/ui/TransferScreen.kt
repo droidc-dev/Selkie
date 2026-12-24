@@ -64,6 +64,11 @@ internal fun backupBlocked(running: Boolean, rootMode: Boolean): String? = when 
 internal fun backupResult(container: String, saved: ContainerBackup.Saved): String =
     "Saved ${saved.files} files from $container" + if (saved.skipped > 0) ". ${saved.skipped} couldn't be read and were left out." else ""
 
+/** The choice to also restore `/var`, and what it risks: more when the container's image isn't the backup's. */
+internal fun systemRestoreWarning(backupImage: String, installedImage: String?): String =
+    "Also restore system changes (/var). " + if (installedImage == backupImage) "They replace what this container has there."
+    else "This backup is from ${imageTitle(backupImage)}, not this container's image, so the container may stop working."
+
 internal fun backupAllTitle(rows: List<BackupRow>): String = "Back up all ${rows.count { it.enabled }}"
 
 /** Where they go, and which containers are left out and why they would be. */
@@ -88,7 +93,10 @@ internal fun backupAllResult(done: Map<String, ContainerBackup.Saved>, failed: L
 }
 
 internal fun restoreResult(container: String, r: ContainerBackup.Restored): String =
-    "Restored ${r.files} files into $container" + if (r.refused > 0) ". ${r.refused} entries were refused." else ""
+    listOfNotNull("Restored ${r.files} files into $container",
+        if (r.refused > 0) "${r.refused} entries were refused" else null,
+        if (r.leftOut > 0) "The backup's system changes were left out" else null).joinToString(". ") +
+        if (r.refused > 0 || r.leftOut > 0) "." else ""
 
 /**
  * What Android's backup takes to a new phone, what it leaves, and the containers it brought the names
@@ -109,6 +117,9 @@ fun TransferContent(
     onRestore: () -> Unit = {},
     /** Saves a backup of every container that can be backed up now, into a folder the person picks. */
     onBackupAll: () -> Unit = {},
+    /** Whether backups made now also take the container's `/var`. */
+    system: Boolean = false,
+    onSystem: (Boolean) -> Unit = {},
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
         Column(Modifier.widthIn(max = 840.dp).fillMaxWidth().align(Alignment.CenterHorizontally),
@@ -156,8 +167,15 @@ fun TransferContent(
                     trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
                     onClick = if (busy == null) onRestore else null)
             }
+            Group {
+                GroupItem("Include system changes",
+                    supporting = "Also saves /var: what was installed or changed outside the home folder. Bigger, and " +
+                        "only safe to restore into the same image.",
+                    trailing = { androidx.compose.material3.Switch(checked = system, onCheckedChange = onSystem, enabled = busy == null) })
+            }
             MutedText("A backup is one file you keep outside Selkie: the container's home folder, and its name and image. " +
-                "Not the image, which is downloaded and checked again, and not changes to the system outside the home folder.",
+                "Not the image, which is downloaded and checked again" +
+                (if (system) "." else ", and not changes to the system outside the home folder."),
                 Modifier.padding(horizontal = 4.dp))
 
             SectionTitle("Comes with Android's backup", Modifier.padding(top = 8.dp))
@@ -187,6 +205,9 @@ fun TransferScreen(service: SessionService, onCreateAgain: (ContainerMemo.Entry)
     var busy by remember { mutableStateOf<String?>(null) }
     var result by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf<String?>(null) }
+    var system by remember { mutableStateOf(false) }
+    /** Asked for at restore, for a backup that holds the system's changes. Off each time. */
+    var restoreSystem by remember { mutableStateOf(false) }
     /** A backup that was chosen and read, waiting for the person's answer. */
     var chosen by remember { mutableStateOf<Pair<Uri, ContainerBackup.Note>?>(null) }
     val use by produceState<List<ContainerUse>?>(null, busy) {
@@ -208,7 +229,8 @@ fun TransferScreen(service: SessionService, onCreateAgain: (ContainerMemo.Entry)
                 runCatching {
                     val note = ContainerBackup.Note(container = name, image = image, created = java.time.Instant.now().toString())
                     ctx.contentResolver.openOutputStream(uri, "wt")!!.buffered().use { out ->
-                        backupResult(name, ContainerBackup.save(HomeFiles.homeDir(root, name), note, out))
+                        backupResult(name, ContainerBackup.save(HomeFiles.homeDir(root, name), note, out,
+                            system = if (system) HomeFiles.varDir(root, name) else null))
                     }
                 }.getOrElse { "Couldn't save the backup: ${it.message ?: it.javaClass.simpleName}" }
             }
@@ -231,7 +253,8 @@ fun TransferScreen(service: SessionService, onCreateAgain: (ContainerMemo.Entry)
                             ContainerBackup.fileName(name))!!
                         val note = ContainerBackup.Note(container = name, image = images[name].orEmpty(), created = java.time.Instant.now().toString())
                         ctx.contentResolver.openOutputStream(file, "wt")!!.buffered().use { out ->
-                            ContainerBackup.save(HomeFiles.homeDir(root, name), note, out)
+                            ContainerBackup.save(HomeFiles.homeDir(root, name), note, out,
+                                system = if (system) HomeFiles.varDir(root, name) else null)
                         }
                     }.getOrNull()
                 }
@@ -247,6 +270,7 @@ fun TransferScreen(service: SessionService, onCreateAgain: (ContainerMemo.Entry)
             val note = withContext(Dispatchers.IO) {
                 runCatching { ctx.contentResolver.openInputStream(uri)?.buffered()?.use(ContainerBackup::readNote) }.getOrNull()
             }
+            restoreSystem = false
             if (note == null) result = "That file isn't a Selkie backup." else chosen = uri to note
         }
     }
@@ -261,7 +285,8 @@ fun TransferScreen(service: SessionService, onCreateAgain: (ContainerMemo.Entry)
         busy = busy, result = result,
         onBackup = { name -> result = null; saving = name; save.launch(ContainerBackup.fileName(name)) },
         onRestore = { result = null; open.launch(arrayOf("*/*")) },
-        onBackupAll = { result = null; folder.launch(null) })
+        onBackupAll = { result = null; folder.launch(null) },
+        system = system, onSystem = { system = it })
 
     chosen?.let { (uri, note) ->
         val here = installed.any { it.name == note.container }
@@ -269,7 +294,7 @@ fun TransferScreen(service: SessionService, onCreateAgain: (ContainerMemo.Entry)
         AlertDialog(
             onDismissRequest = { chosen = null },
             title = { Text(if (here) "Restore ${note.container}'s files?" else "${note.container} isn't on this phone") },
-            text = {
+            text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(when {
                     !here -> "This backup is of ${note.container}, made from ${imageTitle(note.image)}. Create ${note.container} " +
                         "first, then restore the backup into it."
@@ -277,7 +302,11 @@ fun TransferScreen(service: SessionService, onCreateAgain: (ContainerMemo.Entry)
                     else -> "Files in the backup replace files with the same name in ${note.container}'s home folder. " +
                         "Files that are only in the container stay."
                 })
-            },
+                if (here && why == null && note.system) Row(verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.Checkbox(checked = restoreSystem, onCheckedChange = { restoreSystem = it })
+                    Text(systemRestoreWarning(note.image, installed.firstOrNull { it.name == note.container }?.imageRef))
+                }
+            } },
             confirmButton = {
                 when {
                     !here -> TextButton(onClick = { chosen = null; onCreateAgain(ContainerMemo.Entry(note.container, note.image)) }) {
@@ -291,7 +320,8 @@ fun TransferScreen(service: SessionService, onCreateAgain: (ContainerMemo.Entry)
                             result = withContext(Dispatchers.IO) {
                                 runCatching {
                                     ctx.contentResolver.openInputStream(uri)!!.buffered().use { input ->
-                                        restoreResult(note.container, ContainerBackup.restore(input, HomeFiles.homeDir(root, note.container)))
+                                        restoreResult(note.container, ContainerBackup.restore(input, HomeFiles.homeDir(root, note.container),
+                                            system = if (restoreSystem && note.system) HomeFiles.varDir(root, note.container) else null))
                                     }
                                 }.getOrElse { "Couldn't restore the backup: ${it.message ?: it.javaClass.simpleName}" }
                             }

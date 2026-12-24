@@ -152,4 +152,40 @@ class ContainerBackupTest {
             io.github.keplersj.selkie.ui.backupAllResult(mapOf("default" to ContainerBackup.Saved(12, 1), "work" to ContainerBackup.Saved(3, 0)), listOf("dev")))
         assertEquals("Nothing to back up", io.github.keplersj.selkie.ui.backupAllResult(emptyMap(), emptyList()))
     }
+
+    @get:org.junit.Rule val systemTmp = org.junit.rules.TemporaryFolder()
+
+    @Test fun the_systems_changes_go_in_only_when_asked_and_come_out_only_when_asked() {
+        val home = systemTmp.newFolder("home"); java.io.File(home, "kepler").mkdirs(); java.io.File(home, "kepler/notes.md").writeText("mine")
+        val sys = systemTmp.newFolder("var"); java.io.File(sys, "lib").mkdirs(); java.io.File(sys, "lib/state").writeText("installed")
+        val note = ContainerBackup.Note(container = "work", image = "ghcr.io/a/b:1", created = "now")
+
+        val plain = java.io.ByteArrayOutputStream()
+        ContainerBackup.save(home, note, plain)
+        assertEquals(false, ContainerBackup.readNote(plain.toByteArray().inputStream())!!.system)
+
+        val full = java.io.ByteArrayOutputStream()
+        assertEquals(2, ContainerBackup.save(home, note, full, system = sys).files)
+        assertEquals(true, ContainerBackup.readNote(full.toByteArray().inputStream())!!.system)
+
+        // Not asked for at restore: the home comes back, /var is left out and said to be.
+        val home2 = systemTmp.newFolder("home2"); val sys2 = java.io.File(systemTmp.root, "var2")
+        val r = ContainerBackup.restore(full.toByteArray().inputStream(), home2)
+        assertEquals(ContainerBackup.Restored(files = 2, refused = 0, leftOut = 2), r)
+        assertEquals(false, sys2.exists())
+        // Asked for: both come back.
+        val r2 = ContainerBackup.restore(full.toByteArray().inputStream(), home2, system = sys2)
+        assertEquals(0, r2.leftOut)
+        assertEquals("installed", java.io.File(sys2, "lib/state").readText())
+        assertEquals("mine", java.io.File(home2, "kepler/notes.md").readText())
+        // A link where /var should be is not written through.
+        val elsewhere = systemTmp.newFolder("elsewhere"); val link = java.io.File(systemTmp.root, "varlink")
+        java.nio.file.Files.createSymbolicLink(link.toPath(), elsewhere.toPath())
+        assertTrue(runCatching { ContainerBackup.restore(full.toByteArray().inputStream(), home2, system = link) }.isFailure)
+        assertEquals(0, elsewhere.list()!!.size)
+
+        assertTrue(io.github.keplersj.selkie.ui.systemRestoreWarning("ghcr.io/a/b:1", "ghcr.io/a/b:1").endsWith("has there."))
+        assertTrue(io.github.keplersj.selkie.ui.systemRestoreWarning("ghcr.io/a/b:1", "ghcr.io/c/d:1").endsWith("may stop working."))
+        assertEquals("Restored 2 files into work. The backup's system changes were left out.", io.github.keplersj.selkie.ui.restoreResult("work", r))
+    }
 }

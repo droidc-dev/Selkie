@@ -15,8 +15,9 @@ import java.nio.file.attribute.PosixFilePermission
 
 /**
  * A container's backup: one tar file a person keeps outside Selkie. It holds the container's `/home`
- * and a note of its name and image. Not the image, which is downloaded and checked again; not changes
- * made to the system outside `/home`; and nothing about trust, root mode or what Android allowed.
+ * and a note of its name and image, and `/var` too if the person asked for the system's changes. Not
+ * the image, which is downloaded and checked again; and nothing about trust, root mode or what Android
+ * allowed.
  *
  * A backup file comes from outside, so restoring trusts nothing in it: no name leaves the home folder,
  * and nothing is written through a link, whether the archive made it or the container did.
@@ -24,13 +25,18 @@ import java.nio.file.attribute.PosixFilePermission
 object ContainerBackup {
     const val NOTE = "selkie-backup.json"
     const val PREFIX = "home/"
+    /** The container's `/var`: what was changed in the system outside the home folder. Only when asked for. */
+    const val SYSTEM_PREFIX = "var/"
     const val VERSION = 1
 
     @Serializable
-    data class Note(val version: Int = VERSION, val container: String = "", val image: String = "", val created: String = "")
+    data class Note(val version: Int = VERSION, val container: String = "", val image: String = "", val created: String = "",
+                    /** Whether the file also holds `/var`. */
+                    val system: Boolean = false)
 
     data class Saved(val files: Int, val skipped: Int)
-    data class Restored(val files: Int, val refused: Int)
+    /** [leftOut] counts the system's files in a backup that were not asked for at restore. */
+    data class Restored(val files: Int, val refused: Int, val leftOut: Int = 0)
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -41,8 +47,12 @@ object ContainerBackup {
     fun parseNote(text: String): Note? = runCatching { json.decodeFromString<Note>(text) }.getOrNull()
         ?.takeIf { it.version == VERSION && EngineEnv.isValidContainerName(it.container) && ContainerMemo.isImageRef(it.image) }
 
-    /** Writes [note] and everything under [home] to [out]. A file that can't be read is skipped and counted. */
-    fun save(home: File, note: Note, out: OutputStream): Saved {
+    /**
+     * Writes [note] and everything under [home] to [out], and under [system] (the container's `/var`)
+     * when it is given. A file that can't be read is skipped and counted.
+     */
+    fun save(home: File, note: Note, out: OutputStream, system: File? = null): Saved {
+        @Suppress("NAME_SHADOWING") val note = note.copy(system = system != null)
         val tar = Tar.Writer(out)
         val text = json.encodeToString(Note.serializer(), note).toByteArray()
         tar.put(Tar.Entry(NOTE, Tar.Kind.File, 0x1a4, text.size.toLong(), System.currentTimeMillis() / 1000), text.inputStream())
@@ -69,6 +79,7 @@ object ContainerBackup {
             }
         }
         if (Files.isDirectory(home.toPath(), NOFOLLOW_LINKS)) walk(home, PREFIX)
+        if (system != null && Files.isDirectory(system.toPath(), NOFOLLOW_LINKS)) walk(system, SYSTEM_PREFIX)
         tar.finish()
         return Saved(files, skipped)
     }
@@ -84,21 +95,30 @@ object ContainerBackup {
     /**
      * Unpacks a backup's `home/` into [home]. A file in the backup replaces one of the same name; files
      * only in the container are left. Entries that would leave the folder or pass through a link are
-     * refused and counted.
+     * refused and counted. A backup's `var/` goes into [system] by the same rules when it is given;
+     * otherwise it is left out and counted.
      */
-    fun restore(input: InputStream, home: File): Restored {
+    fun restore(input: InputStream, home: File, system: File? = null): Restored {
         val tar = Tar.Reader(input)
-        val top = home.toPath()
-        if (Files.isSymbolicLink(top)) throw IOException("the home folder is a link")
-        Files.createDirectories(top)
+        val homeTop = home.toPath()
+        if (Files.isSymbolicLink(homeTop)) throw IOException("the home folder is a link")
+        Files.createDirectories(homeTop)
+        val systemTop = system?.toPath()?.also {
+            if (Files.isSymbolicLink(it)) throw IOException("the system folder is a link")
+            Files.createDirectories(it)
+        }
         var files = 0
         var refused = 0
+        var leftOut = 0
         val buf = ByteArray(64 * 1024)
         while (true) {
             val e = tar.next() ?: break
             if (e.name == NOTE) continue
-            if (!e.name.startsWith(PREFIX)) { refused++; continue }
-            val steps = e.name.removePrefix(PREFIX).split('/')
+            val inSystem = e.name.startsWith(SYSTEM_PREFIX)
+            if (inSystem && systemTop == null) { leftOut++; continue }
+            if (!inSystem && !e.name.startsWith(PREFIX)) { refused++; continue }
+            val top = if (inSystem) systemTop!! else homeTop
+            val steps = e.name.removePrefix(if (inSystem) SYSTEM_PREFIX else PREFIX).split('/')
             if (steps.any { it.isEmpty() || it == "." || it == ".." || '\u0000' in it }) { refused++; continue }
             val parent = parentOf(top, steps.dropLast(1))
             if (parent == null) { refused++; continue }
@@ -127,7 +147,7 @@ object ContainerBackup {
                 refused++
             }
         }
-        return Restored(files, refused)
+        return Restored(files, refused, leftOut)
     }
 
     /** The folder for [steps] under [top], made if missing; null if any step is a link or not a folder. */

@@ -45,6 +45,10 @@ object HomeFiles {
         return people.singleOrNull() ?: homeDir
     }
 
+    /** Where droidc keeps a container's `/var` (droidc `layout.rs`). */
+    fun varDir(droidcRoot: File, container: String): File =
+        if (container == EngineEnv.DEFAULT_CONTAINER) File(droidcRoot, "var") else File(droidcRoot, "containers/$container/var")
+
     /** Where droidc keeps a container's `/home` (droidc `layout.rs`). */
     fun homeDir(droidcRoot: File, container: String): File =
         if (container == EngineEnv.DEFAULT_CONTAINER) File(droidcRoot, "home") else File(droidcRoot, "containers/$container/home")
