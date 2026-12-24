@@ -56,6 +56,10 @@ import io.github.keplersj.selkie.service.SessionInfo
     uiMode = Configuration.UI_MODE_NIGHT_YES or Configuration.UI_MODE_TYPE_NORMAL)
 annotation class PhonePreviews
 
+/** A flip phone's cover screen, at about the size makers give it. */
+@Preview(name = "cover", device = "spec:width=360dp,height=374dp", showBackground = true)
+annotation class CoverPreview
+
 /** Galaxy Tab S11, landscape. */
 @Preview(name = "tablet", device = "spec:width=1280dp,height=800dp,dpi=240", showBackground = true)
 annotation class TabletPreview
@@ -1023,3 +1027,18 @@ fun CarNewContainerPreview() = PreviewFrame {
     NewContainerScreen(existing = listOf("default"), onCreate = { _, _, _ -> }, onClose = {}, free = FREE,
         device = DeviceClass.Car)
 }
+
+@CoverPreview
+@Composable
+fun CoverListPreview() = PreviewFrame {
+    CoverList(listOf(ContainerSummary("default", Images.BLUEFIN, terminals = 2, desktop = true),
+        ContainerSummary("dev", Images.BLUEFIN, terminals = 1, desktop = false)), onTerminal = {})
+}
+
+@CoverPreview
+@Composable
+fun CoverHiddenPreview() = PreviewFrame { CoverHidden("GNOME", onShow = noop, onBack = noop) }
+
+@CoverPreview
+@Composable
+fun CoverRootPreview() = PreviewFrame { CoverRoot("default", onDeny = noop) }

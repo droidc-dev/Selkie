@@ -356,6 +356,11 @@ class MainActivity : ComponentActivity() {
         }
 
         val op = state.operation
+        val conf = LocalConfiguration.current
+        val cover = Cover.isCover(conf.screenWidthDp, conf.screenHeightDp, (ctx as? android.app.Activity)?.isInMultiWindowMode == true)
+        // "Show it here anyway" lasts until the phone is opened.
+        var coverShow by remember { mutableStateOf(false) }
+        if (!cover && coverShow) coverShow = false
         val needPhantom = (phantom == PhantomProcessCheck.State.RESTRICTED || phantom == PhantomProcessCheck.State.UNVERIFIED) && !acknowledged
 
         val phoneDesktop = screen == "desktop" && state.desktopApp == null &&
@@ -365,6 +370,18 @@ class MainActivity : ComponentActivity() {
             if (phoneDesktop) Modifier.fillMaxSize() else Modifier.fillMaxSize().safeDrawingPadding()
         ) {
             when {
+                // A flip phone's cover screen: fixed rules. Root is never approved there, a desktop is
+                // hidden until asked for, and everything but terminals waits for the phone to be opened.
+                cover && rootRequest != null -> CoverRoot(rootRequest.container,
+                    onDeny = { service.answerRootRequest(rootRequest, io.github.keplersj.selkie.service.RootChoice.Deny) })
+                cover && !needPhantom && op is Operation.Idle && screen == "desktop" && !coverShow ->
+                    CoverHidden(state.desktopApp?.name ?: state.graphical?.name ?: "The desktop",
+                        onShow = { coverShow = true }, onBack = { screen = "auto" })
+                cover && !needPhantom && op is Operation.Idle && screen != "desktop" && screen != "terminal" ->
+                    CoverList(summaries(state), onTerminal = { name ->
+                        if (name != state.container) service.selectContainer(name)
+                        openTerminal()
+                    })
                 // A security screen leaves whatever was showing, a session included, and comes back to it after.
                 rootRequest != null -> {
                     BackHandler { laterRoot = laterRoot + (rootRequest.container to rootRequest.id) }
