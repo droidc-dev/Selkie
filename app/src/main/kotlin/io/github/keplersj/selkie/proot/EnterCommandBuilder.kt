@@ -9,7 +9,8 @@ import java.io.File
 /**
  * Root mode's counterpart of [ProotCommandBuilder]: `su -c` running `libdroidc.so enter`, which
  * unshares namespaces, mounts a private /proc, /sys, /dev, /run and /tmp, binds the deployment's
- * binds and chroots (droidc design doc, "`enter`"). Pure, so the argv is unit-tested.
+ * binds and chroots (droidc design doc, "`enter`"). Pure, so the argv is unit-tested. Sealed, the
+ * guest's root is root only inside a user namespace of the container's own.
  *
  * Selkie adds only what droidc cannot know: the guest droidc binary, the generated resolv.conf, and
  * the SELinux hiding files. The guest runs as root, so no passwd/group overlay for the app uid, and
@@ -21,6 +22,8 @@ class EnterCommandBuilder(
     private val resolvConf: File = File(env.guestGenerated, "resolv.conf"),
     /** guest path -> generated host file or dir (from [GuestFiles.prepareSelinuxHiding]). */
     private val overlays: Map<String, File> = emptyMap(),
+    /** Run the container sealed off (`--seal`); only when [io.github.keplersj.selkie.trust.Sealing] says it can be. */
+    private val seal: Boolean = false,
 ) {
     fun enterArgs(guestCmd: List<String>): List<String> = buildList {
         addAll(DroidcArgs.global(env, json = false))
@@ -30,6 +33,7 @@ class EnterCommandBuilder(
         bind(resolvConf.path, "/etc/resolv.conf")
         for ((guest, host) in overlays.toSortedMap()) bind(host.path, guest)
         add("--hostname"); add("selkie")
+        if (seal) add("--seal")
         add("--")
         addAll(guestCmd)
     }

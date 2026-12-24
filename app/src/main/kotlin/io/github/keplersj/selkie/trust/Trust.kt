@@ -6,7 +6,7 @@ package io.github.keplersj.selkie.trust
  * Without root mode every container runs as the same Android app under proot, and they can reach each
  * other's files and processes. So those containers are one group with one level, set by the least
  * trusted image: an image nobody vouched for lowers every one of them. A container that is sealed off
- * from the others (root mode, once it is; see [Trust.Member.root]) stands alone, with its own level.
+ * from the others (root mode, where droidc can seal it; see [Sealing]) stands alone, with its own level.
  *
  * "Trusted" means the image's signature was checked against droidc's policy when it was installed. It
  * is not a check of what is inside.
@@ -60,9 +60,9 @@ enum class Bridge(val needs: TrustLevel) {
 object Trust {
     /**
      * One installed container: whether its image passed its signature check (null when Selkie couldn't
-     * read that, which counts as not), and whether it is sealed off from the others. [root] is for root
-     * mode once droidc runs it in namespaces of its own; today root mode runs programs as real root, which
-     * seals nothing, so Selkie sets it for no container.
+     * read that, which counts as not), and whether it is sealed off from the others. [root] is root mode
+     * where droidc runs the container in a user namespace of its own ([Sealing]); root mode started the
+     * old way runs programs as real root, which seals nothing, and is not it.
      */
     data class Member(val name: String, val trusted: Boolean?, val root: Boolean = false)
 

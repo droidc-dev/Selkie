@@ -97,6 +97,10 @@ class RootModeTest {
             "--hostname", "selkie", "--",
             "/usr/bin/droidc", "supervise", "--", "/bin/bash", "-l"),
             b.enterArgs(listOf("/usr/bin/droidc", "supervise", "--", "/bin/bash", "-l")))
+        // Sealed, the same command with the flag, before the guest's own.
+        val sealed = EnterCommandBuilder(rootEnv, spec, seal = true).enterArgs(listOf("/bin/true"))
+        assertEquals(listOf("--hostname", "selkie", "--seal", "--", "/bin/true"), sealed.takeLast(5))
+        assertTrue("--seal" !in b.enterArgs(listOf("/bin/true")))
         val inv = b.interactiveShell(File("/cache/root-sessions/s1.pid"))
         assertEquals(listOf("/system/bin/su", "-c"), inv.argv.take(2))
         assertTrue(inv.argv[2], inv.argv[2].startsWith("echo $$ > /cache/root-sessions/s1.pid; umask 022; exec /system/bin/env -i "))

@@ -680,7 +680,8 @@ class SessionService : Service() {
                 if (env.useRoot) {
                     GuestFiles.prepare(env, spec, extraBinds = storage.binds)
                     env.rootSessions.mkdirs()
-                    EnterCommandBuilder(env, spec, overlays = GuestFiles.prepareSelinuxHiding(env)).interactiveShell(pidFile)
+                    EnterCommandBuilder(env, spec, overlays = GuestFiles.prepareSelinuxHiding(env),
+                        seal = sealed(env, _state.value.takeIf { it.container == env.container }?.status?.current?.id)).interactiveShell(pidFile)
                 } else {
                     val b = ensureServices(env) {
                         ProotCommandBuilder(env, spec, GuestFiles.prepare(env, spec, extraBinds = storage.binds),
@@ -1663,6 +1664,27 @@ class SessionService : Service() {
     /** [trustedImage] by `container/deployment id`: an image's check doesn't change once it is deployed. */
     private val imageTrust = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 
+    /** The engine's `seal-check`, by `container/deployment id`, and its features by the command that runs it. */
+    private val sealChecks = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    private val engineFeatures = java.util.concurrent.ConcurrentHashMap<String, Set<String>>()
+
+    /**
+     * Whether [env]'s container, at deployment [id], runs sealed off from the others ([Sealing]).
+     * Blocking the first time for each deployment: the engine is asked as root. Call on IO.
+     */
+    private fun sealed(env: EngineEnv, id: String?): Boolean {
+        if (!env.useRoot) return false
+        val client = DroidcClient(env)
+        val features = engineFeatures.getOrPut(env.droidcCommand.joinToString(" ")) {
+            kotlinx.coroutines.runBlocking { client.versionInfo() }?.features ?: return false
+        }
+        if (!io.github.keplersj.selkie.trust.Sealing.mayAsk(env.rootMode, env.su != null, features)) return false
+        // A deployment Selkie can't name is asked about each time: the answer may be another's.
+        val key = if (id.isNullOrEmpty()) null else "${env.container}/$id"
+        key?.let { sealChecks[it] }?.let { return it }
+        return kotlinx.coroutines.runBlocking { client.canSeal() }.also { if (key != null) sealChecks[key] = it }
+    }
+
     // ---------------- what Android's backup carries ----------------
 
     private val memoPrefs by lazy { getSharedPreferences(ContainerMemo.FILE, MODE_PRIVATE) }
@@ -1712,10 +1734,10 @@ class SessionService : Service() {
             val id = c.current?.id
             val trusted = if (id.isNullOrEmpty()) trustedImage(c.name)
                 else imageTrust["${c.name}/$id"] ?: trustedImage(c.name)?.also { imageTrust["${c.name}/$id"] = it }
-            // Root mode doesn't seal a container off yet: its programs run as real root on the device and
-            // reach every other container. Until droidc gives it namespaces of its own, a root-mode
-            // container counts in the group like any other, and an unsigned one lowers everybody.
-            Trust.Member(c.name, trusted, root = false)
+            // A root-mode container stands alone only where droidc can seal it; started the old way its
+            // programs are real root on the device and reach every other container, so it counts in
+            // the group like any other, and an unsigned one lowers everybody.
+            Trust.Member(c.name, trusted, root = sealed(newEnv(c.name), id))
         }
         applyTrust(members, Trust.prune(readChoices(), members))
         // The list of containers may have changed with it.

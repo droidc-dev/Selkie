@@ -6,7 +6,16 @@ import kotlinx.serialization.json.intOrNull
 
 val SUPPORTED_HOST_LINK_PROTOCOLS: IntRange = 1..1
 
-data class EngineVersion(val version: String, val gitRev: String?, val hostLinkProtocol: Int?)
+/**
+ * [features] is what droidc's `version` lists as added without a protocol change; an engine from
+ * before the list has none.
+ */
+data class EngineVersion(
+    val version: String,
+    val gitRev: String?,
+    val hostLinkProtocol: Int?,
+    val features: Set<String> = emptySet(),
+)
 
 fun parseEngineVersion(json: String): EngineVersion? {
     val obj =
@@ -20,7 +29,9 @@ internal fun parseEngineVersion(obj: JsonObject): EngineVersion? {
     val gitRev = (obj["git_rev"] as? JsonPrimitive)?.takeIf { it.isString }?.content
     val protocol =
         (obj["host_link_protocol"] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
-    return version?.let { EngineVersion(it.content, gitRev, protocol) }
+    val features = (obj["features"] as? kotlinx.serialization.json.JsonArray).orEmpty()
+        .mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }.toSet()
+    return version?.let { EngineVersion(it.content, gitRev, protocol, features) }
 }
 
 fun isSupported(protocol: Int?): Boolean =

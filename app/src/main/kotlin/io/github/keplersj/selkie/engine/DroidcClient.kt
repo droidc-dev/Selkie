@@ -219,6 +219,13 @@ class DroidcClient internal constructor(
     /** Always as root: apply the image's ownership, or ([undo]) give everything back to the app. */
     fun fixOwnership(undo: Boolean): Flow<DroidcEvent> = events(DroidcArgs.fixOwnership(undo), asRoot = true)
 
+    /**
+     * Whether droidc can seal this container here (`seal-check`, as root): false when it says no, when
+     * it fails, and from an engine that has no such command.
+     */
+    suspend fun canSeal(): Boolean =
+        io.github.keplersj.selkie.trust.Sealing.answer((run(listOf("seal-check"), asRoot = true) as? DroidcOutcome.Success)?.data)
+
     /** `droidc --version` (human text, no --json). */
     suspend fun version(): String = withContext(Dispatchers.IO) {
         runPlain(env.droidcCommand + "--version", env.droidcLaunchEnv)
