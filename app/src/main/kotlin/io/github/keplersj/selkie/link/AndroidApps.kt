@@ -89,6 +89,47 @@ object AndroidApps {
         return n
     }
 
+    /**
+     * Root mode's [sync], as a shell script for root: the container's files belong to its own users.
+     * [staged] is each entry's file name ([fileName]) and a file of Selkie's holding it. The entries go
+     * in `.local/share/applications` of the one person under [homeDir], owned like that home; Selkie's
+     * other entries there are removed, other files are left alone, and no link is followed.
+     */
+    fun rootScript(homeDir: File, staged: Map<String, File>): String {
+        val q = io.github.keplersj.selkie.engine.RootShell::quote
+        val wanted = staged.keys.filter { it.startsWith(PREFIX) && it.endsWith(".desktop") && '/' !in it }
+        return """
+            |home=${q(homeDir.path)}
+            |top=; n=0
+            |for d in "${'$'}home"/*; do
+            |  [ -d "${'$'}d" ] && [ ! -L "${'$'}d" ] || continue
+            |  case "${'$'}{d##*/}" in .*) continue;; esac
+            |  top=${'$'}d; n=${'$'}((n+1))
+            |done
+            |[ "${'$'}n" = 1 ] || exit 3
+            |own=${'$'}(stat -c %u:%g "${'$'}top") || exit 3
+            |dir=${'$'}top
+            |for part in .local share applications; do
+            |  dir="${'$'}dir/${'$'}part"
+            |  [ -L "${'$'}dir" ] && exit 4
+            |  if [ ! -e "${'$'}dir" ]; then ${if (wanted.isEmpty()) "exit 0" else "mkdir \"${'$'}dir\" && chown \"${'$'}own\" \"${'$'}dir\" || exit 4"}; fi
+            |  [ -d "${'$'}dir" ] || exit 4
+            |done
+            |for f in "${'$'}dir"/${PREFIX}*.desktop; do
+            |  [ -e "${'$'}f" ] || [ -L "${'$'}f" ] || continue
+            |  case "${'$'}{f##*/}" in ${wanted.joinToString("|") { q(it) }.ifEmpty { "''" }}) ;; *) rm -f "${'$'}f";; esac
+            |done
+            |put() {
+            |  t="${'$'}dir/${'$'}2"
+            |  [ -L "${'$'}t" ] && rm -f "${'$'}t"
+            |  cmp -s "${'$'}1" "${'$'}t" 2>/dev/null && return 0
+            |  cat "${'$'}1" > "${'$'}t" && chown "${'$'}own" "${'$'}t" && chmod 644 "${'$'}t"
+            |}
+            |${wanted.joinToString("\n") { "put ${q(staged.getValue(it).path)} ${q(it)}" }}
+            |exit 0
+        """.trimMargin()
+    }
+
     /** Takes Selkie's entries out of [dir]. */
     fun clear(dir: File): Int = sync(dir, emptyList())
 

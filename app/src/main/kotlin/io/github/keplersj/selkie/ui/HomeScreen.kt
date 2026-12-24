@@ -722,12 +722,12 @@ private fun Settings(state: ServiceState, a: DetailActions) {
     }
     Group {
         GroupItem("Android apps in the app grid",
-            supporting = if (state.rootMode) "Not in root mode"
+            supporting = if (state.rootMode && !state.rootSession) "Not in root mode"
                 else "Each Android app gets an entry in this container's desktop that opens it. Needs Selkie connected " +
                     "to Android; changes when the container next starts.",
             leading = { Icon(SelkieIcons.Apps, contentDescription = null) },
-            trailing = { androidx.compose.material3.Switch(checked = a.androidApps && !state.rootMode,
-                onCheckedChange = a.onAndroidApps, enabled = !state.rootMode) })
+            trailing = { androidx.compose.material3.Switch(checked = a.androidApps && (!state.rootMode || state.rootSession),
+                onCheckedChange = a.onAndroidApps, enabled = !state.rootMode || state.rootSession) })
         GroupItem("Start with the phone",
             supporting = when {
                 state.rootMode && !state.rootSession -> "Not in root mode"

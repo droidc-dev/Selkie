@@ -1347,6 +1347,8 @@ class SessionService : Service() {
         }.getOrNull() == true
         val on = can && allows(container, Bridge.Links) && io.github.keplersj.selkie.link.AndroidApps.enabled(prefs, container)
         scope.launch(Dispatchers.IO) {
+            val su = env.su?.takeIf { env.useRoot }
+            if (su != null) { syncAndroidAppsAsRoot(su, container, env, on); return@launch }
             runCatching {
                 val dir = io.github.keplersj.selkie.link.AndroidApps.appsDir(
                     io.github.keplersj.selkie.files.HomeFiles.homeDir(env.droidcRoot, container)) ?: return@runCatching
@@ -1354,6 +1356,22 @@ class SessionService : Service() {
                     if (on) io.github.keplersj.selkie.link.AndroidApps.installed(this@SessionService) else emptyList())
             }.onFailure { android.util.Log.w(TAG, "could not list Android's apps in $container", it) }
         }
+    }
+
+    /** Root mode: the entries are written to Selkie's cache and root puts them in the container's home. */
+    private fun syncAndroidAppsAsRoot(su: String, container: String, env: EngineEnv, on: Boolean) {
+        val apps = io.github.keplersj.selkie.link.AndroidApps
+        val stage = File(cacheDir, "android-apps/$container")
+        runCatching {
+            stage.listFiles()?.forEach { it.delete() }
+            stage.mkdirs()
+            val staged = (if (on) apps.installed(this) else emptyList()).filter { apps.validPackage(it.pkg) }.associate { app ->
+                apps.fileName(app.pkg) to File(stage, apps.fileName(app.pkg)).apply { writeText(apps.desktopEntry(app)) }
+            }
+            val script = apps.rootScript(io.github.keplersj.selkie.files.HomeFiles.homeDir(env.droidcRoot, container), staged)
+            ProcessBuilder(RootShell.script(su, script)).redirectErrorStream(true).start().apply { inputStream.readBytes() }.waitFor()
+        }.onFailure { android.util.Log.w(TAG, "could not list Android's apps in $container", it) }
+        stage.listFiles()?.forEach { it.delete() }
     }
 
     private fun linkOf(container: String): GuestLink? = synchronized(services) { services[container]?.link }

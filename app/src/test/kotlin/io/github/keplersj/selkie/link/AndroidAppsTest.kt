@@ -87,4 +87,47 @@ class AndroidAppsTest {
         assertNull(GuestWallpaper.parse(body("""{"name":"../../etc/passwd"}""")))
         assertNull(GuestWallpaper.parse(body("""{"on":"both"}""")))
     }
+
+    /** Root mode's sync, run by this machine's shell as whoever runs the tests. */
+    @Test fun theRootScriptKeepsOnlyTheWantedEntries() {
+        val base = java.nio.file.Files.createTempDirectory("android-apps").toFile()
+        val home = java.io.File(base, "home").apply { mkdir() }
+        val me = java.io.File(home, "me").apply { mkdir() }
+        val stage = java.io.File(base, "stage").apply { mkdir() }
+        fun staged(vararg pkgs: String) = pkgs.associate { p ->
+            AndroidApps.fileName(p) to java.io.File(stage, AndroidApps.fileName(p)).apply {
+                writeText(AndroidApps.desktopEntry(AndroidApps.Launcher(p, "App $p")))
+            }
+        }
+        fun run(script: String): Int = ProcessBuilder("sh", "-c", script).redirectErrorStream(true).start()
+            .apply { inputStream.readBytes() }.waitFor()
+        val dir = java.io.File(me, ".local/share/applications")
+
+        // Nothing wanted and nothing there: nothing is made.
+        assertEquals(0, run(AndroidApps.rootScript(home, emptyMap())))
+        assertFalse(java.io.File(me, ".local").exists())
+
+        assertEquals(0, run(AndroidApps.rootScript(home, staged("org.example.one", "org.example.two"))))
+        java.io.File(dir, "mine.desktop").writeText("[Desktop Entry]\n")
+        assertEquals(listOf("mine.desktop", "selkie-android-org.example.one.desktop", "selkie-android-org.example.two.desktop"),
+            dir.list()!!.sorted())
+        assertEquals(AndroidApps.desktopEntry(AndroidApps.Launcher("org.example.one", "App org.example.one")),
+            java.io.File(dir, "selkie-android-org.example.one.desktop").readText())
+
+        // One uninstalled: its entry goes, the person's own stays.
+        assertEquals(0, run(AndroidApps.rootScript(home, staged("org.example.two"))))
+        assertEquals(listOf("mine.desktop", "selkie-android-org.example.two.desktop"), dir.list()!!.sorted())
+        assertEquals(0, run(AndroidApps.rootScript(home, emptyMap())))
+        assertEquals(listOf("mine.desktop"), dir.list()!!.sorted())
+
+        // A link where a directory should be is refused, and nothing is written through it.
+        val other = java.io.File(home, "other-place").apply { mkdir() }
+        val linked = java.io.File(base, "home2").apply { mkdir() }
+        val you = java.io.File(linked, "you").apply { mkdir() }
+        java.nio.file.Files.createSymbolicLink(java.io.File(you, ".local").toPath(), other.toPath())
+        assertEquals(4, run(AndroidApps.rootScript(linked, staged("org.example.one"))))
+        assertEquals(emptyList<String>(), other.list()!!.toList())
+        // Two people: Selkie can't tell whose grid it is.
+        assertEquals(3, run(AndroidApps.rootScript(home, staged("org.example.one"))))
+    }
 }
