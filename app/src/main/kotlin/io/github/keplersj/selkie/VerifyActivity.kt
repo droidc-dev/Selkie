@@ -27,7 +27,7 @@ class VerifyActivity : Activity() {
             getSystemService(KeyguardManager::class.java)?.isDeviceSecure != true) {
             done(false); return
         }
-        val builder = BiometricPrompt.Builder(this).setTitle(GuestVerify.TITLE).setSubtitle(GuestVerify.subtitle(container))
+        val builder = BiometricPrompt.Builder(this).setTitle(GuestVerify.TITLE).setSubtitle(intent.getStringExtra(GuestVerify.EXTRA_REASON) ?: GuestVerify.subtitle(container))
         if (Build.VERSION.SDK_INT >= 30)
             builder.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
         else @Suppress("DEPRECATION") builder.setDeviceCredentialAllowed(true)

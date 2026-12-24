@@ -172,6 +172,11 @@ class SessionService : Service() {
 
     private val prefs by lazy { getSharedPreferences(PREFS, MODE_PRIVATE) }
 
+    /** The passwords Linux apps saved, encrypted, a pair of files for each container. */
+    private val guestSecrets by lazy {
+        io.github.keplersj.selkie.link.GuestSecrets.Store(File(filesDir, "saved-passwords"), io.github.keplersj.selkie.link.GuestSecrets.KeystoreCipher())
+    }
+
     private fun newEnv(container: String = _state.value.container): EngineEnv =
         engineEnvFrom(this, container)
     private fun client(container: String = _state.value.container): DroidcClient = DroidcClient(newEnv(container))
@@ -382,6 +387,7 @@ class SessionService : Service() {
             if (outcome is DroidcOutcome.Success) {
                 forgetRemembered(name)
                 guestNotifier.removeContainer(name)
+                guestSecrets.forget(name)
                 setRootModeEnabled(this@SessionService, name, false)
                 SessionChoice.forget(prefs, name)
                 ShapeChange.forget(prefs, name)
@@ -1413,6 +1419,35 @@ class SessionService : Service() {
                     io.github.keplersj.selkie.link.GuestVerify.begin(id, android.os.SystemClock.elapsedRealtime(), answer) &&
                     (runCatching { startActivity(io.github.keplersj.selkie.link.GuestVerify.intent(this, id, container)) }.isSuccess ||
                         run { io.github.keplersj.selkie.link.GuestVerify.finish(id, false); true })
+                if (!shown) answer(false)
+            }
+            // Saved passwords (GuestSecrets): kept here encrypted, the index handed back freely and the
+            // secrets only after Android's own confirmation, for a container that may raise it.
+            "secrets-open" -> if (allows(container, Bridge.DeviceControls)) scope.launch(Dispatchers.IO) {
+                linkOf(container)?.send(io.github.keplersj.selkie.link.GuestSecrets.indexLine(guestSecrets.index(container)))
+            }
+            "secrets-save" -> io.github.keplersj.selkie.link.GuestSecrets.parseSave(m.body)?.let { save ->
+                if (allows(container, Bridge.DeviceControls)) scope.launch(Dispatchers.IO) {
+                    if (!guestSecrets.save(container, save)) android.util.Log.w(TAG, "could not keep $container's saved passwords")
+                }
+            }
+            "secrets-unlock" -> io.github.keplersj.selkie.link.GuestVerify.parse(m.body)?.let { id ->
+                val secrets = io.github.keplersj.selkie.link.GuestSecrets
+                val verify = io.github.keplersj.selkie.link.GuestVerify
+                val answer = { ok: Boolean ->
+                    scope.launch(Dispatchers.IO) {
+                        // Kept but unreadable (another phone's key) is a no: an empty yes would let the
+                        // next save replace it.
+                        val data = if (ok) guestSecrets.data(container) else null
+                        val open = ok && (data != null || !guestSecrets.has(container))
+                        linkOf(container)?.send(secrets.unlockedLine(id, open, data))
+                    }
+                    Unit
+                }
+                val shown = allows(container, Bridge.DeviceControls) &&
+                    verify.begin(id, android.os.SystemClock.elapsedRealtime(), answer) &&
+                    (runCatching { startActivity(verify.intent(this, id, container, secrets.subtitle(container))) }.isSuccess ||
+                        run { verify.finish(id, false); true })
                 if (!shown) answer(false)
             }
             // The ScreenCast portal: a Linux app asked to share the screen. Android's own question is the

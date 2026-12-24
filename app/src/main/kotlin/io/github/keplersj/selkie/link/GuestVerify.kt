@@ -18,6 +18,8 @@ import kotlinx.serialization.json.put
 object GuestVerify {
     const val EXTRA_ID = "id"
     const val EXTRA_CONTAINER = "container"
+    /** What the prompt says is asked for, where it isn't a Linux program's own question. */
+    const val EXTRA_REASON = "reason"
     const val TITLE = "Confirm it's you"
     /** The least time between two questions, so a container can't keep the prompt on screen. */
     const val MIN_GAP_MS = 3_000L
@@ -58,8 +60,8 @@ object GuestVerify {
 
     internal fun reset() = synchronized(lock) { waiting = null; lastAsked = 0L }
 
-    fun intent(context: Context, id: String, container: String): Intent =
+    fun intent(context: Context, id: String, container: String, reason: String? = null): Intent =
         Intent(context, io.github.keplersj.selkie.VerifyActivity::class.java)
-            .putExtra(EXTRA_ID, id).putExtra(EXTRA_CONTAINER, container)
+            .putExtra(EXTRA_ID, id).putExtra(EXTRA_CONTAINER, container).putExtra(EXTRA_REASON, reason)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
 }
