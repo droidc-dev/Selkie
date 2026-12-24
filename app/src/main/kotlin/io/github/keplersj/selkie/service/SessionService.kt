@@ -105,6 +105,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -1239,11 +1241,31 @@ class SessionService : Service() {
         return link
     }
 
+    /**
+     * Android's apps as entries in [container]'s app grid, when the person chose that, the container is
+     * connected to Android and this engine passes app links; otherwise Selkie's entries are taken out.
+     */
+    private fun syncAndroidApps(container: String, env: EngineEnv, ready: GuestLinkMessage) {
+        val can = runCatching {
+            ready.body["capabilities"]?.jsonArray?.any { it.jsonPrimitive.contentOrNull == io.github.keplersj.selkie.link.AndroidApps.CAPABILITY }
+        }.getOrNull() == true
+        val on = can && allows(container, Bridge.Links) && io.github.keplersj.selkie.link.AndroidApps.enabled(prefs, container)
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val dir = io.github.keplersj.selkie.link.AndroidApps.appsDir(
+                    io.github.keplersj.selkie.files.HomeFiles.homeDir(env.droidcRoot, container)) ?: return@runCatching
+                io.github.keplersj.selkie.link.AndroidApps.sync(dir,
+                    if (on) io.github.keplersj.selkie.link.AndroidApps.installed(this@SessionService) else emptyList())
+            }.onFailure { android.util.Log.w(TAG, "could not list Android's apps in $container", it) }
+        }
+    }
+
     private fun linkOf(container: String): GuestLink? = synchronized(services) { services[container]?.link }
 
     private fun onLinkMessage(container: String, env: EngineEnv, m: GuestLinkMessage) {
         when (m.kind) {
             "ready" -> {
+                syncAndroidApps(container, env, m)
                 // A restarted link knows none of this container's notifications already up, so they can't be acted on.
                 guestNotifier.cancelContainer(container)
                 // A restarted link's sensor stand-in has no claimants yet.

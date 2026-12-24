@@ -155,7 +155,12 @@ fun HomeScreen(
     var startAtBoot by remember(state.container) {
         mutableStateOf(io.github.keplersj.selkie.platform.StartAtBoot.enabled(bootPrefs, state.container))
     }
+    var androidApps by remember(state.container) {
+        mutableStateOf(io.github.keplersj.selkie.link.AndroidApps.enabled(bootPrefs, state.container))
+    }
     val actions = DetailActions(
+        androidApps = androidApps,
+        onAndroidApps = { io.github.keplersj.selkie.link.AndroidApps.set(bootPrefs, state.container, it); androidApps = it },
         startAtBoot = startAtBoot,
         onStartAtBoot = { io.github.keplersj.selkie.platform.StartAtBoot.set(bootPrefs, state.container, it); startAtBoot = it },
         onOpenTerminal = onOpenTerminal, onOpenDesktop = onOpenDesktop, onConfigureDesktop = onConfigureDesktop,
@@ -234,6 +239,9 @@ private class DetailActions(
     /** Whether the selected container starts with the phone, and the switch for it. */
     val startAtBoot: Boolean = false,
     val onStartAtBoot: (Boolean) -> Unit = {},
+    /** Whether Android's apps are listed in the selected container's app grid. */
+    val androidApps: Boolean = false,
+    val onAndroidApps: (Boolean) -> Unit = {},
 )
 
 /** The desktop belongs to another container. Selkie runs one desktop at a time. */
@@ -712,6 +720,13 @@ private fun Settings(state: ServiceState, a: DetailActions) {
             onClick = a.onLogs)
     }
     Group {
+        GroupItem("Android apps in the app grid",
+            supporting = if (state.rootMode) "Not in root mode"
+                else "Each Android app gets an entry in this container's desktop that opens it. Needs Selkie connected " +
+                    "to Android; changes when the container next starts.",
+            leading = { Icon(SelkieIcons.Apps, contentDescription = null) },
+            trailing = { androidx.compose.material3.Switch(checked = a.androidApps && !state.rootMode,
+                onCheckedChange = a.onAndroidApps, enabled = !state.rootMode) })
         GroupItem("Start with the phone",
             supporting = if (state.rootMode) "Not in root mode"
                 else "After the phone starts and is unlocked, a terminal opens in the background so this container's services run",

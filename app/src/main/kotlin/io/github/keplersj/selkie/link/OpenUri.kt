@@ -15,7 +15,7 @@ import kotlinx.serialization.json.jsonPrimitive
  * guest choosing which Android app to start.
  */
 object OpenUri {
-    val SCHEMES = setOf("http", "https", "mailto", "tel", "sms", "geo")
+    val SCHEMES = setOf("http", "https", "mailto", "tel", "sms", "geo", AndroidApps.SCHEME)
 
     /** The link in an `open-uri` line, if Android should open it. */
     fun uriFrom(m: GuestLinkMessage): String? {
@@ -28,11 +28,22 @@ object OpenUri {
         val colon = uri.indexOf(':')
         if (colon <= 0 || colon == uri.length - 1 || uri.length > 8192) return false
         if (uri.any { it.isISOControl() }) return false
-        return uri.substring(0, colon).lowercase() in SCHEMES
+        val scheme = uri.substring(0, colon).lowercase()
+        // An app link names a package and nothing else: no path, query or fragment to hand the app.
+        if (scheme == AndroidApps.SCHEME) return AndroidApps.packageFrom(uri) != null
+        return scheme in SCHEMES
     }
 
     /** Opens [uri] in a new task. False when no app takes it. */
     fun open(context: Context, uri: String): Boolean {
+        AndroidApps.packageFrom(uri)?.let { pkg ->
+            // The app's own launcher activity, as tapping its icon would start it.
+            val launch = context.packageManager.getLaunchIntentForPackage(pkg) ?: run {
+                Log.w("SelkieLink", "no app to open for an app link"); return false
+            }
+            return try { context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true }
+            catch (e: Exception) { Log.w("SelkieLink", "could not open an app: ${e.message}"); false }
+        }
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uri))
             .addCategory(Intent.CATEGORY_BROWSABLE)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

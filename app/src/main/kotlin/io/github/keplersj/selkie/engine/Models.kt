@@ -294,5 +294,7 @@ fun DroidcOutcome.Success.shellSpec(): ShellSpec =
 fun DroidcOutcome.Success.apps(): AppList {
     val result = data as? JsonObject ?: error("apps returned no data")
     require(result["apps"] is JsonArray) { "apps returned no app list" }
-    return SelkieJson.decodeFromJsonElement(result)
+    val list: AppList = SelkieJson.decodeFromJsonElement(result)
+    // Selkie's own entries for Android apps are for the container's app grid, not Linux apps to run.
+    return list.copy(apps = list.apps.filterNot { it.id.startsWith(io.github.keplersj.selkie.link.AndroidApps.PREFIX) })
 }

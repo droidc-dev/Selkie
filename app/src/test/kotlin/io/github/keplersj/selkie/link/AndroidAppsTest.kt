@@ -1,0 +1,63 @@
+package io.github.keplersj.selkie.link
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.nio.file.Files
+
+class AndroidAppsTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    @Test fun an_app_link_names_a_package_and_nothing_else() {
+        assertEquals("org.example.app", AndroidApps.packageFrom("android-app://org.example.app"))
+        assertEquals("org.example.app", AndroidApps.packageFrom("android-app://org.example.app/"))
+        assertNull(AndroidApps.packageFrom("android-app://org.example.app/http/evil.example/x"))
+        assertNull(AndroidApps.packageFrom("android-app://org.example.app#Intent;end"))
+        assertNull(AndroidApps.packageFrom("android-app://nodots"))
+        assertNull(AndroidApps.packageFrom("https://org.example.app"))
+        assertTrue(OpenUri.allowed("android-app://org.example.app"))
+        assertFalse(OpenUri.allowed("android-app://org.example.app?x=1"))
+        assertTrue(OpenUri.allowed("https://example.org/a"))
+        assertFalse(OpenUri.allowed("intent://x"))
+    }
+
+    @Test fun an_entry_opens_the_app_and_a_label_cannot_add_lines() {
+        val e = AndroidApps.desktopEntry(AndroidApps.Launcher("org.example.app", "Maps\nExec=rm -rf ~"))
+        assertTrue(e.contains("Name=MapsExec=rm -rf ~\n"))
+        assertEquals(1, e.lines().count { it.startsWith("Exec=") })
+        assertTrue(e.contains("Exec=droidc open android-app://org.example.app\n"))
+        assertTrue(AndroidApps.desktopEntry(AndroidApps.Launcher("org.example.app", " ")).contains("Name=org.example.app\n"))
+    }
+
+    @Test fun syncing_writes_selkies_entries_and_removes_only_selkies() {
+        val home = tmp.newFolder("home"); File(home, "kepler").mkdirs()
+        val dir = AndroidApps.appsDir(home)!!
+        assertEquals(File(home, "kepler/.local/share/applications"), dir)
+        assertEquals(2, AndroidApps.sync(dir, listOf(AndroidApps.Launcher("org.a.one", "One"), AndroidApps.Launcher("org.a.two", "Two"),
+            AndroidApps.Launcher("bad pkg", "Bad"))))
+        File(dir, "mine.desktop").writeText("[Desktop Entry]\n")
+        assertEquals(1, AndroidApps.sync(dir, listOf(AndroidApps.Launcher("org.a.two", "Two"))))
+        assertEquals(listOf("mine.desktop", "selkie-android-org.a.two.desktop"), dir.list()!!.sorted())
+        assertEquals(0, AndroidApps.clear(dir))
+        assertEquals(listOf("mine.desktop"), dir.list()!!.toList())
+    }
+
+    @Test fun nothing_is_written_through_a_link_or_without_one_person() {
+        // No single person's folder: nowhere to put them.
+        assertNull(AndroidApps.appsDir(tmp.newFolder("empty")))
+        val home = tmp.newFolder("home2"); val person = File(home, "kepler"); person.mkdirs()
+        val elsewhere = tmp.newFolder("elsewhere")
+        Files.createSymbolicLink(File(person, ".local").toPath(), elsewhere.toPath())
+        assertEquals(0, AndroidApps.sync(AndroidApps.appsDir(home)!!, listOf(AndroidApps.Launcher("org.a.one", "One"))))
+        assertEquals(0, elsewhere.list()!!.size)
+        // Turning it off where nothing was ever written creates nothing.
+        val home3 = tmp.newFolder("home3"); File(home3, "kepler").mkdirs()
+        AndroidApps.clear(AndroidApps.appsDir(home3)!!)
+        assertFalse(File(home3, "kepler/.local").exists())
+    }
+}
