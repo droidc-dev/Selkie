@@ -602,8 +602,13 @@ class MainActivity : ComponentActivity() {
                                 onReturnToDesktop = { c -> if (c != state.container) service.selectContainer(c); openDesktop() },
                                 onStopDesktop = { service.stopDesktop() },
                                 onOpenTerminal = { t ->
-                                    if (t.container != state.container) service.selectContainer(t.container)
-                                    openSession = t.id; openTerminal()
+                                    // Where Android is already showing windows, a terminal gets its own.
+                                    val window = (ctx as? android.app.Activity)?.takeIf { !full && TerminalWindowActivity.wanted(it) }
+                                    if (window != null) TerminalWindowActivity.open(window, t.id)
+                                    else {
+                                        if (t.container != state.container) service.selectContainer(t.container)
+                                        openSession = t.id; openTerminal()
+                                    }
                                 },
                                 onStopAll = {
                                     service.stopDesktop()

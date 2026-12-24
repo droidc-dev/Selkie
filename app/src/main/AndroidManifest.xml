@@ -151,6 +151,16 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- One terminal in a window of its own, where Android shows windows side by side. One task per terminal. -->
+        <activity
+            android:name=".TerminalWindowActivity"
+            android:exported="false"
+            android:documentLaunchMode="intoExisting"
+            android:autoRemoveFromRecents="true"
+            android:resizeableActivity="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- Android's document picker for an Open or Save dialog from the desktop (FilePicker), with no window of its own. -->
         <activity
             android:name=".FilePickerActivity"
