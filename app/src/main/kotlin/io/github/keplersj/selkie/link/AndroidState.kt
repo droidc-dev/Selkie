@@ -262,7 +262,66 @@ object AndroidState {
         PhoneStatus("phone", listOf("telephony/operator", "telephony/signal", "telephony/call_state")),
         BodySensors("body", listOf("sensors/steps", "sensors/heart_rate")),
         Location("location", listOf("location/latitude", "location/longitude", "location/accuracy")),
+        Contacts("contacts", listOf(CONTACTS)),
+        Calendar("calendar", listOf(CALENDAR)),
     }
+
+    // ---------------- contacts and calendar: whole files in the formats Linux programs already read ----------------
+
+    /** Every contact as vCards, one after another. */
+    const val CONTACTS = "contacts/all"
+    /** The next [CALENDAR_DAYS] days as one iCalendar file. */
+    const val CALENDAR = "calendar/upcoming"
+    const val CALENDAR_DAYS = 30
+    const val MAX_CONTACTS = 5_000
+    const val MAX_EVENTS = 500
+
+    data class Contact(val name: String, val phones: List<String> = emptyList(), val emails: List<String> = emptyList())
+
+    data class Event(val title: String, val startMillis: Long, val endMillis: Long, val allDay: Boolean = false,
+                     val location: String? = null)
+
+    /** A value in a vCard or iCalendar line: one line, with the format's own separators escaped. */
+    internal fun cardText(v: String): String = v.replace("\\", "\\\\").replace("\r\n", "\n").replace('\r', '\n')
+        .filter { it == '\n' || (it >= ' ' && it != '\u007f') }.trim().take(512)
+        .replace("\n", "\\n").replace(",", "\\,").replace(";", "\\;")
+
+    /** A phone number or address: no escapes to get wrong, so anything that isn't plain is dropped. */
+    private fun cardToken(v: String): String? = v.filter { it > ' ' && it != '\u007f' && it !in ",;:\\\"" }.take(128).ifEmpty { null }
+
+    /** [CONTACTS] as vCard 3.0. Contacts with no name are left out. */
+    fun contacts(all: List<Contact>): Pair<String, String> = CONTACTS to all.asSequence()
+        .filter { it.name.isNotBlank() }.take(MAX_CONTACTS).joinToString("\n") { c ->
+            buildList {
+                add("BEGIN:VCARD"); add("VERSION:3.0"); add("FN:" + cardText(c.name))
+                c.phones.mapNotNull(::cardToken).distinct().forEach { add("TEL:$it") }
+                c.emails.mapNotNull(::cardToken).distinct().forEach { add("EMAIL:$it") }
+                add("END:VCARD")
+            }.joinToString("\n")
+        }
+
+    private fun stamp(millis: Long, pattern: String): String =
+        java.time.format.DateTimeFormatter.ofPattern(pattern).withZone(java.time.ZoneOffset.UTC).format(java.time.Instant.ofEpochMilli(millis))
+
+    /** [CALENDAR] as iCalendar, times in UTC. Android stores an all-day event's days in UTC already. */
+    fun calendar(events: List<Event>): Pair<String, String> = CALENDAR to buildList {
+        add("BEGIN:VCALENDAR"); add("VERSION:2.0"); add("PRODID:-//Selkie//Android calendar//EN")
+        for (e in events.sortedBy { it.startMillis }.take(MAX_EVENTS)) {
+            add("BEGIN:VEVENT")
+            add("UID:${e.startMillis}-${Integer.toHexString((e.title + e.endMillis).hashCode())}@selkie")
+            if (e.allDay) {
+                add("DTSTART;VALUE=DATE:" + stamp(e.startMillis, "yyyyMMdd"))
+                add("DTEND;VALUE=DATE:" + stamp(maxOf(e.endMillis, e.startMillis), "yyyyMMdd"))
+            } else {
+                add("DTSTART:" + stamp(e.startMillis, "yyyyMMdd'T'HHmmss'Z'"))
+                add("DTEND:" + stamp(maxOf(e.endMillis, e.startMillis), "yyyyMMdd'T'HHmmss'Z'"))
+            }
+            add("SUMMARY:" + cardText(e.title).ifEmpty { "(no title)" })
+            e.location?.let(::cardText)?.takeIf { it.isNotEmpty() }?.let { add("LOCATION:$it") }
+            add("END:VEVENT")
+        }
+        add("END:VCALENDAR")
+    }.joinToString("\n")
 
     /** The files that stay unreadable while only [allowed] are allowed. */
     fun refused(allowed: Set<Access>): List<String> = Access.entries.filter { it !in allowed }.flatMap { it.files }
@@ -361,6 +420,8 @@ object AndroidState {
         dnd/mode    off, priority, alarms, silent
         locale/language, timezone/zone, storage/free and storage/total (bytes)
         location/   latitude, longitude (degrees), accuracy (metres): need location allowed
+        contacts/all        every contact as vCards: needs contacts allowed
+        calendar/upcoming   the next 30 days as iCalendar: needs the calendar allowed
 
         A file you cannot read needs something allowed in Selkie: Settings, Android integration,
         Android permissions.
@@ -374,7 +435,7 @@ object AndroidState {
 
     /** The directories in the order the README lists them, for a screen that shows the tree. */
     val ORDER = listOf("battery", "thermal", "power", "network", "wifi", "telephony", "display", "audio", "haptics", "sensors",
-        "device", "theme", "dnd", "locale", "timezone", "storage", "location")
+        "device", "theme", "dnd", "locale", "timezone", "storage", "location", "contacts", "calendar")
 
     /**
      * [values] by directory, in [ORDER], each with its files by name. A null value is a refused file.

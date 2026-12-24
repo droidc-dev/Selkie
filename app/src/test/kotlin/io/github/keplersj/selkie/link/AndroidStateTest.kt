@@ -440,4 +440,54 @@ class AndroidStateTest {
         assertEquals(setOf(AndroidState.Access.Location), StateAccess.decode(setOf("location", "made-up")))
         assertEquals(emptySet<AndroidState.Access>(), StateAccess.decode(null))
     }
+
+    @org.junit.Test fun contacts_are_vcards_with_nothing_that_could_start_another_line() {
+        val (name, text) = AndroidState.contacts(listOf(
+            AndroidState.Contact("Ada Lovelace", listOf("+44 20 7946 0000", "+44 20 7946 0000"), listOf("ada@example.org")),
+            AndroidState.Contact("Smith; Jo, Jr\nEND:VCARD", listOf("555\nTEL:1"), listOf("a b@x;y")),
+            AndroidState.Contact("  ", listOf("1")),
+        ))
+        org.junit.Assert.assertEquals("contacts/all", name)
+        org.junit.Assert.assertEquals(listOf(
+            "BEGIN:VCARD", "VERSION:3.0", "FN:Ada Lovelace", "TEL:+442079460000", "EMAIL:ada@example.org", "END:VCARD",
+            "BEGIN:VCARD", "VERSION:3.0", "FN:Smith\\; Jo\\, Jr\\nEND:VCARD", "TEL:555TEL1", "EMAIL:ab@xy", "END:VCARD",
+        ), text.lines())
+        org.junit.Assert.assertEquals("", AndroidState.contacts(emptyList()).second)
+        org.junit.Assert.assertTrue(io.github.keplersj.selkie.link.AndroidStateTree.isName(name))
+    }
+
+    @org.junit.Test fun the_calendar_is_one_icalendar_file_in_time_order() {
+        val day = 86_400_000L
+        val (name, text) = AndroidState.calendar(listOf(
+            AndroidState.Event("Review, part 2", 1_800_003_600_000, 1_800_007_200_000, location = "Room 4; upstairs"),
+            AndroidState.Event("", 1_800_000_000_000 - 1_800_000_000_000 % day, 1_800_000_000_000 - 1_800_000_000_000 % day + day, allDay = true),
+        ))
+        org.junit.Assert.assertEquals("calendar/upcoming", name)
+        val lines = text.lines()
+        org.junit.Assert.assertEquals("BEGIN:VCALENDAR", lines.first())
+        org.junit.Assert.assertEquals("END:VCALENDAR", lines.last())
+        org.junit.Assert.assertEquals(2, lines.count { it == "BEGIN:VEVENT" })
+        // The all-day one starts earlier, so it comes first, with dates and no times.
+        org.junit.Assert.assertTrue(lines.indexOf("SUMMARY:(no title)") < lines.indexOf("SUMMARY:Review\\, part 2"))
+        org.junit.Assert.assertTrue(lines.contains("DTSTART;VALUE=DATE:20270115"))
+        org.junit.Assert.assertTrue(lines.contains("DTEND;VALUE=DATE:20270116"))
+        org.junit.Assert.assertTrue(lines.contains("DTSTART:20270115T090000Z"))
+        org.junit.Assert.assertTrue(lines.contains("DTEND:20270115T100000Z"))
+        org.junit.Assert.assertTrue(lines.contains("LOCATION:Room 4\\; upstairs"))
+        org.junit.Assert.assertEquals(listOf("BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Selkie//Android calendar//EN", "END:VCALENDAR"),
+            AndroidState.calendar(emptyList()).second.lines())
+    }
+
+    @org.junit.Test fun contacts_and_calendar_are_refused_until_allowed() {
+        org.junit.Assert.assertTrue(AndroidState.refused(emptySet()).containsAll(listOf("contacts/all", "calendar/upcoming")))
+        org.junit.Assert.assertFalse(AndroidState.refused(setOf(AndroidState.Access.Contacts)).contains("contacts/all"))
+        org.junit.Assert.assertEquals(listOf(android.Manifest.permission.READ_CALENDAR), StateAccess.permissions(AndroidState.Access.Calendar))
+    }
+
+    @org.junit.Test fun a_whole_file_is_counted_on_the_screen_not_printed() {
+        org.junit.Assert.assertEquals("87", io.github.keplersj.selkie.ui.shownValue("capacity", "87"))
+        org.junit.Assert.assertEquals("2 contacts", io.github.keplersj.selkie.ui.shownValue("all",
+            AndroidState.contacts(listOf(AndroidState.Contact("A"), AndroidState.Contact("B"))).second))
+        org.junit.Assert.assertEquals("0 events", io.github.keplersj.selkie.ui.shownValue("upcoming", AndroidState.calendar(emptyList()).second))
+    }
 }

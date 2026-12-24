@@ -24,6 +24,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.PowerManager
 import android.os.StatFs
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.Display
 import androidx.core.content.ContextCompat
@@ -235,6 +236,65 @@ class AndroidStateWatcher(
     private var callListening: Any? = null
     @Volatile private var callState: Int? = null
 
+    /** The contacts and calendar files as last read, while their access is allowed. */
+    @Volatile private var contactsText: String? = null
+    @Volatile private var calendarText: String? = null
+    @Volatile private var calendarReadAt = 0L
+    private var contactsObserver: ContentObserver? = null
+    private var calendarObserver: ContentObserver? = null
+
+    private fun observer(h: Handler, reload: () -> Unit) = object : ContentObserver(h) {
+        override fun onChange(selfChange: Boolean) {
+            // A sync changes many rows at once: read once it has settled.
+            h.removeCallbacksAndMessages(this)
+            h.postDelayed({ reload(); changed() }, this, PROVIDER_SETTLE_MS)
+        }
+    }
+
+    private fun readContacts() {
+        contactsText = runCatching {
+            val d = android.provider.ContactsContract.Data.CONTENT_URI
+            val phone = android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE
+            val email = android.provider.ContactsContract.CommonDataKinds.Email.CONTENT_ITEM_TYPE
+            val named = android.provider.ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE
+            val byId = LinkedHashMap<Long, Triple<String, MutableList<String>, MutableList<String>>>()
+            context.contentResolver.query(d,
+                arrayOf(android.provider.ContactsContract.Data.CONTACT_ID, android.provider.ContactsContract.Data.DISPLAY_NAME,
+                    android.provider.ContactsContract.Data.MIMETYPE, android.provider.ContactsContract.Data.DATA1),
+                "${android.provider.ContactsContract.Data.MIMETYPE} IN (?,?,?)", arrayOf(phone, email, named),
+                android.provider.ContactsContract.Data.DISPLAY_NAME)?.use { c ->
+                while (c.moveToNext() && byId.size <= AndroidState.MAX_CONTACTS) {
+                    val entry = byId.getOrPut(c.getLong(0)) { Triple(c.getString(1).orEmpty(), ArrayList(), ArrayList()) }
+                    val value = c.getString(3) ?: continue
+                    when (c.getString(2)) { phone -> entry.second.add(value); email -> entry.third.add(value) }
+                }
+            }
+            AndroidState.contacts(byId.values.map { AndroidState.Contact(it.first, it.second, it.third) }).second
+        }.getOrNull()
+    }
+
+    private fun readCalendar() {
+        calendarText = runCatching {
+            val from = System.currentTimeMillis()
+            val uri = android.provider.CalendarContract.Instances.CONTENT_URI.buildUpon().also {
+                android.content.ContentUris.appendId(it, from)
+                android.content.ContentUris.appendId(it, from + AndroidState.CALENDAR_DAYS * 86_400_000L)
+            }.build()
+            val events = ArrayList<AndroidState.Event>()
+            context.contentResolver.query(uri,
+                arrayOf(android.provider.CalendarContract.Instances.TITLE, android.provider.CalendarContract.Instances.BEGIN,
+                    android.provider.CalendarContract.Instances.END, android.provider.CalendarContract.Instances.ALL_DAY,
+                    android.provider.CalendarContract.Instances.EVENT_LOCATION),
+                null, null, android.provider.CalendarContract.Instances.BEGIN)?.use { c ->
+                while (c.moveToNext() && events.size < AndroidState.MAX_EVENTS) {
+                    events.add(AndroidState.Event(c.getString(0).orEmpty(), c.getLong(1), c.getLong(2), c.getInt(3) != 0, c.getString(4)))
+                }
+            }
+            AndroidState.calendar(events).second
+        }.getOrNull()
+        calendarReadAt = SystemClock.elapsedRealtime()
+    }
+
     private val locationListener = android.location.LocationListener { l -> fix = l; changed() }
 
     /** After the person or Android changed what is allowed: starts and stops what feeds those files. */
@@ -276,6 +336,25 @@ class AndroidStateWatcher(
             sensors.remove("sensors/steps"); sensors.remove("sensors/heart_rate")
         }
 
+        if (AndroidState.Access.Contacts in allowed && contactsObserver == null) {
+            readContacts()
+            contactsObserver = observer(h, ::readContacts).also { o ->
+                runCatching { context.contentResolver.registerContentObserver(android.provider.ContactsContract.Contacts.CONTENT_URI, true, o) }
+            }
+        } else if (AndroidState.Access.Contacts !in allowed && contactsObserver != null) {
+            stopObserving()
+            contactsText = null
+        }
+        if (AndroidState.Access.Calendar in allowed && calendarObserver == null) {
+            readCalendar()
+            calendarObserver = observer(h, ::readCalendar).also { o ->
+                runCatching { context.contentResolver.registerContentObserver(android.provider.CalendarContract.CONTENT_URI, true, o) }
+            }
+        } else if (AndroidState.Access.Calendar !in allowed && calendarObserver != null) {
+            stopObserving(calendar = true)
+            calendarText = null
+        }
+
         val tm = context.getSystemService(android.telephony.TelephonyManager::class.java)
         if (AndroidState.Access.PhoneStatus in allowed && callListening == null && tm != null) runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -297,6 +376,12 @@ class AndroidStateWatcher(
         } else if (AndroidState.Access.PhoneStatus !in allowed && callListening != null) {
             stopCallListening(tm)
         }
+    }
+
+    private fun stopObserving(calendar: Boolean = false) {
+        val o = if (calendar) calendarObserver else contactsObserver
+        o?.let { runCatching { context.contentResolver.unregisterContentObserver(it) } }
+        if (calendar) calendarObserver = null else contactsObserver = null
     }
 
     private fun stopCallListening(tm: android.telephony.TelephonyManager?) {
@@ -341,6 +426,15 @@ class AndroidStateWatcher(
                 callState = callState,
             ))
         }
+        if (AndroidState.Access.Contacts in allowed) put(AndroidState.CONTACTS, contactsText ?: AndroidState.UNKNOWN)
+        if (AndroidState.Access.Calendar in allowed) {
+            // The window of days moves on even when no event changes.
+            if (calendarObserver != null && SystemClock.elapsedRealtime() - calendarReadAt > CALENDAR_STALE_MS) {
+                calendarReadAt = SystemClock.elapsedRealtime()
+                handler?.post { readCalendar(); changed() }
+            }
+            put(AndroidState.CALENDAR, calendarText ?: AndroidState.UNKNOWN)
+        }
         if (AndroidState.Access.BodySensors in allowed) {
             put("sensors/steps", sensors["sensors/steps"] ?: AndroidState.UNKNOWN)
             put("sensors/heart_rate", sensors["sensors/heart_rate"] ?: AndroidState.UNKNOWN)
@@ -384,6 +478,8 @@ class AndroidStateWatcher(
         runCatching { context.getSystemService(SensorManager::class.java)?.unregisterListener(bodyListener) }
         runCatching { context.getSystemService(android.location.LocationManager::class.java)?.removeUpdates(locationListener) }
         stopCallListening(context.getSystemService(android.telephony.TelephonyManager::class.java))
+        stopObserving(); stopObserving(calendar = true)
+        contactsText = null; calendarText = null
         locating = false
         bodySensing = false
         fix = null
@@ -503,6 +599,8 @@ class AndroidStateWatcher(
         i.getIntExtra(Intent.EXTRA_DOCK_STATE, Intent.EXTRA_DOCK_STATE_UNDOCKED) != Intent.EXTRA_DOCK_STATE_UNDOCKED
 
     private companion object {
+        const val PROVIDER_SETTLE_MS = 2_000L
+        const val CALENDAR_STALE_MS = 3_600_000L
         const val SETTLE_MS = 250L
         const val WRITES_MS = 400L
         const val LOCATION_MS = 30_000L

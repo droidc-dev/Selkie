@@ -41,6 +41,8 @@ internal object StateAccessText {
         Access.WifiDetails -> "Wi-Fi network name"
         Access.PhoneStatus -> "Phone status"
         Access.BodySensors -> "Steps and heart rate"
+        Access.Contacts -> "Contacts"
+        Access.Calendar -> "Calendar"
     }
 
     /** `location/latitude, longitude, accuracy` */
@@ -51,6 +53,8 @@ internal object StateAccessText {
         Access.WifiDetails -> "Let Linux read the name of your Wi-Fi network?"
         Access.PhoneStatus -> "Let Linux read your mobile network and whether you are on a call?"
         Access.BodySensors -> "Let Linux read your steps and heart rate?"
+        Access.Contacts -> "Let Linux read your contacts?"
+        Access.Calendar -> "Let Linux read your calendar?"
     }
 
     fun detail(a: Access): String = when (a) {
@@ -62,6 +66,10 @@ internal object StateAccessText {
             "offhook. Never a phone number."
         Access.BodySensors -> "Linux gets the step count since the phone started and, on a device that measures it, " +
             "your heart rate."
+        Access.Contacts -> "Every program in every container can read the name, phone numbers and email addresses of " +
+            "everyone in your contacts, as one vCard file. Linux can't change them."
+        Access.Calendar -> "Every program in every container can read the title, time and place of your events for the " +
+            "next ${io.github.keplersj.selkie.link.AndroidState.CALENDAR_DAYS} days, as one iCalendar file. Linux can't change them."
     }
 
     /** What the row says under its title. [chosen] is Selkie's switch; [granted] is Android's answer. */

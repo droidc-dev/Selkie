@@ -21,6 +21,8 @@ object StateAccess {
         Access.WifiDetails -> listOf(Manifest.permission.ACCESS_FINE_LOCATION)
         Access.PhoneStatus -> listOf(Manifest.permission.READ_PHONE_STATE)
         Access.BodySensors -> listOf(Manifest.permission.ACTIVITY_RECOGNITION, Manifest.permission.BODY_SENSORS)
+        Access.Contacts -> listOf(Manifest.permission.READ_CONTACTS)
+        Access.Calendar -> listOf(Manifest.permission.READ_CALENDAR)
     }
 
     /** Whether what Android answered is enough: [held] says which permissions Selkie has. */

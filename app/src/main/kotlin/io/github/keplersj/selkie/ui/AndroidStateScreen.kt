@@ -82,7 +82,7 @@ fun AndroidStateContent(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(name, style = MonoStyle, color = cs.onSurface, modifier = Modifier.weight(1f))
-                        if (value != null) Text(value, style = MonoStyle, color = cs.onSurfaceVariant)
+                        if (value != null) Text(shownValue(name, value), style = MonoStyle, color = cs.onSurfaceVariant)
                         else StatusChip(refusedReason(dir), tone = ChipTone.Neutral)
                     }
                 }
@@ -116,4 +116,12 @@ fun AndroidStateScreen(service: SessionService, container: String, onBack: () ->
         value = withContext(Dispatchers.IO) { runCatching { service.androidStateShared(container) }.getOrDefault(false) }
     }
     AndroidStateContent(container, shared, values, onBack)
+}
+
+/** A value for the list: a whole file such as the contacts is counted, not printed on the screen. */
+internal fun shownValue(name: String, value: String): String = when {
+    '\n' !in value -> value
+    name == "all" -> "${value.lineSequence().count { it == "BEGIN:VCARD" }} contacts"
+    name == "upcoming" -> "${value.lineSequence().count { it == "BEGIN:VEVENT" }} events"
+    else -> "${value.lineSequence().count()} lines"
 }
