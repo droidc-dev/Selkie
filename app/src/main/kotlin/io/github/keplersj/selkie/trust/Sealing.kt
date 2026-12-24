@@ -19,6 +19,9 @@ object Sealing {
     /** The name of `enter --seal` in the engine's `version`. */
     const val FEATURE = "enter-seal"
 
+    /** The name of `enter --join` in the engine's `version`: a whole session in one root-mode container. */
+    const val JOIN = "enter-join"
+
     /** Whether to ask the engine at all: its check runs as root, which may ask the person. */
     fun mayAsk(rootMode: Boolean, su: Boolean, features: Set<String>): Boolean =
         rootMode && su && FEATURE in features

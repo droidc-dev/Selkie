@@ -62,6 +62,13 @@ object RootShell {
         return listOf(su, "-c", "[ -s $q ] && kill -TERM \"\$(cat $q)\"; rm -f $q")
     }
 
+    /**
+     * Empties [dirs] as root, keeping the directories: what a root-mode container wrote under Selkie's
+     * own `/run` and `/tmp` belongs to root, and the app can't remove it.
+     */
+    fun clear(su: String, dirs: List<File>): List<String> =
+        listOf(su, "-c", dirs.joinToString("; ") { "find ${quote(it.path)} -mindepth 1 -delete" })
+
     /** Clean environment for the `su` client itself. */
     fun suEnv(home: File): Map<String, String> = linkedMapOf(
         "PATH" to "/system/bin:/system/xbin", "HOME" to home.path,

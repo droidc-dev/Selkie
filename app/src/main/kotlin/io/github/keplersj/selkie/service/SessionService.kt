@@ -677,7 +677,18 @@ class SessionService : Service() {
             val pidFile = File(env.rootSessions, "$id.pid")
             val inv = withContext(Dispatchers.IO) {
                 val storage = storageFor(env, spec)
-                if (env.useRoot) {
+                val launcher = rootLauncher(env, _state.value.takeIf { it.container == env.container }?.status?.current?.id)
+                if (launcher != null) {
+                    // The container's services first, as without root: the terminal joins the container
+                    // their keeper made, and shares its session bus and its link to Android.
+                    env.rootSessions.mkdirs()
+                    val b = ensureServices(env) {
+                        GuestFiles.prepare(env, spec, extraBinds = storage.binds)
+                        ProotCommandBuilder(env, spec, overlays = GuestFiles.prepareSelinuxHiding(env),
+                            guestEnv = GuestFiles.guestEnv(env, spec), root = launcher)
+                    }
+                    b.interactiveShell(pidFile)
+                } else if (env.useRoot) {
                     GuestFiles.prepare(env, spec, extraBinds = storage.binds)
                     env.rootSessions.mkdirs()
                     EnterCommandBuilder(env, spec, overlays = GuestFiles.prepareSelinuxHiding(env),
@@ -1510,7 +1521,9 @@ class SessionService : Service() {
      */
     private class ContainerServices(
         val container: String,
-        val keeper: Process?, val spawner: RootAskHost?, val link: GuestLink?) {
+        val keeper: Process?, val spawner: RootAskHost?, val link: GuestLink?,
+        /** Root mode: `su` and the file with the keeper's root process id, which ending [keeper] doesn't reach. */
+        val rootKeeper: Pair<String, File>? = null) {
         val alive: Boolean get() = keeper?.isAlive != false && spawner?.process?.isAlive != false
     }
     /** By container; guarded by itself, since sessions start on IO threads. */
@@ -1668,6 +1681,23 @@ class SessionService : Service() {
     private val sealChecks = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
     private val engineFeatures = java.util.concurrent.ConcurrentHashMap<String, Set<String>>()
 
+    /** The engine's features, read once for each command that runs it. Blocking the first time. */
+    private fun featuresOf(env: EngineEnv): Set<String>? =
+        engineFeatures[env.droidcCommand.joinToString(" ")]
+            ?: kotlinx.coroutines.runBlocking { DroidcClient(env).versionInfo() }?.features
+                ?.also { engineFeatures[env.droidcCommand.joinToString(" ")] = it }
+
+    /**
+     * How [env]'s container runs a whole session in root mode: null without root mode, and with an
+     * engine that can only start one command in a container of its own (terminals only, as before).
+     * Blocking: call on IO.
+     */
+    private fun rootLauncher(env: EngineEnv, id: String?): io.github.keplersj.selkie.proot.RootLauncher? {
+        val su = env.su?.takeIf { env.useRoot } ?: return null
+        if (io.github.keplersj.selkie.trust.Sealing.JOIN !in featuresOf(env).orEmpty()) return null
+        return io.github.keplersj.selkie.proot.RootLauncher(su, File(env.rootSessions, "keeper.pid"), sealed(env, id))
+    }
+
     /**
      * Whether [env]'s container, at deployment [id], runs sealed off from the others ([Sealing]).
      * Blocking the first time for each deployment: the engine is asked as root. Call on IO.
@@ -1675,9 +1705,7 @@ class SessionService : Service() {
     private fun sealed(env: EngineEnv, id: String?): Boolean {
         if (!env.useRoot) return false
         val client = DroidcClient(env)
-        val features = engineFeatures.getOrPut(env.droidcCommand.joinToString(" ")) {
-            kotlinx.coroutines.runBlocking { client.versionInfo() }?.features ?: return false
-        }
+        val features = featuresOf(env) ?: return false
         if (!io.github.keplersj.selkie.trust.Sealing.mayAsk(env.rootMode, env.su != null, features)) return false
         // A deployment Selkie can't name is asked about each time: the answer may be another's.
         val key = if (id.isNullOrEmpty()) null else "${env.container}/$id"
@@ -1811,6 +1839,12 @@ class SessionService : Service() {
             // spawner that still runs stays: a new one would have to stop the root commands it started (#236).
             val spawner = cur?.spawner?.takeIf { it.process.isAlive }
             cur?.let { stopServices(it, wait = true, keepSpawner = spawner != null) }
+            // What a root-mode container left in Selkie's /run and /tmp is root's: only root removes it.
+            val rootKeeper = File(env.rootSessions, "keeper.pid").takeIf { env.useRoot }
+            if (rootKeeper != null) env.su?.let { su ->
+                runCatching { ProcessBuilder(RootShell.killFromFile(su, rootKeeper)).start().waitFor() }
+                runCatching { ProcessBuilder(RootShell.clear(su, listOf(env.guestRun, env.guestTmp))).start().waitFor() }
+            }
             // Before the spawner starts, so its log in the guest's /run is created after the clear.
             GuestRuntime.clearForBoot(env, servicesRunning = cur != null)
             val b = prepare()
@@ -1826,6 +1860,7 @@ class SessionService : Service() {
                 keeper = startService(b.userServices(), env.userServicesLog),
                 spawner = spawner ?: if (b.hasShims) startSpawner(env, b) else null,
                 link = startLink(b, env),
+                rootKeeper = rootKeeper?.let { f -> env.su?.let { it to f } },
             )
             return b
         }
@@ -1995,6 +2030,11 @@ class SessionService : Service() {
         guestNotifier.cancelContainer(s.container)
         scope.launch(Dispatchers.Main) { sensorWatcher?.want(s.container, SensorsWanted()) }
         val procs = listOfNotNull(s.keeper, s.spawner?.process?.takeUnless { keepSpawner })
+        // The keeper's `enter` is the container: ending it ends every command that joined it.
+        s.rootKeeper?.let { (su, f) ->
+            val kill = { runCatching { ProcessBuilder(RootShell.killFromFile(su, f)).start().waitFor() }; Unit }
+            if (wait) kill() else Thread(kill).start()
+        }
         procs.forEach { it.destroy() }
         val reap = { procs.forEach { if (!it.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) it.destroyForcibly() } }
         if (wait) reap() else Thread(reap).start()

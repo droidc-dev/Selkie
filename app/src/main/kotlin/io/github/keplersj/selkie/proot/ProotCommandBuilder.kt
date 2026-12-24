@@ -11,6 +11,13 @@ data class Invocation(val argv: List<String>, val env: Map<String, String>) {
     val envArray: Array<String> get() = env.map { "${it.key}=${it.value}" }.toTypedArray()
 }
 
+/**
+ * How a root-mode container's commands are run ([ProotCommandBuilder.command]): [su], the file the
+ * keeper's `enter` records its process id in, and whether droidc can seal the container on this device
+ * ([io.github.keplersj.selkie.trust.Sealing]).
+ */
+data class RootLauncher(val su: String, val keeperPid: File, val seal: Boolean)
+
 /** Set Linux's default mask without changing the Android app's process-wide umask. */
 internal fun guestCommand(argv: List<String>): List<String> =
     listOf("/system/bin/sh", "-c", "umask 022; exec \"\$@\"", "sh") + argv
@@ -37,6 +44,8 @@ class ProotCommandBuilder(
     /** Android's shared storage, where the container's settings put it ([io.github.keplersj.selkie.storage.SharedStorage]). */
     private val storage: List<Bind> = emptyList(),
     private val hostUsbDir: File = File("/dev/bus/usb"),
+    /** Root mode: every command goes through `su` and `droidc enter` instead of proot. */
+    private val root: RootLauncher? = null,
 ) {
     fun prootArgs(rootMode: Boolean = false): List<String> = buildList {
         add(env.prootBin.path)
@@ -99,20 +108,74 @@ class ProotCommandBuilder(
     /** Whether the guest's sudo/su/pkexec need [spawnServer] (droidc lists shims only under proot). */
     val hasShims: Boolean get() = spec.shims.isNotEmpty()
 
-    /** Run an arbitrary guest command (non-interactive; used by tests and tools). */
-    fun command(guestCmd: List<String>, rootMode: Boolean = false): Invocation {
+    /**
+     * Run a guest command with [extra] added to its environment. [rootMode] is proot's fake root.
+     * With a [RootLauncher] the command runs through `su` instead: [keeper] makes the container, and
+     * every other command joins the one the keeper made. [pidFile] gets the root process's id, for
+     * stopping it: ending `su` doesn't reach it.
+     */
+    fun command(
+        guestCmd: List<String>,
+        rootMode: Boolean = false,
+        extra: Map<String, String> = emptyMap(),
+        keeper: Boolean = false,
+        pidFile: File? = null,
+    ): Invocation {
+        root?.let { return rootCommand(it, guestCmd, extra, keeper, pidFile) }
         val ld = (guestEnv + spec.env).filterKeys { it.startsWith("LD_") }
         val cmd = if (ld.isEmpty()) guestCmd else
             listOf("/usr/bin/env") + ld.map { (key, value) -> "$key=$value" } + guestCmd
-        return Invocation(guestCommand(prootArgs(rootMode) + cmd), environment())
+        return Invocation(guestCommand(prootArgs(rootMode) + cmd), environment() + extra)
+    }
+
+    /**
+     * `su -c` running `droidc enter` (droidc design doc, "`enter`"). The keeper's `enter` makes the
+     * container: its namespaces, Selkie's `/run` and `/tmp` under the deployment's own binds, the guest
+     * droidc, and sealed off where [RootLauncher.seal] says the engine can. The rest are
+     * `enter --join` on the keeper's pid file, which droidc waits for. droidc sets the deployment's
+     * environment itself; what Selkie adds goes as `--env`, where the deployment's own values win.
+     */
+    private fun rootCommand(r: RootLauncher, guestCmd: List<String>, extra: Map<String, String>, keeper: Boolean, pidFile: File?): Invocation {
+        val guest = LinkedHashMap<String, String>()
+        for ((k, v) in guestEnv) if (!k.startsWith("LD_") && k !in spec.env) guest[k] = v
+        if (BuildConfig.DEBUG) guest["DROIDC_LOGCAT"] = "auto"
+        if ("ADB_SERVER_SOCKET" !in spec.env) guest["ADB_SERVER_SOCKET"] = ADB_SERVER_SOCKET
+        guest.putAll(extra)
+        val args = buildList {
+            addAll(io.github.keplersj.selkie.engine.DroidcArgs.global(env, json = false))
+            add("enter")
+            if (keeper) {
+                fun bind(host: String, guest: String) { add("--bind"); add("$host:$guest") }
+                bind(env.droidcGuestBin.path, "/usr/bin/droidc")
+                bind(resolvConf.path, "/etc/resolv.conf")
+                for ((g, host) in overlays.toSortedMap()) bind(host.path, g)
+                bind(env.guestRun.path, "/run")
+                bind(env.guestTmp.path, "/tmp")
+                add("--hostname"); add("selkie")
+                if (r.seal) add("--seal")
+            } else {
+                add("--join"); add(r.keeperPid.path)
+            }
+            for ((k, v) in guest) { add("--env"); add("$k=$v") }
+            add("--")
+            addAll(guestCmd)
+        }
+        val droidcEnv = linkedMapOf("HOME" to env.filesDir.path, "TMPDIR" to env.cacheDir.path, "PATH" to "/system/bin")
+            .apply { putAll(env.droidcLaunchEnv) }
+        val pid = if (keeper) r.keeperPid else pidFile
+        val preamble = listOfNotNull(pid?.let { io.github.keplersj.selkie.engine.RootShell.pidToFile(it) }, "umask 022").joinToString("; ")
+        return Invocation(
+            io.github.keplersj.selkie.engine.RootShell.su(r.su, args, droidcEnv, preamble),
+            io.github.keplersj.selkie.engine.RootShell.suEnv(env.filesDir) + mapOf("TERM" to (spec.env["TERM"] ?: "xterm-256color")),
+        )
     }
 
     /**
      * Interactive login shell under the guest supervisor, which joins the container's session bus (or
      * `systemd --user`) from [userServices].
      */
-    fun interactiveShell(): Invocation = command(listOf("/usr/bin/droidc", "supervise", "--", "/bin/bash", "-l"))
-        .let { it.copy(env = it.env + joinUserServices) }
+    fun interactiveShell(pidFile: File? = null): Invocation =
+        command(listOf("/usr/bin/droidc", "supervise", "--", "/bin/bash", "-l"), extra = joinUserServices, pidFile = pidFile)
 
     /**
      * The container's shared session bus or `systemd --user` (`droidc user-services`), which Selkie runs in
@@ -122,10 +185,11 @@ class ProotCommandBuilder(
      * stops it when the container's last session ends.
      */
     fun userServices(): Invocation {
-        val inv = command(listOf("/usr/bin/droidc", "user-services", "--systemd", "auto", "--stay"))
         // The user manager starts the desktop's own services (the shell, PipeWire), so it needs the
-        // session's settings, not only the session.
-        return inv.copy(env = inv.env + sessionDefaults + systemdDiagnostics)
+        // session's settings, not only the session. In root mode this command is the one that makes
+        // the container; everything else joins it.
+        return command(listOf("/usr/bin/droidc", "user-services", "--systemd", "auto", "--stay"),
+            extra = sessionDefaults + systemdDiagnostics, keeper = true)
     }
 
     /**
@@ -138,8 +202,7 @@ class ProotCommandBuilder(
      * PipeWire source the default input and plays into it the raw 48 kHz mono S16LE written to its stdin.
      */
     fun audioIn(timeout: Int = AUDIO_OUT_WAIT_SECONDS): Invocation =
-        command(listOf("/usr/bin/droidc", "supervise", "--", "/usr/bin/droidc", "audio-in", "--timeout", timeout.toString()))
-            .let { it.copy(env = it.env + sessionDefaults + joinUserServices) }
+        command(listOf("/usr/bin/droidc", "supervise", "--", "/usr/bin/droidc", "audio-in", "--timeout", timeout.toString()), extra = sessionDefaults + joinUserServices)
 
     /**
      * Android's camera for the guest: `droidc camera-in` under the supervisor, a PipeWire camera that
@@ -147,34 +210,29 @@ class ProotCommandBuilder(
      */
     fun cameraIn(width: Int, height: Int, fps: Int, timeout: Int = AUDIO_OUT_WAIT_SECONDS): Invocation =
         command(listOf("/usr/bin/droidc", "supervise", "--", "/usr/bin/droidc", "camera-in", "--width", width.toString(),
-            "--height", height.toString(), "--fps", fps.toString(), "--timeout", timeout.toString()))
-            .let { it.copy(env = it.env + sessionDefaults + joinUserServices) }
+            "--height", height.toString(), "--fps", fps.toString(), "--timeout", timeout.toString()), extra = sessionDefaults + joinUserServices)
 
     /** The Android screen for the ScreenCast portal: `droidc camera-in --screen`, raw I420 on stdin. */
     fun screenIn(width: Int, height: Int, fps: Int, timeout: Int = AUDIO_OUT_WAIT_SECONDS): Invocation =
         command(listOf("/usr/bin/droidc", "supervise", "--", "/usr/bin/droidc", "camera-in", "--screen", "--width", width.toString(),
-            "--height", height.toString(), "--fps", fps.toString(), "--timeout", timeout.toString()))
-            .let { it.copy(env = it.env + sessionDefaults + joinUserServices) }
+            "--height", height.toString(), "--fps", fps.toString(), "--timeout", timeout.toString()), extra = sessionDefaults + joinUserServices)
 
     fun audioOut(timeout: Int = AUDIO_OUT_WAIT_SECONDS): Invocation =
-        command(listOf("/usr/bin/droidc", "supervise", "--", "/usr/bin/droidc", "audio-out", "--timeout", timeout.toString()))
-            .let { it.copy(env = it.env + sessionDefaults + joinUserServices) }
+        command(listOf("/usr/bin/droidc", "supervise", "--", "/usr/bin/droidc", "audio-out", "--timeout", timeout.toString()), extra = sessionDefaults + joinUserServices)
 
     /**
      * The desktop's channel to Android: `droidc host-link` under the supervisor (for the session bus and
      * the session's settings), JSON lines both ways. See [io.github.keplersj.selkie.link.GuestLink].
      */
     fun hostLink(): Invocation =
-        command(listOf("/usr/bin/droidc", "supervise", "--", "/usr/bin/droidc", "host-link"))
-            .let { it.copy(env = it.env + sessionDefaults + joinUserServices) }
+        command(listOf("/usr/bin/droidc", "supervise", "--", "/usr/bin/droidc", "host-link"), extra = sessionDefaults + joinUserServices)
 
     /**
      * The guest's media players for Android: `droidc media` under the supervisor (for the session bus),
      * which prints them as JSON lines and takes commands such as `play-pause <player>` on stdin.
      */
     fun media(timeout: Int = AUDIO_OUT_WAIT_SECONDS): Invocation =
-        command(listOf("/usr/bin/droidc", "supervise", "--", "/usr/bin/droidc", "media", "--timeout", timeout.toString()))
-            .let { it.copy(env = it.env + sessionDefaults + joinUserServices) }
+        command(listOf("/usr/bin/droidc", "supervise", "--", "/usr/bin/droidc", "media", "--timeout", timeout.toString()), extra = sessionDefaults + joinUserServices)
 
     /**
      * The host file behind [guestPath] in this container: through the binds (the longest match wins),
@@ -229,9 +287,10 @@ class ProotCommandBuilder(
     fun graphicalSession(width: Int, height: Int, scale: Float = 1f, sessionId: String? = null): Invocation {
         val inv = command(listOf("/usr/bin/droidc", "supervise", "--session", "--systemd", "auto") +
             (if (sessionId != null) listOf("--session-id", sessionId) else emptyList()) +
-            listOf("--width", width.toString(), "--height", height.toString(), "--scale", scale.toString()))
-        return inv.copy(env = inv.env + systemdDiagnostics + sessionDefaults + joinUserServices +
-            mapOf("WAYLAND_DISPLAY" to EngineEnv.WAYLAND_DISPLAY))
+            listOf("--width", width.toString(), "--height", height.toString(), "--scale", scale.toString()),
+            extra = systemdDiagnostics + sessionDefaults + joinUserServices +
+                mapOf("WAYLAND_DISPLAY" to EngineEnv.WAYLAND_DISPLAY))
+        return inv
     }
 
     /**
@@ -240,9 +299,9 @@ class ProotCommandBuilder(
      */
     fun app(argv: List<String>): Invocation {
         require(argv.isNotEmpty()) { "no command" }
-        val inv = command(listOf("/usr/bin/droidc", "supervise", "--systemd", "auto", "--") + argv)
-        return inv.copy(env = inv.env + systemdDiagnostics + sessionDefaults + joinUserServices + waylandOnly +
-            mapOf("WAYLAND_DISPLAY" to EngineEnv.WAYLAND_DISPLAY))
+        return command(listOf("/usr/bin/droidc", "supervise", "--systemd", "auto", "--") + argv,
+            extra = systemdDiagnostics + sessionDefaults + joinUserServices + waylandOnly +
+                mapOf("WAYLAND_DISPLAY" to EngineEnv.WAYLAND_DISPLAY))
     }
 
     /** Toolkits that would try X11 first (there is no X server) go straight to Wayland. */
