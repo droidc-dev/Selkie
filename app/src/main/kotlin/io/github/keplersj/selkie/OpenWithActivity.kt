@@ -67,13 +67,14 @@ class OpenWithActivity : ComponentActivity() {
                     val root = remember { engineEnvFrom(this, dns = emptyList()).droidcRoot }
                     val ready = service != null && state != null && state.trustLoaded
                     val names = if (!ready) emptyList() else state!!.containers.map { it.name }
-                        .filter { service!!.allows(it, Bridge.Files) && !rootModeEnabled(this, it) }
+                        .filter { service!!.allows(it, Bridge.Files) && (!rootModeEnabled(this, it) || rootSu != null) }
                     val targets by produceState<List<OpenWithTarget>?>(null, ready, names) {
                         if (!ready) return@produceState
                         value = names.flatMap { c ->
                             val home = HomeFiles.homeDir(root, c)
                             // Without one person's home folder, Selkie can't tell the app where the copy is.
-                            if (HomeFiles.top(home)?.let { OpenWith.guestHome(home, it) } == null) emptyList()
+                            // A root-mode container's home isn't Selkie's to read: root finds it when it copies.
+                            if (!rootModeEnabled(this@OpenWithActivity, c) && HomeFiles.top(home)?.let { OpenWith.guestHome(home, it) } == null) emptyList()
                             else OpenWith.apps(service!!.readApps(c).getOrNull()?.apps.orEmpty(), mime).map { OpenWithTarget(c, it) }
                         }
                     }
@@ -120,8 +121,32 @@ class OpenWithActivity : ComponentActivity() {
     private class Copy(val file: java.io.File, val guestPath: String, val fingerprint: String?)
 
     /** Copies the file into [container]'s Downloads. */
+    private val rootSu: String? by lazy { io.github.keplersj.selkie.engine.RootShell.findSu() }
+
+    /**
+     * Root mode's [copyIn]: through Selkie's cache, then by root. The copy can't be read back by Selkie,
+     * so a change the app makes isn't offered to the Android file.
+     */
+    private fun copyInAsRoot(su: String, home: java.io.File, uri: Uri, name: String): Copy? {
+        val stage = java.io.File(cacheDir, "open-with/${java.util.UUID.randomUUID()}")
+        return try {
+            if (!stage.mkdirs()) return null
+            val staged = java.io.File(stage, "0")
+            contentResolver.openInputStream(uri)?.use { src -> staged.outputStream().use { src.copyTo(it) } } ?: return null
+            val script = ShareIn.rootScript(home, OpenWith.FOLDER, listOf(staged to name)) ?: return null
+            val saved = ShareIn.runRoot(su, script).singleOrNull() ?: return null
+            OpenWith.guestPathOf(home, saved)?.let { Copy(saved, it, null) }
+        } catch (_: Exception) {
+            null
+        } finally {
+            stage.listFiles()?.forEach { it.delete() }
+            stage.delete()
+        }
+    }
+
     private fun copyIn(root: java.io.File, container: String, uri: Uri, name: String): Copy? = runCatching {
         val home = HomeFiles.homeDir(root, container)
+        rootSu?.takeIf { rootModeEnabled(this, container) }?.let { return copyInAsRoot(it, home, uri, name) }
         val top = HomeFiles.top(home) ?: return null
         val guestHome = OpenWith.guestHome(home, top) ?: return null
         val saved = contentResolver.openInputStream(uri)?.use { ShareIn.save(top, OpenWith.FOLDER, name, it) } ?: return null

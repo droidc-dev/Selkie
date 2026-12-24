@@ -72,8 +72,16 @@ class ShareInTest {
             return p.waitFor() to out
         }
         val script = ShareIn.rootScript(home, "Downloads", listOf(a to "it's a note.txt", b to "it's a note.txt", a to "../up", b to ""))!!
-        assertEquals(0 to listOf("saved", "saved", "saved", "saved"), run(script))
+        val (code, out) = run(script)
         val dir = java.io.File(me, "Downloads")
+        assertEquals(0, code)
+        assertEquals(listOf("it's a note.txt", "it's a note (1).txt", "_up", "shared").map { java.io.File(dir, it) }, ShareIn.saved(out))
+        // Where the app finds the first one, and nothing outside one person's Downloads.
+        assertEquals("/home/me/Downloads/it's a note.txt", OpenWith.guestPathOf(home, ShareIn.saved(out).first()))
+        assertEquals(null, OpenWith.guestPathOf(home, java.io.File(home, "me/.ssh/x")))
+        assertEquals(null, OpenWith.guestPathOf(home, java.io.File("/etc/passwd")))
+        assertEquals("a b" to ".txt", ShareIn.nameParts("a\nb.txt".replace("\n", " ")))
+        assertEquals("ab" to ".txt", ShareIn.nameParts("a\nb.txt"))
         assertEquals(listOf("_up", "it's a note (1).txt", "it's a note.txt", "shared"), dir.list()!!.sorted())
         assertEquals("one", java.io.File(dir, "it's a note.txt").readText())
         assertEquals("two", java.io.File(dir, "it's a note (1).txt").readText())

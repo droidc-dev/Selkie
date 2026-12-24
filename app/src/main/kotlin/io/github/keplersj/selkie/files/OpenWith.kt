@@ -29,6 +29,16 @@ object OpenWith {
     /** Where the copy [saved] is for the app: `/home/kepler/Downloads/notes.md`. */
     fun guestPath(guestHome: String, saved: File): String = "$guestHome/$FOLDER/${saved.name}"
 
+    /**
+     * Root mode: where the copy root made at [saved] is for the app, when it is in one person's folder
+     * under the container's `/home` ([homeDir] on disk). Null otherwise.
+     */
+    fun guestPathOf(homeDir: File, saved: File): String? {
+        val rel = saved.relativeToOrNull(homeDir)?.path?.split(File.separatorChar) ?: return null
+        if (rel.size != 3 || rel[1] != FOLDER || rel.any { !HomeFiles.isShown(it) }) return null
+        return "/home/" + rel.joinToString("/")
+    }
+
     /** What a file holds, to tell later whether an app changed it: its SHA-256. Null when it can't be read. */
     fun fingerprint(file: File): String? = runCatching {
         val md = java.security.MessageDigest.getInstance("SHA-256")

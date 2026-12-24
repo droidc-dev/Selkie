@@ -44,7 +44,8 @@ object ShareIn {
 
     /** The name [wanted] becomes ([HomeFiles.freeName]'s cleaning), split where a number would go; null if unusable. */
     fun nameParts(wanted: String): Pair<String, String>? {
-        val clean = wanted.ifBlank { "shared" }.replace('/', '_').replace("\u0000", "").trim().trimStart('.').take(200)
+        // No line breaks either: the script answers a line for each file.
+        val clean = wanted.ifBlank { "shared" }.replace('/', '_').filter { it >= ' ' && it != '\u007f' }.trim().trimStart('.').take(200)
         if (!HomeFiles.isShown(clean)) return null
         val dot = clean.lastIndexOf('.').takeIf { it > 0 } ?: return clean to ""
         return clean.substring(0, dot) to clean.substring(dot)
@@ -54,7 +55,7 @@ object ShareIn {
      * Root mode's [save]: a shell script, for root, that copies each of [files] (a file of Selkie's and
      * the name to give it) into [folder] of the one person's home under [homeDir], owned like that home.
      * The container's files belong to its own users, so Selkie can't write them itself. Prints `saved`
-     * for each file it copied. Nothing is followed through a link, and nothing is replaced.
+     * and the new file's path for each file it copied ([runRoot] reads them). Nothing is followed through a link, and nothing is replaced.
      */
     fun rootScript(homeDir: File, folder: String, files: List<Pair<File, String>>): String? {
         if (!HomeFiles.isShown(folder)) return null
@@ -80,12 +81,23 @@ object ShareIn {
             |    [ "${'$'}i" -gt 999 ] && return 1
             |    t="${'$'}dir/${'$'}2 (${'$'}i)${'$'}3"; i=${'$'}((i+1))
             |  done
-            |  (set -C; cat "${'$'}1" > "${'$'}t") 2>/dev/null && chown "${'$'}own" "${'$'}t" && chmod 644 "${'$'}t" && echo saved
+            |  (set -C; cat "${'$'}1" > "${'$'}t") 2>/dev/null && chown "${'$'}own" "${'$'}t" && chmod 644 "${'$'}t" && printf 'saved %s\n' "${'$'}t"
             |}
             |${copies.joinToString("\n")}
             |exit 0
         """.trimMargin()
     }
+
+    /** Runs [script] ([rootScript]) as root and returns the files it made. Blocking. */
+    fun runRoot(su: String, script: String): List<File> = runCatching {
+        val p = ProcessBuilder(io.github.keplersj.selkie.engine.RootShell.script(su, script)).redirectErrorStream(true).start()
+        val out = p.inputStream.bufferedReader().readLines()
+        p.waitFor()
+        saved(out)
+    }.getOrDefault(emptyList())
+
+    /** The files a run of [rootScript] says it made. */
+    fun saved(lines: List<String>): List<File> = lines.filter { it.startsWith("saved /") }.map { File(it.removePrefix("saved ")) }
 
     /**
      * Copies [input] into [folder] of the home folder [top] as [name], or the next free name, and returns

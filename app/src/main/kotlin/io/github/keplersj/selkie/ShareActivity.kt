@@ -169,10 +169,7 @@ class ShareActivity : ComponentActivity() {
                 }.getOrNull()
             }
             val script = ShareIn.rootScript(homeDir, folder, staged) ?: return 0
-            val p = ProcessBuilder(io.github.keplersj.selkie.engine.RootShell.script(su, script)).redirectErrorStream(true).start()
-            val out = p.inputStream.bufferedReader().readLines()
-            p.waitFor()
-            out.count { it == "saved" }
+            ShareIn.runRoot(su, script).size
         } catch (_: Exception) {
             0
         } finally {
