@@ -109,6 +109,9 @@ fun SettingsContent(
     /** The engine's state, or null while it is read. */
     engine: EngineStatus? = null,
     engineTime: (Long) -> String = { it.toString() },
+    /** Whether a root request must be confirmed with the screen lock; null where the phone has none. */
+    rootConfirm: Boolean? = null,
+    onRootConfirm: (Boolean) -> Unit = {},
 ) {
     val cs = MaterialTheme.colorScheme
     Column(
@@ -163,6 +166,10 @@ fun SettingsContent(
                     supporting = if (suFound) "Turn root mode on for a container in its Settings tab"
                         else "Root mode needs Magisk, KernelSU or APatch",
                     leading = { Icon(SelkieIcons.Root, contentDescription = null) })
+                if (rootConfirm != null) GroupItem("Confirm root with your screen lock",
+                    supporting = "Fingerprint, face or PIN before a container's command runs as root",
+                    leading = { Icon(SelkieIcons.Root, contentDescription = null) },
+                    trailing = { androidx.compose.material3.Switch(checked = rootConfirm, onCheckedChange = onRootConfirm) })
             }
 
             if (tileContainer != null || integration != null) {
@@ -281,7 +288,11 @@ fun SettingsScreen(rail: Boolean, phantom: PhantomProcessCheck.State, suFound: B
             choosingTile = false
         },
         onDismiss = { choosingTile = false })
+    val canConfirm = remember { io.github.keplersj.selkie.service.RootConfirm.available(ctx) }
+    var rootConfirm by remember { mutableStateOf(io.github.keplersj.selkie.service.RootConfirm.enabled(prefs)) }
     SettingsContent(rail, phantom, notificationsOn, used, free, suFound, BuildConfig.DEBUG, BuildConfig.VERSION_NAME,
+        rootConfirm = rootConfirm.takeIf { canConfirm },
+        onRootConfirm = { io.github.keplersj.selkie.service.RootConfirm.set(prefs, it); rootConfirm = it },
         tileContainer = tileContainer.takeIf { containers.isNotEmpty() }, onTile = { choosingTile = true },
         integration = integration, onIntegrations = onIntegrations, onTransfer = onTransfer, toBringBack = toBringBack,
         onPhantomHelp = onPhantomHelp,

@@ -394,7 +394,13 @@ class MainActivity : ComponentActivity() {
                         image = state.containers.firstOrNull { it.name == rootRequest.container }
                             ?.current?.imageRef?.let { imageTitle(it) },
                         waiting = state.rootRequests.size - 1,
-                        onAnswer = { service.answerRootRequest(rootRequest, it) })
+                        onAnswer = { choice ->
+                            val prefs = getSharedPreferences(SessionService.PREFS, MODE_PRIVATE)
+                            val confirm = io.github.keplersj.selkie.service.RootConfirm
+                            if (confirm.needed(choice, confirm.enabled(prefs), confirm.available(this@MainActivity)))
+                                confirm.confirm(this@MainActivity, rootRequest.container, choice) { service.answerRootRequest(rootRequest, choice) }
+                            else service.answerRootRequest(rootRequest, choice)
+                        })
                 }
                 needPhantom -> PhantomScreen(true, phantom == PhantomProcessCheck.State.UNVERIFIED,
                     onRecheck = { phantom = check.check() },

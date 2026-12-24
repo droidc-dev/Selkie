@@ -718,7 +718,7 @@ fun ActivityDesktopFailedPreview() = Activity(Fixtures.homeEmpty.copy(
 @Composable
 private fun SettingsSection(phantom: PhantomProcessCheck.State, suFound: Boolean, notifications: Boolean = true) =
     InSection(Section.Settings) { rail ->
-        SettingsContent(rail, phantom, notifications, usedBytes = 19_756_849_152, freeBytes = FREE, suFound = suFound,
+        SettingsContent(rail, phantom, notifications, usedBytes = 19_756_849_152, freeBytes = FREE, suFound = suFound, rootConfirm = false,
             debugLogs = false, version = "0.2.0", onPhantomHelp = noop, onNotificationSettings = noop, onAbout = noop,
             tileContainer = "default", integration = "Connected")
     }

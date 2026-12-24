@@ -32,4 +32,13 @@ class BesideAppsTest {
         assertEquals("wayland-2", BesideApps.socketName(listOf("wayland-1", "wayland-3")))
         assertEquals("default/a.b", BesideApps.key("default", "a.b"))
     }
+
+    @Test fun a_root_request_is_confirmed_only_when_allowing_and_only_if_asked_for() {
+        assertTrue(RootConfirm.needed(RootChoice.Once, enabled = true, secure = true))
+        assertTrue(RootConfirm.needed(RootChoice.WhileRunning, enabled = true, secure = true))
+        assertEquals(false, RootConfirm.needed(RootChoice.Deny, enabled = true, secure = true))
+        assertEquals(false, RootConfirm.needed(RootChoice.Once, enabled = false, secure = true))
+        assertEquals(false, RootConfirm.needed(RootChoice.Once, enabled = true, secure = false))
+        assertEquals("One command in work", RootConfirm.subtitle("work", RootChoice.Once))
+    }
 }
