@@ -40,6 +40,18 @@ object OpenWith {
         f.takeIf { it.isFile && it.length() <= 256 * 1024 && it.canonicalFile == File(top.canonicalFile, ".config/mimeapps.list") }?.readText()
     }.getOrNull()
 
+    /**
+     * The image's own defaults under [rootfs]: a desktop's (`gnome-mimeapps.list`) before the plain list, as
+     * the specification orders them. A file that is a link out of the image is not read.
+     */
+    fun imageDefaults(rootfs: File): List<String> = runCatching {
+        val top = rootfs.canonicalPath + "/"
+        File(rootfs, "usr/share/applications").listFiles { f -> f.name.endsWith("mimeapps.list") }.orEmpty()
+            .sortedWith(compareBy({ it.name == "mimeapps.list" }, { it.name }))
+            .filter { it.canonicalPath.startsWith(top) && it.isFile && it.length() <= 256 * 1024 }
+            .map { it.readText() }
+    }.getOrDefault(emptyList())
+
     /** The desktop file a person's own settings name for [mime] (`~/.config/mimeapps.list`), or null. */
     fun defaultApp(mimeapps: String?, mime: String?): String? {
         if (mimeapps == null || mime == null) return null

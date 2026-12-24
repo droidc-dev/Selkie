@@ -91,7 +91,7 @@ private fun FormColumn(content: @Composable () -> Unit) {
 @Composable
 internal fun UnsignedDialog(title: String, onConfirm: () -> Unit, onDismiss: () -> Unit, lowers: List<String>? = null,
                             /** The exact address, and the container it is for. */
-                            ref: String? = null, container: String? = null) {
+                            ref: String? = null, container: String? = null, sealed: Boolean = false) {
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(SelkieIcons.Warn, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
@@ -101,7 +101,7 @@ internal fun UnsignedDialog(title: String, onConfirm: () -> Unit, onDismiss: () 
                 Text("Selkie can't check this image's signature, so it can't tell whether the image was changed on " +
                     "the way. It's marked Unsigned everywhere, and its updates aren't checked either.")
                 if (ref != null) Text(ref + container?.takeIf { it.isNotEmpty() }?.let { "\nfor the container \"$it\"" }.orEmpty(), style = MonoStyle)
-                TrustText.unsignedEffect(lowers)?.let { Text(it) }
+                TrustText.unsignedEffect(lowers, sealed)?.let { Text(it) }
             }
         },
         confirmButton = {
@@ -348,7 +348,7 @@ fun ChangeImageScreen(
     pending?.let { image ->
         if (!image.signed) {
             UnsignedDialog(image.title, onConfirm = { pending = null; onChange(image.ref, true, metered && wait) },
-                onDismiss = { pending = null }, lowers = unsignedLowers, ref = image.ref, container = container)
+                onDismiss = { pending = null }, lowers = unsignedLowers, ref = image.ref, container = container, sealed = sealed)
         } else {
             val next = publisherOf(image.ref)
             val moved = signer != null && next != null && next != signer

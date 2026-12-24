@@ -132,9 +132,9 @@ class SessionService : Service() {
     private val _state = MutableStateFlow(ServiceState())
     val state: StateFlow<ServiceState> = _state.asStateFlow()
 
-    private val _keepAwake = MutableStateFlow(false)
+    private val _keepAwake = MutableStateFlow<KeptAwake?>(null)
     /** A desktop app asks the screen to stay on (an idle inhibitor, through `droidc host-link`). */
-    val keepAwake: StateFlow<Boolean> = _keepAwake.asStateFlow()
+    val keepAwake: StateFlow<KeptAwake?> = _keepAwake.asStateFlow()
 
     private var opJob: Job? = null
     private val operationNotifications by lazy {
@@ -213,6 +213,7 @@ class SessionService : Service() {
         _state.update { it.copy(news = ImageNews.decode(prefs.getString(ImageNews.KEY, null)),
             history = History.decode(prefs.getString(History.KEY, null))) }
         noticeRestart()
+        io.github.keplersj.selkie.transfer.SettingsMemo.restore(memoPrefs, prefs)
         refreshStatus()
         usbBridge = UsbBridge(this, env).apply { start() }
         gamepadBridge = GamepadBridge(this, env).apply { start() }
@@ -277,6 +278,7 @@ class SessionService : Service() {
         gamepadBridge?.stop()
         venusServer?.stop()
         scope.cancel()
+        runCatching { multicast?.release() }; multicast = null
         super.onDestroy()
     }
 
@@ -622,7 +624,7 @@ class SessionService : Service() {
         val container = _state.value.container
         ContainerLogs.begin(listOf(newEnv(container).droidcLog))
         val creating = kind == OpKind.SWITCH && _state.value.status?.current == null
-        if (kind in setOf(OpKind.SWITCH, OpKind.UPGRADE, OpKind.ROLLBACK)) {
+        if (kind in LIVE_KINDS) {
             operationNotifications?.start(UUID.randomUUID().toString())
         }
         _state.update { it.copy(operation = Operation.Running(kind, ref, container = container, insecure = insecure,
@@ -1420,7 +1422,7 @@ class SessionService : Service() {
                 // Throwable: a missing native library is an Error, and it must end up on screen too.
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 android.util.Log.w(TAG, "desktop failed to start", e)
-                _keepAwake.value = false
+                _keepAwake.value = null
                 stopCompositor()
                 _state.update { it.copy(desktop = DesktopState.Failed(e.message ?: e.toString(), logTail(env), env.container, System.currentTimeMillis()),
                     desktopContainer = null, desktopSession = null, desktopSessionId = null) }
@@ -1444,7 +1446,7 @@ class SessionService : Service() {
                 stopInside()
                 stopAudio()
                 // The link stays for the container's terminals; the desktop's idle inhibitor went with it.
-                _keepAwake.value = false
+                _keepAwake.value = null
                 stopCompositor()
                 // SIGKILL that Selkie didn't send: Android closed it, which the containers list explains.
                 val killed = code != 0 && isSigkill(code)
@@ -1580,7 +1582,7 @@ class SessionService : Service() {
         desktopJob?.cancel()
         desktopJob = null
         stopAudio()
-        _keepAwake.value = false
+        _keepAwake.value = null
         if (p != null) {
             p.destroy()
             Thread { if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly() }.start()
@@ -1690,8 +1692,10 @@ class SessionService : Service() {
             }
             // Each request below is dropped unless the container's level opens its bridge (see [Trust]):
             // the guest asked, but asking is all an image nobody vouched for gets to do.
-            "keep-awake" -> _keepAwake.value = allows(container, Bridge.KeepAwake) &&
-                m.body["on"]?.jsonPrimitive?.booleanOrNull == true
+            "keep-awake" -> {
+                val on = allows(container, Bridge.KeepAwake) && m.body["on"]?.jsonPrimitive?.booleanOrNull == true
+                _keepAwake.update { was -> if (on) was?.takeIf { it.container == container } ?: KeptAwake(container, System.currentTimeMillis()) else null }
+            }
             "open-uri" -> if (allows(container, Bridge.Links)) OpenUri.uriFrom(m)?.let { uri ->
                 scope.launch(Dispatchers.Main) { OpenUri.open(this@SessionService, uri) }
             }
@@ -2201,6 +2205,7 @@ class SessionService : Service() {
         UpdateCheckJob.schedule(this, prefs)
         val installed = listed.mapNotNull { c -> c.current?.imageRef?.let {
             ContainerMemo.Entry(c.name, it, io.github.keplersj.selkie.transfer.ContainerChoices.read(prefs, c.name)) } }
+        io.github.keplersj.selkie.transfer.SettingsMemo.save(prefs, memoPrefs)
         val before = ContainerMemo.decode(memoPrefs.getString(ContainerMemo.KEY, null))
         val memo = ContainerMemo.remember(before, installed)
         if (memo != before) memoPrefs.edit().putString(ContainerMemo.KEY, ContainerMemo.encode(memo)).apply()
@@ -2420,7 +2425,7 @@ class SessionService : Service() {
             if (before[m.name] == now) continue
             if (Bridge.Notifications !in now) guestNotifier.cancelContainer(m.name)
             if (Bridge.HomeScreen !in now) AppShortcuts.removeContainer(this, m.name)
-            if (Bridge.KeepAwake !in now && _state.value.desktopContainer == m.name) _keepAwake.value = false
+            if (Bridge.KeepAwake !in now && _state.value.desktopContainer == m.name) _keepAwake.value = null
             if (levels[m.name]?.let { trustLevel(m.name) > it } == true) sendCurrent(m.name)
         }
         usbBridge?.allowed = members.any { allows(it.name, Bridge.Devices) }
@@ -2998,8 +3003,30 @@ class SessionService : Service() {
         stopSelf()
     }
 
+    private var multicast: android.net.wifi.WifiManager.MulticastLock? = null
+
+    /**
+     * Lets answers sent to every device on the Wi-Fi network reach Linux programs, which is how they find
+     * printers and servers by name: Android drops them otherwise. It costs battery, so only while
+     * something runs and the person let containers reach the local network.
+     */
+    private fun syncMulticast() {
+        val want = (runningSessions() > 0 || desktopActive()) && AndroidState.Access.LocalNetwork.let { a ->
+            StateAccess.granted(this, a) && a in StateAccess.union(prefs, _state.value.trustMembers.filter { it.root }.map { it.name }) }
+        if (want == (multicast != null)) return
+        if (want) multicast = runCatching {
+            applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)?.createMulticastLock("selkie")
+                ?.apply { setReferenceCounted(false); acquire() }
+        }.getOrNull()
+        else { runCatching { multicast?.release() }; multicast = null }
+    }
+
+    /** When Selkie next rings for a Linux timer that asked to wake the phone, or null. */
+    val nextTimer: StateFlow<Long?> get() = timerAlarms.next
+
     private fun updateForeground(force: Boolean = false) {
         recordRunning()
+        syncMulticast()
         val op = _state.value.operation
         if (op !is Operation.Running) operationNotifications?.update(op)
         val copying = _state.value.copying
@@ -3076,7 +3103,7 @@ class SessionService : Service() {
             .addAction(0, "Back to Selkie", open)
             .addAction(0, "Stop", stop)
         val text = if (op is Operation.Running && (Build.VERSION.SDK_INT < 36 ||
-                op.kind !in setOf(OpKind.SWITCH, OpKind.UPGRADE, OpKind.ROLLBACK))) {
+                op.kind !in LIVE_KINDS)) {
             b.setContentTitle(io.github.keplersj.selkie.ui.runningTitle(op.kind, op.container, op.creating))
             val total = op.total
             if (total != null && total > 0) b.setProgress(100, (op.current * 100 / total).toInt().coerceIn(0, 100), false)
@@ -3086,6 +3113,15 @@ class SessionService : Service() {
             val c = _state.value.copying!!
             b.setContentTitle(c.text)
             b.setProgress(100, c.percent ?: 0, c.percent == null)
+            // A backup is a Live Update too, where the person lets Selkie show them.
+            if (Build.VERSION.SDK_INT >= 36) {
+                b.addExtras(android.os.Bundle().apply {
+                    putBoolean("android.requestPromotedOngoing", true)
+                    c.percent?.let { putString("android.shortCriticalText", "$it%") }
+                })
+                // As in OperationNotifications: Android 16.0 wants a colorized one.
+                if (Build.VERSION.SDK_INT_FULL < 3600001) b.setColorized(true)
+            }
             io.github.keplersj.selkie.ui.copyingText(c)
         } else {
             val n = runningSessions()
@@ -3118,6 +3154,8 @@ class SessionService : Service() {
         /** What a Linux app's file dialog is told while its container isn't connected. */
         private const val NOT_CONNECTED = "Selkie isn't connected to Android. Turn that on in Selkie's settings."
         private const val CPU_GROUP_REFRESH_MS = 5_000L
+        /** The operations [OperationNotifications] shows as Live Updates. */
+        private val LIVE_KINDS = setOf(OpKind.SWITCH, OpKind.UPGRADE, OpKind.ROLLBACK, OpKind.PULL)
         /** Bytes between two updates of a backup's progress. */
         private const val COPY_STEP = 8L * 1024 * 1024
         const val ACTION_STOP = "io.github.keplersj.selkie.STOP"

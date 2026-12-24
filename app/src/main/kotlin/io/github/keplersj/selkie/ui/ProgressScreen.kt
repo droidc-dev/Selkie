@@ -88,6 +88,8 @@ fun ProgressScreen(
     onChooseImage: ((Operation.Failed) -> Unit)? = null,
     /** The containers that using this image unchecked would disconnect from Android (`Trust.lowers`). */
     unsignedLowers: List<String>? = null,
+    /** Whether the container is sealed off in root mode, so an unsigned image costs nobody else. */
+    sealed: Boolean = false,
     /** `droidc gc`; reports an error message, or null. */
     onCleanUp: ((done: (String?) -> Unit) -> Unit)? = null,
     /** Leaves this screen while the work goes on; it is then under Activity. */
@@ -109,7 +111,7 @@ fun ProgressScreen(
         ) {
             when (op) {
                 is Operation.Running -> Running(op, creating, onCancel, onHide, onDownloadAnyway, log, pace)
-                is Operation.Failed -> Failed(op, free, creating, onRetry, onRetryInsecure, onDismiss, onChooseImage, onCleanUp, unsignedLowers, needs)
+                is Operation.Failed -> Failed(op, free, creating, onRetry, onRetryInsecure, onDismiss, onChooseImage, onCleanUp, unsignedLowers, sealed, needs)
                 is Operation.Done -> Finished(
                     title = when (op.kind) {
                         OpKind.SWITCH -> if (creating) "${op.container} is ready" else "${op.container} has its new image"
@@ -289,6 +291,7 @@ private fun Failed(
     onChooseImage: ((Operation.Failed) -> Unit)?,
     onCleanUp: ((done: (String?) -> Unit) -> Unit)?,
     unsignedLowers: List<String>?,
+    sealed: Boolean,
     needs: Long?,
 ) {
     val e = op.error
@@ -378,7 +381,7 @@ private fun Failed(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Selkie can't tell who made ${op.ref} or whether it was changed. It will be marked Unsigned.")
-                TrustText.unsignedEffect(unsignedLowers)?.let { Text(it) }
+                TrustText.unsignedEffect(unsignedLowers, sealed)?.let { Text(it) }
             }
         },
         confirmButton = { TextButton(onClick = { confirmInsecure = false; onRetryInsecure(op) }) { Text("Use it anyway") } },

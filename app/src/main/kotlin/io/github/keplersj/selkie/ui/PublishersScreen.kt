@@ -71,9 +71,17 @@ fun PublishersContent(
                         trailing = { if (row.images.isNotEmpty()) StatusChip("In use", tone = ChipTone.Ok, icon = SelkieIcons.Shield) })
                 }
             }
-            if (view != null && view.unlisted.isNotEmpty()) {
+            // The unsigned images Selkie offers belong here too: their publishers sign nothing Selkie can check.
+            val offered = ImageCatalog.listed.filter { !it.signed && view != null && it.ref !in view.unlisted }
+                .groupBy { if (it.ref.startsWith(TunaOs.REGISTRY)) "TunaOS" else it.title }
+            if (view != null && (view.unlisted.isNotEmpty() || view.listed.isNotEmpty())) {
                 SectionTitle("Not on the list", Modifier.padding(top = 8.dp))
                 Group {
+                    for ((name, images) in offered) GroupItem(name,
+                        supporting = "Selkie can't check a signature on ${if (images.size == 1) "it" else "its ${images.size} images here"}, " +
+                            "and asks before you use one",
+                        leading = { ContainerMark(name, size = 40.dp) },
+                        trailing = { StatusChip("Unsigned", tone = ChipTone.Bad, icon = SelkieIcons.Warn) })
                     for (ref in view.unlisted) GroupItem(imageTitle(ref),
                         supporting = Publishers.repository(ref) + " · Used by " + users[ref].orEmpty().joinToString(", "),
                         leading = { ContainerMark(imageTitle(ref), size = 40.dp) },

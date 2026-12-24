@@ -79,6 +79,11 @@ internal fun activeContainers(items: ActivityItems): List<ActiveContainer> =
         ActiveContainer(c, items.desktop == c, items.app.takeIf { items.desktop == c }, items.terminals.count { it.container == c })
     }
 
+/** `14:02`, or with the day where it isn't today. */
+@Composable
+private fun clock(at: Long): String = android.text.format.DateUtils.formatSameDayTime(
+    at, System.currentTimeMillis(), java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).toString()
+
 /** What Stop all closes, container by container, and what it leaves alone. */
 internal fun stopAllText(active: List<ActiveContainer>, task: Boolean): String =
     active.joinToString("\n") { "${it.name}: ${it.text.replaceFirstChar { c -> if (it.app == null) c.lowercaseChar() else c }}" } +
@@ -91,7 +96,9 @@ fun ActivityScreen(
     state: ServiceState,
     rail: Boolean,
     /** Whether something in the desktop asks for the screen to stay on. */
-    awake: Boolean = false,
+    awake: io.github.keplersj.selkie.service.KeptAwake? = null,
+    /** When the phone next rings for a Linux timer. */
+    nextTimer: Long? = null,
     /** Opens the running desktop of this container. */
     onReturnToDesktop: (container: String) -> Unit,
     onStopDesktop: () -> Unit,
@@ -176,7 +183,7 @@ fun ActivityScreen(
                             Text(items.app ?: listOfNotNull("Desktop", items.desktopName).joinToString(" · "),
                                 style = MaterialTheme.typography.titleMedium)
                             MutedText("$container · ${if (items.desktopStarting) "starting" else tvRunningFor(state.desktopStartedAt, now)}")
-                            if (awake) MutedText("Something in it keeps the screen on while it shows, as a video does.")
+                            if (awake != null) MutedText("${awake.container} has kept the screen on since ${clock(awake.since)}, as a video does.")
                         }
                     }
                     if (preview != null && !items.desktopStarting) androidx.compose.foundation.Image(preview,
@@ -209,6 +216,10 @@ fun ActivityScreen(
                         trailing = { TextButton(onClick = { stoppingContainer = c },
                             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                             modifier = Modifier.semantics { contentDescription = "Stop ${c.name}" }) { Text("Stop…") } })
+                }
+                if (nextTimer != null) Group {
+                    GroupItem("Linux alarm at ${clock(nextTimer)}", supporting = "Android wakes the phone for it while its container runs",
+                        leading = { Icon(SelkieIcons.Activity, contentDescription = null) })
                 }
                 MutedText("A container's background services stop with the last thing open in it.", Modifier.padding(horizontal = 4.dp))
             }

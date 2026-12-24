@@ -77,7 +77,7 @@ fun DesktopScreen(service: SessionService, onTerminal: () -> Unit = {}, onBack: 
     if (immersive) ImmersiveMode(fullPanel = state.desktopApp == null &&
         ShapeChange.shapeOf(LocalConfiguration.current) == "phone")
     val keepAwake by service.keepAwake.collectAsState()
-    KeepScreenOn(keepAwake)
+    KeepScreenOn(keepAwake != null)
     VisibleGuestSource(service, state.desktopContainer, surfaceExists && desktop is DesktopState.Running)
 
     val controls = remember { DesktopControlsState() }
@@ -255,6 +255,7 @@ fun DesktopScreen(service: SessionService, onTerminal: () -> Unit = {}, onBack: 
                 else DesktopControls(
                     container = state.desktopContainer ?: state.container,
                     size = (desktop as? DesktopState.Running)?.let { it.width to it.height },
+                    software = !usesGpu(state.graphical?.exec),
                     onSuper = { poke(); sendKey(service, KEY_LEFTMETA) },
                     onKeyboard = {
                         poke()
@@ -407,6 +408,9 @@ private fun sendKey(service: SessionService, code: Int) {
     }
 }
 
+/** Whether what runs in a session draws with the device's graphics chip: its command asks for it, as Game mode's does. */
+internal fun usesGpu(exec: List<String>?): Boolean = exec.orEmpty().any { "SELKIE_VENUS_SOCKET" in it }
+
 /** How long the controls stay after the desktop opens, or Back or the tab shows them. */
 internal const val DESKTOP_CONTROLS_MILLIS = 4_000L
 
@@ -438,6 +442,8 @@ fun DesktopControls(
     onStop: () -> Unit,
     onHide: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Whether the processor draws it, as every session but Game mode's is. */
+    software: Boolean = false,
     /** Opens the session switcher; null when there is no other session to switch to. */
     onSwitch: (() -> Unit)? = null,
 ) {
@@ -448,7 +454,8 @@ fun DesktopControls(
             Modifier.align(Alignment.TopEnd).padding(top = 52.dp, end = 24.dp),
             shape = MaterialTheme.shapes.small, color = cs.surfaceContainerHigh, contentColor = cs.onSurface,
         ) {
-            Text(listOfNotNull(app, container, size?.let { "${it.first} × ${it.second}" }).joinToString(" · "),
+            Text(listOfNotNull(app, container, size?.let { "${it.first} × ${it.second}" },
+                "software rendering".takeIf { software }).joinToString(" · "),
                 Modifier.padding(horizontal = 12.dp, vertical = 6.dp), style = MaterialTheme.typography.labelLarge)
         }
         // A phone held upright can't fit one row, so the keys and the ways out stack rather than scroll away.

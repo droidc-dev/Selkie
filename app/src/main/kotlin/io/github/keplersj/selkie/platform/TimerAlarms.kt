@@ -26,6 +26,10 @@ class TimerAlarms(private val context: Context) {
     /** When a container's next timer elapses, and whether it asked to wake the system. */
     data class Next(val atSeconds: Long, val wake: Boolean)
 
+    private val _next = kotlinx.coroutines.flow.MutableStateFlow<Long?>(null)
+    /** When the phone next rings for a Linux timer, in milliseconds, or null. */
+    val next: kotlinx.coroutines.flow.StateFlow<Long?> = _next
+
     private val watched = HashMap<String, Pair<File, FileObserver>>()
 
     /** Watches [dir] (a container's `$XDG_RUNTIME_DIR/droidc`) from now on. */
@@ -54,6 +58,7 @@ class TimerAlarms(private val context: Context) {
     fun schedule() {
         val nexts = watched.values.mapNotNull { (dir, _) -> runCatching { parse(File(dir, FILE).readText()) }.getOrNull() }
         val at = earliest(nexts, System.currentTimeMillis() / 1000)
+        _next.value = at?.times(1000)
         val alarms = context.getSystemService(AlarmManager::class.java) ?: return
         val intent = PendingIntent.getBroadcast(context, 0, Intent(context, Receiver::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)

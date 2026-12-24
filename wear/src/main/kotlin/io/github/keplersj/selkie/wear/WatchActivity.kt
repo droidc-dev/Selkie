@@ -27,8 +27,22 @@ import androidx.wear.remote.interactions.RemoteActivityHelper
 import io.github.keplersj.selkie.watch.WatchProtocol
 
 class WatchActivity : ComponentActivity() {
+    override fun onStart() {
+        super.onStart()
+        RootNotice.opened(applicationContext)
+    }
+
+    override fun onStop() {
+        RootNotice.appOpen = false
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // For root requests waiting on the phone and for what runs on the watch. Android asks at most twice.
+        if (savedInstanceState == null && android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
         val link = PhoneLink(this)
         val remote = RemoteActivityHelper(this)
         setContent {

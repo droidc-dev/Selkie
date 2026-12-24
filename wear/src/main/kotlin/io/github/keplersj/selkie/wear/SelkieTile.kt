@@ -149,6 +149,8 @@ class SelkieTileService : TileService() {
 class PhoneStateListener : WearableListenerService() {
     override fun onDataChanged(events: DataEventBuffer) {
         val changed = events.any { it.type == DataEvent.TYPE_CHANGED && it.dataItem.uri.path == WatchProtocol.STATE_PATH }
-        if (changed) TileService.getUpdater(this).requestUpdate(SelkieTileService::class.java)
+        if (!changed) return
+        TileService.getUpdater(this).requestUpdate(SelkieTileService::class.java)
+        PhoneLink(this).readOnce { phone -> RootNotice.update(applicationContext, phone) }
     }
 }

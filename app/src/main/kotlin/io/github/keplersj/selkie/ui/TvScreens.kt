@@ -151,8 +151,8 @@ internal fun tvApps(apps: List<AppEntry>, max: Int = 10): List<AppEntry> =
         .map(::tvEntry)
 
 /** What a TV row card says under an app's name: its container, and what it still needs to be used. */
-internal fun tvAppLine(container: String, app: AppEntry, inputs: TvInputs): String =
-    if (bigScreen(app) || inputs.pointer) "$container · ready" else "$container · needs a pointer"
+internal fun tvAppLine(container: String, app: AppEntry, inputs: TvInputs, open: Boolean = false): String =
+    if (open) "$container · running" else if (bigScreen(app) || inputs.pointer) "$container · ready" else "$container · needs a pointer"
 
 internal fun tvFeatured(state: ServiceState, containers: List<ContainerSummary>): ContainerSummary? =
     containers.firstOrNull { it.desktop } ?: containers.firstOrNull { it.name == state.container } ?: containers.firstOrNull()
@@ -383,7 +383,7 @@ private fun TvAppsRow(
         val running = state.desktopContainer == container
         LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp), contentPadding = TV_ROW_PADDING) {
             items(apps.orEmpty(), key = { it.id + it.argv.joinToString(" ") }) { app ->
-                TvCard(app.name, tvAppLine(container, app, inputs), onClick = { onOpenApp(app) },
+                TvCard(app.name, tvAppLine(container, app, inputs, running && state.desktopApp?.id == app.id), onClick = { onOpenApp(app) },
                     selected = running && state.desktopApp?.id == app.id) {
                     AppIconView(app, size = 32.dp)
                 }

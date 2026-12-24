@@ -84,6 +84,9 @@ sealed interface DesktopState {
     data class Ended(val container: String, val session: String?, val at: Long, val logTail: String) : DesktopState
 }
 
+/** The container whose program keeps the screen on, and since when. */
+data class KeptAwake(val container: String, val since: Long)
+
 data class ServiceState(
     /** Containers a backup brought the names of that aren't on this phone; see [ContainerMemo]. */
     val missingContainers: List<ContainerMemo.Entry> = emptyList(),

@@ -87,8 +87,11 @@ class OpenWithActivity : ComponentActivity() {
                     val defaults by produceState(emptyMap<String, String>(), names) {
                         value = withContext(Dispatchers.IO) { names.mapNotNull { c ->
                             if (rootModeEnabled(this@OpenWithActivity, c)) return@mapNotNull null
-                            val top = HomeFiles.top(HomeFiles.homeDir(root, c)) ?: return@mapNotNull null
-                            OpenWith.readDefaults(top)?.let { OpenWith.defaultApp(it, mime) }?.let { c to it }
+                            val home = HomeFiles.homeDir(root, c)
+                            // The person's own choice, then the image's.
+                            val lists = listOfNotNull(HomeFiles.top(home)?.let(OpenWith::readDefaults)) +
+                                OpenWith.imageDefaults(java.io.File(home.parentFile, "current/rootfs"))
+                            lists.firstNotNullOfOrNull { OpenWith.defaultApp(it, mime) }?.let { c to it }
                         }.toMap() }
                     }
                     val line = remember { OpenWith.line(name, uri?.let { OpenWith.size(this, listOf(it)) }, OpenWith.sender(this)) }

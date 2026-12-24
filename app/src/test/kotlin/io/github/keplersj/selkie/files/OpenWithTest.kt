@@ -94,4 +94,21 @@ class OpenWithTest {
         assertEquals(false, OpenWith.readBack(ProcessBuilder("/bin/sh", "-c", "echo 'su: denied'; cat '${copy.path.replace("'", "'\\''")}'").start(), back))
         assertEquals(false, back.exists())
     }
+
+    @Test fun the_image_s_defaults_are_read_desktop_first_and_never_through_a_link_out() {
+        val root = java.nio.file.Files.createTempDirectory("rootfs").toFile()
+        val apps = File(root, "usr/share/applications").apply { mkdirs() }
+        val outside = java.nio.file.Files.createTempFile("mimeapps", ".list").toFile().apply { writeText("[Default Applications]\ntext/plain=evil.desktop\n") }
+        val plain = File(apps, "mimeapps.list").apply { writeText("[Default Applications]\ntext/plain=dev.zed.Zed.desktop\n") }
+        val gnome = File(apps, "gnome-mimeapps.list").apply { writeText("[Default Applications]\ntext/plain=org.gnome.TextEditor.desktop;\n") }
+        val link = File(apps, "a-mimeapps.list")
+        java.nio.file.Files.createSymbolicLink(link.toPath(), outside.toPath())
+        try {
+            val lists = OpenWith.imageDefaults(root)
+            assertEquals(listOf("org.gnome.TextEditor.desktop", "dev.zed.Zed.desktop"), lists.map { OpenWith.defaultApp(it, "text/plain") })
+            assertEquals(emptyList<String>(), OpenWith.imageDefaults(File(root, "missing")))
+        } finally {
+            listOf(link, plain, gnome, apps, apps.parentFile!!, apps.parentFile!!.parentFile!!, root, outside).forEach { it.delete() }
+        }
+    }
 }

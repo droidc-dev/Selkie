@@ -81,4 +81,14 @@ class RunningTextTest {
         assertEquals("16 sp · 1 extra key", terminalLine(16, 1))
         assertEquals("14 sp · no extra keys", terminalLine(14, 0))
     }
+
+    @Test fun anUnsignedImageCostsASealedContainerAlone() {
+        assertEquals(TrustText.UNSIGNED_SEALED, TrustText.unsignedEffect(listOf("other"), sealed = true))
+    }
+
+    @Test fun onlyGameModeUsesTheGraphicsChip() {
+        assertEquals(false, usesGpu(listOf("gnome-shell", "--headless")))
+        assertEquals(false, usesGpu(null))
+        assertEquals(true, usesGpu(listOf("sh", "-c", "test -S \$SELKIE_VENUS_SOCKET && exec gamescope")))
+    }
 }

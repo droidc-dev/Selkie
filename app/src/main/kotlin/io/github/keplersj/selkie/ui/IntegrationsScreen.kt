@@ -129,7 +129,9 @@ internal object TrustText {
      * What an image Selkie can't check costs, for the question asked before it is used. [lowers] is
      * [Trust.lowers]: null when nothing changes for anyone.
      */
-    fun unsignedEffect(lowers: List<String>?): String? = when {
+    fun unsignedEffect(lowers: List<String>?, sealed: Boolean = false): String? = when {
+        // Sealed off in root mode: it costs this container alone.
+        sealed -> UNSIGNED_SEALED
         lowers == null -> null
         lowers.isEmpty() -> "While it is installed, nothing but time zone and language is shared with it, and " +
             "Selkie can't be connected to Android."

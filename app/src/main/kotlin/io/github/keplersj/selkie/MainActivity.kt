@@ -529,7 +529,7 @@ class MainActivity : ComponentActivity() {
                     onDownloadAnyway = { service.downloadAnyway() },
                     log = { service.operationLog() },
                     needs = (op as? Operation.Failed)?.ref?.let { sizes[it] ?: state.news[it]?.published?.bytes },
-                    unsignedLowers = unsignedLowersHere,
+                    unsignedLowers = unsignedLowersHere, sealed = shownMember?.root == true,
                     onCancel = { service.cancelOperation() },
                     onRetry = { f -> service.retry(f, f.insecure) },
                     onRetryInsecure = { f -> service.retry(f, true) },
@@ -791,6 +791,7 @@ class MainActivity : ComponentActivity() {
                                 }.value,
                                 onOpenImage = { ref -> imageShown = ref; screen = "image" })
                             Section.Activity -> ActivityScreen(state, rail, awake = service.keepAwake.collectAsState().value,
+                                nextTimer = service.nextTimer.collectAsState().value,
                                 onStopContainer = { service.stopContainer(it) },
                                 onCloseTerminal = { t -> service.terminalSession(t.id)?.let(service::closeSession) },
                                 onOpenTask = { opHidden = false },

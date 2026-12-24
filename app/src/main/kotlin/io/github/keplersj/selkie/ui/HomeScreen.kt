@@ -194,6 +194,10 @@ fun HomeScreen(
     }
     val actions = DetailActions(
         androidApps = androidApps,
+        androidAppCount = androidx.compose.runtime.produceState<Int?>(null, androidApps) {
+            value = if (!androidApps) null else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { io.github.keplersj.selkie.link.AndroidApps.installed(bootContext).size }.getOrNull() }
+        }.value,
         onAndroidApps = { io.github.keplersj.selkie.link.AndroidApps.set(bootPrefs, state.container, it); androidApps = it },
         startAtBoot = startAtBoot,
         onStartAtBoot = { io.github.keplersj.selkie.platform.StartAtBoot.set(bootPrefs, state.container, it); startAtBoot = it },
@@ -304,6 +308,8 @@ private class DetailActions(
     /** Whether Android's apps are listed in the selected container's app grid. */
     val androidApps: Boolean = false,
     val onAndroidApps: (Boolean) -> Unit = {},
+    /** How many Android apps there are to list; null while they are counted. */
+    val androidAppCount: Int? = null,
     val onCheck: () -> Unit = {},
     val onUpdatesTab: () -> Unit = {},
     val backgroundChecks: Boolean = true,
@@ -840,7 +846,8 @@ private fun Updates(state: ServiceState, a: DetailActions) {
     Group {
         if (cur == null) GroupItem("Nothing installed", muted = true)
         else GroupItem("In use" + (shortDate(cur.deployedAt)?.let { " · installed $it" } ?: ""),
-            supporting = cur.shortDigest,
+            supporting = listOfNotNull(cur.shortDigest, cur.stats?.takeIf { it.files > 0 }?.let {
+                "${formatBytes(it.bytesOnDisk)} · ${String.format(Locale.US, "%,d", it.files)} files" }).joinToString(" · "),
             leading = { Icon(SelkieIcons.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
             trailing = {
                 IconButton(onClick = { clipboard.setText(AnnotatedString(cur.manifestDigest)) }) {
@@ -930,7 +937,7 @@ private fun Settings(state: ServiceState, a: DetailActions) {
                     state.graphicalSessions.count { it.runnable } > 1 -> " · ${state.graphicalSessions.count { it.runnable }} to choose from"
                     graphical.source == "override" -> " · chosen by you"
                     else -> " · from the image"
-                }
+                } + if (usesGpu(graphical.exec)) " · games use the graphics chip" else " · drawn without the graphics chip"
                 else -> "Not set up"
             },
             leading = { Icon(SelkieIcons.Desktop, contentDescription = null) },
@@ -985,7 +992,7 @@ private fun Settings(state: ServiceState, a: DetailActions) {
     Group {
         GroupItem("Android apps in the app grid",
             supporting = if (state.rootMode && !state.rootSession) "Not in root mode"
-                else "Each Android app gets an entry in this container's desktop that opens it. Needs Selkie connected " +
+                else (a.androidAppCount?.takeIf { a.androidApps }?.let { "$it Android apps get" } ?: "Each Android app gets") + " an entry in this container's desktop that opens it. Needs Selkie connected " +
                     "to Android; changes when the container next starts.",
             leading = { Icon(SelkieIcons.Apps, contentDescription = null) },
             trailing = { androidx.compose.material3.Switch(checked = a.androidApps && (!state.rootMode || state.rootSession),
