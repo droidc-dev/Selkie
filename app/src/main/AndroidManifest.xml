@@ -121,6 +121,20 @@
             </intent-filter>
         </activity>
 
+        <!-- Android's "Open with" (OpenWithActivity): copies one file into a container and opens it in a Linux app. -->
+        <activity
+            android:name=".OpenWithActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:label="Open with a Linux app"
+            android:taskAffinity="">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+
         <!-- One Linux app from a home screen shortcut (AppShortcuts), in its own task per app. -->
         <activity
             android:name=".AppActivity"

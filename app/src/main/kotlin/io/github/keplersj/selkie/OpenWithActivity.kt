@@ -1,0 +1,128 @@
+package io.github.keplersj.selkie
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.net.Uri
+import android.os.Bundle
+import android.os.IBinder
+import android.provider.OpenableColumns
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import io.github.keplersj.selkie.engine.AppEntry
+import io.github.keplersj.selkie.engine.engineEnvFrom
+import io.github.keplersj.selkie.engine.rootModeEnabled
+import io.github.keplersj.selkie.files.HomeFiles
+import io.github.keplersj.selkie.files.OpenWith
+import io.github.keplersj.selkie.files.ShareIn
+import io.github.keplersj.selkie.platform.AppShortcuts
+import io.github.keplersj.selkie.service.SessionService
+import io.github.keplersj.selkie.trust.Bridge
+import io.github.keplersj.selkie.ui.OpenWithContent
+import io.github.keplersj.selkie.ui.OpenWithTarget
+import io.github.keplersj.selkie.ui.SelkieTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Android's "Open with", after choosing Selkie (canvas: Phone-OpenWith): lists the Linux apps in
+ * connected containers that open this kind of file, copies the file into the chosen container's
+ * Downloads, and starts the app with the copy.
+ */
+class OpenWithActivity : ComponentActivity() {
+    private val serviceState = mutableStateOf<SessionService?>(null)
+    private val conn = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            serviceState.value = (binder as SessionService.LocalBinder).service
+        }
+        override fun onServiceDisconnected(name: ComponentName?) { serviceState.value = null }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val uri = intent?.data?.takeIf { intent?.action == Intent.ACTION_VIEW && it.scheme == "content" }
+        val mime = uri?.let { runCatching { contentResolver.getType(it) }.getOrNull() } ?: intent?.type
+        val name = uri?.let(::displayName) ?: "file"
+        bindService(SessionService.intent(this), conn, Context.BIND_AUTO_CREATE)
+        setContent {
+            SelkieTheme {
+                Surface(Modifier.fillMaxSize()) {
+                    val service = serviceState.value
+                    val state = service?.state?.collectAsState()?.value
+                    val scope = rememberCoroutineScope()
+                    var problem by remember { mutableStateOf<String?>(null) }
+                    var busy by remember { mutableStateOf(false) }
+                    val root = remember { engineEnvFrom(this, dns = emptyList()).droidcRoot }
+                    val ready = service != null && state != null && state.trustLoaded
+                    val names = if (!ready) emptyList() else state!!.containers.map { it.name }
+                        .filter { service!!.allows(it, Bridge.Files) && !rootModeEnabled(this, it) }
+                    val targets by produceState<List<OpenWithTarget>?>(null, ready, names) {
+                        if (!ready) return@produceState
+                        value = names.flatMap { c ->
+                            val home = HomeFiles.homeDir(root, c)
+                            // Without one person's home folder, Selkie can't tell the app where the copy is.
+                            if (HomeFiles.top(home)?.let { OpenWith.guestHome(home, it) } == null) emptyList()
+                            else OpenWith.apps(service!!.readApps(c).getOrNull()?.apps.orEmpty(), mime).map { OpenWithTarget(c, it) }
+                        }
+                    }
+                    OpenWithContent(
+                        name = if (uri == null) null else name,
+                        kind = OpenWith.kind(mime),
+                        targets = targets,
+                        busy = busy,
+                        problem = problem,
+                        onOpen = { t ->
+                            busy = true
+                            scope.launch {
+                                val path = withContext(Dispatchers.IO) { copyIn(root, t.container, uri!!, name) }
+                                busy = false
+                                if (path == null) problem = "Selkie couldn't copy $name into ${t.container}."
+                                else {
+                                    startActivity(AppShortcuts.intent(this@OpenWithActivity, t.container, t.app)
+                                        .putExtra(AppActivity.EXTRA_FILE, path))
+                                    finish()
+                                }
+                            }
+                        },
+                        onOpenSelkie = {
+                            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            finish()
+                        },
+                        onDone = { finish() })
+                }
+            }
+        }
+    }
+
+    /** Copies the file into [container]'s Downloads and returns the copy's path as the container sees it. */
+    private fun copyIn(root: java.io.File, container: String, uri: Uri, name: String): String? = runCatching {
+        val home = HomeFiles.homeDir(root, container)
+        val top = HomeFiles.top(home) ?: return null
+        val guestHome = OpenWith.guestHome(home, top) ?: return null
+        val saved = contentResolver.openInputStream(uri)?.use { ShareIn.save(top, OpenWith.FOLDER, name, it) } ?: return null
+        OpenWith.guestPath(guestHome, saved)
+    }.getOrNull()
+
+    private fun displayName(uri: Uri): String? = runCatching {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull()
+
+    override fun onDestroy() {
+        runCatching { unbindService(conn) }
+        super.onDestroy()
+    }
+}

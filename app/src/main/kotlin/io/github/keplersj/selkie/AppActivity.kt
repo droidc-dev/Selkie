@@ -77,6 +77,9 @@ class AppActivity : ComponentActivity() {
     }
 
     internal companion object {
+        /** A file for the app to open, as a path in the container: set only by [OpenWithActivity]. */
+        const val EXTRA_FILE = "file"
+
         fun taskDescription(target: AppShortcuts.Target): ActivityManager.TaskDescription =
             GuestBranding(target.container).taskDescription(target.name)
     }
@@ -140,7 +143,9 @@ class AppActivity : ComponentActivity() {
                 else "Home screen icons need Selkie connected to Android. Open Selkie's settings to turn that on."
                 return@LaunchedEffect
             }
-            val message = service.prepareApp(app)
+            // "Open with": the app starts with the copy Selkie just put in the container.
+            val file = intent?.getStringExtra(EXTRA_FILE)?.takeIf { it.startsWith("/home/") && ".." !in it.split('/') }
+            val message = service.prepareApp(if (file != null) app.copy(argv = app.argv + file) else app)
             if (message != null) problem = message
             else {
                 opened = true

@@ -766,6 +766,16 @@ fun ImageDetailPreview() = PreviewFrame {
 
 @PhonePreviews
 @Composable
+fun OpenWithPreview() = PreviewFrame {
+    OpenWithContent(name = "meeting-notes.md", kind = "text/markdown",
+        targets = listOf(
+            OpenWithTarget("default", AppEntry(id = "org.gnome.TextEditor.desktop", name = "Text Editor", comment = "Edit text files")),
+            OpenWithTarget("default", AppEntry(id = "dev.zed.Zed.desktop", name = "Zed", genericName = "Code editor"))),
+        busy = false, problem = null, onOpen = {}, onOpenSelkie = noop, onDone = noop)
+}
+
+@PhonePreviews
+@Composable
 fun SharePreview() = PreviewFrame {
     ShareContent(what = "3 photos", targets = listOf(ShareTarget("default", "Pictures"), ShareTarget("work", "Pictures")),
         busy = false, result = null, onSave = {}, onOpenSelkie = noop, onDone = noop)
