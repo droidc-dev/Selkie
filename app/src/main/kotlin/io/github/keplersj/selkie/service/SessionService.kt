@@ -1069,8 +1069,97 @@ class SessionService : Service() {
         }
     }
 
+    private class BesideRun(val socket: String) {
+        @Volatile var compositor: NativeCompositor? = null
+        @Volatile var process: Process? = null
+        var job: kotlinx.coroutines.Job? = null
+    }
+    private val besideRuns = java.util.concurrent.ConcurrentHashMap<String, BesideRun>()
+
+    fun besideCompositor(key: String): NativeCompositor? = besideRuns[key]?.compositor
+
+    private fun setBeside(key: String, container: String, app: AppEntry, st: DesktopState?) = _state.update { s ->
+        s.copy(besideApps = s.besideApps.filterNot { it.key == key } + listOfNotNull(st?.let { BesideApp(key, container, app, it) }))
+    }
+
+    /**
+     * Opens [app] beside the app already showing, with a compositor and a Wayland socket of its own.
+     * Returns why it can't, or null. See [BesideApps.problem] for when it can.
+     */
+    fun openBeside(app: AppEntry, width: Int, height: Int): String? {
+        val st = _state.value
+        val key = BesideApps.key(st.container, app.id)
+        besideRuns[key]?.let { if (it.process?.isAlive == true || it.job?.isActive == true) return null }
+        BesideApps.problem(st, app)?.let { return it }
+        app.launchAvailabilityProblem()?.let { return it }
+        val env = newEnv()
+        val run = BesideRun(BesideApps.socketName(besideRuns.values.map { it.socket }))
+        besideRuns[key] = run
+        setBeside(key, env.container, app, DesktopState.Starting)
+        val log = java.io.File(env.desktopLog.parentFile, "app-${run.socket}.log")
+        run.job = scope.launch {
+            val p = try {
+                withContext(Dispatchers.IO) {
+                    val outcome = DroidcClient(env).shellSpec()
+                    val spec = (outcome as? DroidcOutcome.Success)?.shellSpec()
+                        ?: error("shell-spec failed: ${(outcome as? DroidcOutcome.Failure)?.error?.message}")
+                    val storage = storageFor(env, spec)
+                    val b = ensureServices(env) {
+                        ProotCommandBuilder(env, spec, GuestFiles.prepare(env, spec, extraBinds = storage.binds),
+                            overlays = GuestFiles.prepareIdentity(env, spec) + GuestFiles.prepareSelinuxHiding(env),
+                            guestEnv = GuestFiles.guestEnv(env, spec), storage = storage.binds)
+                    }
+                    val inv = b.app(app.argv).let { it.copy(env = it.env + ("WAYLAND_DISPLAY" to run.socket)) }
+                    run.compositor = NativeCompositor.startApp(java.io.File(env.guestRuntimeDir, run.socket), width, height,
+                        DisplayScale.of(this@SessionService)).also {
+                        val write = GuestClipboard.writer(this@SessionService)
+                        val owner = env.container
+                        it.setClipboardListener { text -> if (allows(owner, Bridge.Clipboard)) write.copied(text) }
+                    }
+                    val pb = ProcessBuilder(inv.argv).redirectErrorStream(true).redirectOutput(log)
+                    pb.environment().apply { clear(); putAll(inv.env) }
+                    pb.start()
+                }
+            } catch (e: Throwable) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                android.util.Log.w(TAG, "${app.id} failed to start beside", e)
+                run.compositor?.stop(); run.compositor = null
+                if (besideRuns[key] === run) setBeside(key, env.container, app, DesktopState.Failed(e.message ?: e.toString(), ""))
+                return@launch
+            }
+            run.process = p
+            if (besideRuns[key] !== run) { p.destroy(); return@launch }
+            setBeside(key, env.container, app, DesktopState.Running(width, height))
+            val code = withContext(Dispatchers.IO) { p.waitFor() }
+            run.compositor?.stop(); run.compositor = null
+            if (besideRuns[key] === run) {
+                val tail = runCatching { log.readLines().takeLast(40).joinToString("\n") }.getOrDefault("")
+                if (code == 0 || isSigkill(code)) { besideRuns.remove(key); setBeside(key, env.container, app, null) }
+                else setBeside(key, env.container, app, DesktopState.Failed("${app.name} exited with status $code", tail))
+                stopIdleServices()
+            }
+        }
+        return null
+    }
+
+    /** Closes an app opened beside another, and its window with it. */
+    fun closeBeside(key: String) {
+        val run = besideRuns.remove(key) ?: run {
+            _state.update { s -> s.copy(besideApps = s.besideApps.filterNot { it.key == key }) }; return
+        }
+        run.job?.cancel()
+        run.process?.let { p ->
+            p.destroy()
+            Thread { if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly() }.start()
+        }
+        run.compositor?.stop(); run.compositor = null
+        _state.update { s -> s.copy(besideApps = s.besideApps.filterNot { it.key == key }) }
+    }
+
     /** Stops the session (proot `--kill-on-exit` takes the guest processes with it) and the compositor. */
     fun stopDesktop() {
+        // Selkie stopping the first app stops the ones beside it: they share its container's services.
+        besideRuns.keys.toList().forEach(::closeBeside)
         val p = desktop
         desktop = null
         desktopJob?.cancel()
@@ -1681,6 +1770,8 @@ class SessionService : Service() {
     private fun stopIdleServices() {
         val busy = terminals.values.filter { it.session.isRunning }.mapTo(HashSet()) { it.container }
         _state.value.desktopContainer?.let { busy += it }
+        _state.value.besideApps.filter { it.state is DesktopState.Running || it.state is DesktopState.Starting }
+            .forEach { busy += it.container }
         busy += starting.keys
         val idle = synchronized(services) { services.keys.filter { it !in busy }.map { services.remove(it)!! } }
         idle.forEach { stopServices(it, wait = false) }

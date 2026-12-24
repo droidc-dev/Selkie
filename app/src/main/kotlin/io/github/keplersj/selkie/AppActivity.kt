@@ -111,6 +111,8 @@ class AppActivity : ComponentActivity() {
         val state by service.state.collectAsState()
         var opened by remember { mutableStateOf(false) }
         var problem by remember { mutableStateOf<String?>(null) }
+        /** Set when this app opens beside another that is already showing, in a compositor of its own. */
+        var beside by remember { mutableStateOf<io.github.keplersj.selkie.engine.AppEntry?>(null) }
         var gone by remember { mutableStateOf(false) }
         var wasRunning by remember { mutableStateOf(false) }
         /** The copy the app changed, once the app has closed: asked about before this window goes. */
@@ -126,7 +128,7 @@ class AppActivity : ComponentActivity() {
         // the collected copy can lag the selectContainer call above by a frame.
         LaunchedEffect(state.container, state.statusLoaded, state.status, state.apps, state.appsError, state.operation,
             state.trustLoaded) {
-            if (opened || problem != null) return@LaunchedEffect
+            if (opened || beside != null || problem != null) return@LaunchedEffect
             val st = service.state.value
             if (st.container != target.container && st.operation is Operation.Running) {
                 problem = "Selkie is busy with another container. Open Selkie to see it."; return@LaunchedEffect
@@ -164,8 +166,14 @@ class AppActivity : ComponentActivity() {
             }
             // "Open with": the app starts with the copy Selkie just put in the container.
             val file = intent?.getStringExtra(EXTRA_FILE)?.takeIf { it.startsWith("/home/") && ".." !in it.split('/') }
-            val message = service.prepareApp(if (file != null) app.copy(argv = app.argv + file) else app)
-            if (message != null) problem = message
+            val wanted = if (file != null) app.copy(argv = app.argv + file) else app
+            val message = service.prepareApp(wanted)
+            // Another app of this container is showing: this one opens beside it, in its own window.
+            if (message != null && io.github.keplersj.selkie.service.BesideApps.problem(service.state.value, wanted) == null) {
+                beside = wanted
+                AppShortcuts.opened(this@AppActivity, target.container, app)
+            }
+            else if (message != null) problem = message
             else {
                 opened = true
                 AppShortcuts.opened(this@AppActivity, target.container, app)
@@ -176,7 +184,7 @@ class AppActivity : ComponentActivity() {
         val desktop = state.desktop
         val mine = state.desktopContainer == target.container && state.desktopApp?.id == target.app
         LaunchedEffect(opened, desktop, mine) {
-            if (!opened) return@LaunchedEffect
+            if (!opened || beside != null) return@LaunchedEffect
             if (desktop is DesktopState.Running && mine) wasRunning = true
             if (wasRunning && (desktop is DesktopState.Stopped || !mine)) {
                 val copy = if (source == null) null else withContext(Dispatchers.IO) {
@@ -215,6 +223,10 @@ class AppActivity : ComponentActivity() {
                         finishAndRemoveTask()
                     }) else null,
                     onOpenSelkie = { openSelkie(); finishAndRemoveTask() })
+            }
+            beside != null -> {
+                BackHandler { moveTaskToBack(true) }
+                io.github.keplersj.selkie.ui.BesideAppScreen(service, target.container, beside!!, onClosed = { finishAndRemoveTask() })
             }
             !opened -> {
                 BackHandler { finishAndRemoveTask() }

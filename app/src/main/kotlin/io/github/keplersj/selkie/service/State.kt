@@ -117,6 +117,8 @@ data class ServiceState(
     val desktopContainer: String? = null,
     /** The app the compositor shows on its own, instead of the desktop; null for the desktop. */
     val desktopApp: AppEntry? = null,
+    /** Apps open beside [desktopApp], each in a window of its own; see [BesideApps]. */
+    val besideApps: List<BesideApp> = emptyList(),
     /** The selected container's apps (`droidc apps`); null until read. */
     val apps: AppList? = null,
     /** Why the apps couldn't be read, such as a droidc without `apps`. */

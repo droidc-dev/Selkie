@@ -1,0 +1,35 @@
+package io.github.keplersj.selkie.service
+
+import io.github.keplersj.selkie.engine.AppEntry
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class BesideAppsTest {
+    private val files = AppEntry(id = "org.gnome.Nautilus", name = "Files", argv = listOf("nautilus"))
+    private val editor = AppEntry(id = "org.gnome.TextEditor", name = "Text Editor", argv = listOf("gnome-text-editor"))
+    private val showing = ServiceState(container = "default", desktop = DesktopState.Running(100, 100),
+        desktopContainer = "default", desktopApp = files)
+
+    @Test fun an_app_opens_beside_another_app_of_the_same_container_only() {
+        assertNull(BesideApps.problem(showing, editor))
+        assertTrue(BesideApps.problem(ServiceState(container = "default"), editor)!!.startsWith("Nothing is open"))
+        assertTrue(BesideApps.problem(showing.copy(desktopApp = null), editor)!!.startsWith("Close the desktop"))
+        assertTrue(BesideApps.problem(showing.copy(container = "work"), editor)!!.contains("only within one container"))
+        assertTrue(BesideApps.problem(showing.copy(rootMode = true), editor)!!.contains("root mode"))
+    }
+
+    @Test fun there_is_a_limit_and_closed_apps_do_not_count() {
+        val open = (1..BesideApps.MAX).map { BesideApp("default/$it", "default", editor, DesktopState.Running(1, 1)) }
+        assertEquals("Close an app first. Selkie shows up to 4 at a time.", BesideApps.problem(showing.copy(besideApps = open), editor))
+        val oneFailed = open.dropLast(1) + BesideApp("default/x", "default", editor, DesktopState.Failed("no", ""))
+        assertNull(BesideApps.problem(showing.copy(besideApps = oneFailed), editor))
+    }
+
+    @Test fun each_gets_the_first_free_socket_after_the_main_one() {
+        assertEquals("wayland-1", BesideApps.socketName(emptyList()))
+        assertEquals("wayland-2", BesideApps.socketName(listOf("wayland-1", "wayland-3")))
+        assertEquals("default/a.b", BesideApps.key("default", "a.b"))
+    }
+}
