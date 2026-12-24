@@ -746,6 +746,19 @@ fun TransferPreview() = PreviewFrame {
         onCreateAgain = {}, onForget = {}, onBack = noop)
 }
 
+@PhonePreviews @TabletPreview
+@Composable
+fun ImageDetailPreview() = PreviewFrame {
+    ImageDetailContent(
+        ImageEntry(Images.BLUEFIN, "Bluefin LTS", listOf("default", "work"), "Signed by projectbluefin", unsigned = false),
+        publisher = io.github.keplersj.selkie.trust.Publishers.Entry("ghcr.io/projectbluefin/bluefin-lts",
+            keyless = io.github.keplersj.selkie.trust.Publishers.Keyless("https://token.actions.githubusercontent.com")),
+        use = mapOf(
+            "default" to io.github.keplersj.selkie.storage.ContainerUse("default", yourFiles = 6_657_199_308, system = 3_865_470_566, versions = 2),
+            "work" to io.github.keplersj.selkie.storage.ContainerUse("work", yourFiles = 1_000_000, system = 1_932_735_283, versions = 1)),
+        enabled = true, onOpenContainer = {}, onNewContainer = noop, onPublishers = noop, onBack = noop)
+}
+
 @PhonePreviews
 @Composable
 fun SharePreview() = PreviewFrame {

@@ -78,6 +78,7 @@ fun ImagesScreen(
     onNewContainer: (ref: String) -> Unit,
     onCleanUp: (done: (String?) -> Unit) -> Unit,
     onPublishers: () -> Unit = {},
+    onOpenImage: (ref: String) -> Unit = {},
 ) {
     val entries = imageEntries(state)
     var confirm by remember { mutableStateOf(false) }
@@ -96,7 +97,7 @@ fun ImagesScreen(
                 Text("No images yet", style = MaterialTheme.typography.titleMedium)
                 MutedText("A container's image shows here once it is installed. Make one from the Containers section.")
             }
-            for (e in entries) ImageCard(e, enabled = !busy, onNewContainer = { onNewContainer(e.ref) })
+            for (e in entries) ImageCard(e, enabled = !busy, onNewContainer = { onNewContainer(e.ref) }, onOpen = { onOpenImage(e.ref) })
 
             SectionTitle("Store", Modifier.padding(top = 12.dp))
             Group {
@@ -133,7 +134,7 @@ fun ImagesScreen(
 }
 
 @Composable
-private fun ImageCard(e: ImageEntry, enabled: Boolean, onNewContainer: () -> Unit) {
+private fun ImageCard(e: ImageEntry, enabled: Boolean, onNewContainer: () -> Unit, onOpen: () -> Unit) {
     SelkieCard(Modifier.fillMaxWidth()) {
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
             ContainerMark(e.title, size = 48.dp)
@@ -150,7 +151,8 @@ private fun ImageCard(e: ImageEntry, enabled: Boolean, onNewContainer: () -> Uni
             }
             StatusChip("Used by ${e.usedBy.joinToString(", ")}")
         }
-        Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.End) {
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+            TextButton(onClick = onOpen, modifier = Modifier.semantics { contentDescription = "Details of ${e.title}" }) { Text("Details") }
             FilledTonalButton(onClick = onNewContainer, enabled = enabled,
                 modifier = Modifier.semantics { contentDescription = "New container from ${e.title}" }) {
                 Icon(SelkieIcons.Plus, contentDescription = null, Modifier.size(18.dp))

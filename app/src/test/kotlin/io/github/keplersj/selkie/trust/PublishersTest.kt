@@ -64,4 +64,18 @@ class PublishersTest {
         // With no list at all, everything installed is unlisted.
         assertEquals(1, Publishers.view(emptyList(), listOf("ghcr.io/a/b")).unlisted.size)
     }
+
+    @Test fun an_images_detail_says_who_signed_it_and_what_it_keeps() {
+        val t = io.github.keplersj.selkie.ui.ImageDetailText
+        assertEquals("From Pinniped OS, on Selkie's list", t.signer(entries[2], unsigned = false))
+        assertEquals("Unsigned", t.signer(null, unsigned = false))
+        // On the list, but this copy was installed unchecked: still unsigned.
+        assertEquals("Unsigned", t.signer(entries[2], unsigned = true))
+        assertEquals(true, t.signerDetail(entries[2], unsigned = true).contains("without its signature being checked"))
+        assertEquals("It stays while default uses it", t.cantRemove(listOf("default")))
+        assertEquals("It stays while a, b and c use it", t.cantRemove(listOf("a", "b", "c")))
+        assertEquals("Measuring…", t.kept(null))
+        assertEquals(true, t.kept(io.github.keplersj.selkie.storage.ContainerUse("d", 0, 1L shl 30, 1)).startsWith("1 version kept · "))
+        assertEquals(true, t.kept(io.github.keplersj.selkie.storage.ContainerUse("d", 0, 1L shl 30, 2)).startsWith("2 versions kept · "))
+    }
 }

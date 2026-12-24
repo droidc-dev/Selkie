@@ -207,6 +207,7 @@ class MainActivity : ComponentActivity() {
         val tunedVariants = catalog ?: ImageCatalog.tuned
         // After a failed create, choosing another image keeps the name that was typed.
         var retryName by rememberSaveable { mutableStateOf<String?>(null) }
+        var imageShown by rememberSaveable { mutableStateOf<String?>(null) }
         var section by rememberSaveable { mutableStateOf(Section.Containers) }
         // Images' Container button starts a new container from that image.
         var newRef by rememberSaveable { mutableStateOf<String?>(null) }
@@ -461,6 +462,14 @@ class MainActivity : ComponentActivity() {
                         lowered = Trust.groupLevel(state.trustMembers, state.trustChoices) == TrustLevel.Unsigned,
                         onBack = { screen = "integrations" })
                 }
+                screen == "image" && imageShown != null -> {
+                    BackHandler { screen = "auto" }
+                    ImageDetailScreen(state, imageShown!!,
+                        onOpenContainer = { c -> service.selectContainer(c); section = Section.Containers; screen = "auto" },
+                        onNewContainer = { ref -> newRef = ref; screen = "new" },
+                        onPublishers = { screen = "publishers" },
+                        onBack = { screen = "auto" })
+                }
                 screen == "publishers" -> {
                     BackHandler { screen = "auto" }
                     PublishersScreen(state, onIntegrations = { screen = "integrations" }, onBack = { screen = "auto" })
@@ -576,7 +585,8 @@ class MainActivity : ComponentActivity() {
                             Section.Images -> ImagesScreen(state, rail,
                                 onNewContainer = { ref -> newRef = ref; screen = "new" },
                                 onCleanUp = { done -> service.cleanUpImages(done) },
-                                onPublishers = { screen = "publishers" })
+                                onPublishers = { screen = "publishers" },
+                                onOpenImage = { ref -> imageShown = ref; screen = "image" })
                             Section.Activity -> ActivityScreen(state, rail,
                                 onOpenRootRequest = { r -> laterRoot = laterRoot - (r.container to r.id) },
                                 onReturnToDesktop = { c -> if (c != state.container) service.selectContainer(c); openDesktop() },
