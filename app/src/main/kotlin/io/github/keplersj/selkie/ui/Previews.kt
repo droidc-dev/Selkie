@@ -1085,3 +1085,31 @@ fun CoverHiddenPreview() = PreviewFrame { CoverHidden("GNOME", onShow = noop, on
 @CoverPreview
 @Composable
 fun CoverRootPreview() = PreviewFrame { CoverRoot("default", onDeny = noop) }
+
+/** A headset's panel, about the size the controls and questions take. */
+@Preview(name = "xr", device = "spec:width=520dp,height=460dp", showBackground = true)
+annotation class XrPanelPreview
+
+@Composable
+private fun XrPanelFrame(content: @Composable () -> Unit) = PreviewFrame {
+    Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) { content() }
+}
+
+@XrPanelPreview
+@Composable
+fun XrAskPreview() = XrPanelFrame { XrAskPanel("SteamVR", "games", onNotNow = noop, onStart = {}) }
+
+@XrPanelPreview
+@Composable
+fun XrControlsPreview() = XrPanelFrame { XrControlsPanel("SteamVR", "games", minutes = 12, onBack = noop, onStop = noop, onCarryOn = noop) }
+
+@XrPanelPreview
+@Composable
+fun XrCantStartPreview() = XrPanelFrame {
+    XrCantStartPanel("SteamVR", "It draws with something other than OpenGL, which is all Selkie can show from a container.",
+        log = emptyList(), onBack = noop)
+}
+
+@XrPanelPreview
+@Composable
+fun XrRunningRowPreview() = PreviewFrame { Column { XrRunningRow("hello_xr", minutes = 75, onReturn = noop, onStop = noop) } }

@@ -73,6 +73,8 @@
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <!-- A camera for Linux programs, asked for on a Selkie screen each time a program opens it. Only while Selkie is on screen. -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- On a headset: where the head is, for an OpenXR app in a container. Asked when one is started. -->
+    <uses-permission android:name="android.permission.HEAD_TRACKING" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <!-- The list of paired devices as a read-only file, only after the person turns it on. No scanning or connecting. -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />

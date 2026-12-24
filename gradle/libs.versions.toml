@@ -67,6 +67,7 @@ roborazzi-preview-scanner-support = { module = "io.github.takahirom.roborazzi:ro
 composable-preview-scanner = { module = "io.github.sergio-sastre.ComposablePreviewScanner:android", version.ref = "previewScanner" }
 xr-compose = { module = "androidx.xr.compose:compose", version.ref = "xrCompose" }
 xr-runtime = { module = "androidx.xr.runtime:runtime", version.ref = "xrRuntime" }
+xr-arcore = { module = "androidx.xr.arcore:arcore", version.ref = "xrScenecore" }
 xr-scenecore = { module = "androidx.xr.scenecore:scenecore", version.ref = "xrScenecore" }
 play-services-wearable = { module = "com.google.android.gms:play-services-wearable", version.ref = "playServicesWearable" }
 androidx-fragment = { module = "androidx.fragment:fragment", version.ref = "fragment" }

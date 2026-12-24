@@ -108,6 +108,17 @@ refused, so use the Developer options toggle.
   typed or sent from the phone's picker), then opens its terminal full screen. One container, one
   terminal, no desktop, no root mode, no bridges. Unit tests and screenshots only: it has not run on
   a watch or a watch emulator, and Baikal, the watch-sized image, does not exist yet.
+- OpenXR apps on a headset: droidc's runtime in the container (`xrshim`) hands an app's session to
+  Selkie, which asks before every start, shows the app's frames on a picture that follows the head in
+  Full Space in place of the panels, brings its own controls up on the back (menu) button, and says
+  why with a log when an app can't start. Head pose only: no controllers, hands or cameras reach the
+  container. OpenGL apps only (no Vulkan, so most commercial titles won't start), drawn without the
+  graphics chip and copied frame by frame, without reprojection: expect it to be slow and to swim.
+  Inert until the pinned droidc release carries `libxrshim.so`, and not in root mode. Checked by
+  unit tests and screenshots of the panels; the runtime ran the stock `hello_xr` against a stand-in
+  host on a PC. Nothing of it has run on a headset or an emulator: the picture's placement and
+  size, the frame surface, passthrough and the head-tracking permission are written from the
+  libraries' signatures alone.
 - Android's shared storage, at Termux's level (#112): with "All files access" on, internal storage
   and any SD card or USB drive show at `/run/media/<user>/` (Internal, or the card's UUID), and Android's
   Download, Documents, Pictures, Music and Movies folders are the XDG user dirs, with a bookmark per

@@ -195,6 +195,10 @@ class SessionService : Service() {
         if (saved != null) _state.update { it.copy(container = saved) }
         val env = newEnv()
         _state.update { it.copy(rootMode = env.rootMode, suFound = env.su != null) }
+        // OpenXR apps in containers reach the headset here. An engine from before xrshim has nothing to connect.
+        if (env.xrshimLib.isFile) xrHost = io.github.keplersj.selkie.platform.XrHost(env.xrSocket) {
+            packageManager.hasSystemFeature("android.software.xr.api.spatial")
+        }.takeIf { it.start() }
         refreshRootSession()
         noticeRestart()
         refreshStatus()
@@ -243,6 +247,8 @@ class SessionService : Service() {
 
     override fun onDestroy() {
         destroying = true
+        xrHost?.close()
+        xrHost = null
         io.github.keplersj.selkie.platform.NotificationRelay.onChange = null
         io.github.keplersj.selkie.platform.NotificationRelay.wanted = false
         operationNotifications?.cancelRunning()
@@ -2215,6 +2221,8 @@ class SessionService : Service() {
     private var padContainer: String? = null
     /** Without root: the placeholders and the programs that opened them. */
     private var padHost: io.github.keplersj.selkie.platform.PadHost? = null
+    /** The headset for the containers' OpenXR apps, while the engine has the runtime for them. */
+    private var xrHost: io.github.keplersj.selkie.platform.XrHost? = null
     /** The container whose controllers couldn't be passed on, so each input doesn't ask again. */
     @Volatile private var padRefused: String? = null
 

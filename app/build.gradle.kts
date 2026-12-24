@@ -38,8 +38,9 @@ val nativeLibs = listOf(
 )
 
 // Copied when the engine at hand has them, and not missed when it doesn't: libpadshim.so (game
-// controllers without root) is in droidc releases after the one pinned today.
-val optionalNativeLibs = listOf("libpadshim.so")
+// controllers without root) and libxrshim.so (OpenXR apps on a headset) are in droidc releases
+// after the one pinned today.
+val optionalNativeLibs = listOf("libpadshim.so", "libxrshim.so")
 
 // Native binaries are not committed. They are copied into src/main/jniLibs/<abi>/ from
 //   -Pselkie.nativeBinDir=<dir>   (layout <dir>/<abi>/lib*.so)   or   third_party/bin/<abi>/
@@ -248,6 +249,7 @@ dependencies {
     implementation(libs.termux.terminal.emulator)
     implementation(libs.xr.compose)
     implementation(libs.xr.runtime)
+    implementation(libs.xr.arcore)
     implementation(libs.xr.scenecore)
     if (wearRemote) {
         implementation(libs.play.services.wearable)

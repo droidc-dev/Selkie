@@ -74,6 +74,11 @@ data class EngineEnv(
      * ([io.github.keplersj.selkie.platform.PadHost]). Not in engines from before it: check [File.isFile].
      */
     val padshimLib: File get() = File(engineLibDir, "libpadshim.so")
+    /**
+     * droidc's OpenXR runtime for the container's apps: it hands their sessions to Selkie
+     * (`platform/XrHost`). Not in engines from before it: check [File.isFile].
+     */
+    val xrshimLib: File get() = File(engineLibDir, "libxrshim.so")
 
     /** Android cannot exec files from app storage directly. */
     val droidcCommand: List<String>
@@ -169,6 +174,9 @@ data class EngineEnv(
 
     /** The abstract socket padshim reaches game controllers on (the guest's `DROIDC_PAD_SOCKET`); one per app. */
     val padSocket: String get() = "selkie-$uid-pad"
+
+    /** The abstract socket xrshim reaches the headset on (the guest's `DROIDC_XR_SOCKET`); one per app. */
+    val xrSocket: String get() = "selkie-$uid-xr"
 
     /**
      * The guest's `/etc/hostname`. A named container is called by its name; the default one, which has

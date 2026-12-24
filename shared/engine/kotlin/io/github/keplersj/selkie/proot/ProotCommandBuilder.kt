@@ -63,6 +63,7 @@ class ProotCommandBuilder(
         bind(env.ifshimLib.path, IFSHIM_GUEST_PATH)
         bind(env.usbshimLib.path, USBSHIM_GUEST_PATH)
         if (env.padshimLib.isFile) bind(env.padshimLib.path, PADSHIM_GUEST_PATH)
+        if (env.xrshimLib.isFile) bind(env.xrshimLib.path, XRSHIM_GUEST_PATH)
         bind(env.guestCgroup.path, "/sys/fs/cgroup")
         bind(env.guestTmp.path, "/tmp")
         bind(env.guestRun.path, "/run")
@@ -97,6 +98,8 @@ class ProotCommandBuilder(
         if (spec.shims.isNotEmpty()) put("DROIDC_SPAWNER", env.spawnerSocket)
         put("DROIDC_USB_SOCKET", env.usbSocket)
         if (env.padshimLib.isFile) put("DROIDC_PAD_SOCKET", env.padSocket)
+        // The runtime refuses a listener of any other user: the socket's name alone could be taken.
+        if (env.xrshimLib.isFile) { put("DROIDC_XR_SOCKET", env.xrSocket); put("DROIDC_XR_UID", env.uid.toString()) }
         // The guest's adb talks to its server on a socket in /run, never TCP 5037 on the localhost every app
         // shares (as `droidc adb` does). Unless the image sets its own.
         putIfAbsent("ADB_SERVER_SOCKET", ADB_SERVER_SOCKET)
@@ -357,6 +360,7 @@ class ProotCommandBuilder(
         const val USBSHIM_GUEST_PATH = "/usr/lib/droidc/usbshim.so"
         /** Where `droidc supervise` looks for the game-controller shim (DROIDC_PADSHIM's default). */
         const val PADSHIM_GUEST_PATH = "/usr/lib/droidc/padshim.so"
+        const val XRSHIM_GUEST_PATH = "/usr/lib/droidc/xrshim.so"
         /** Makes `droidc spawn-server` ask the host before each root command (droidc's `spawn::ASK_ENV`). */
         const val SPAWNER_ASK_ENV = "DROIDC_SPAWNER_ASK"
     }

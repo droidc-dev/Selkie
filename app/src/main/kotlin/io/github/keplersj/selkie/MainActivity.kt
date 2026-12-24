@@ -679,9 +679,9 @@ class MainActivity : ComponentActivity() {
                 if (screen == "desktop") { xrDesktop = true; screen = "auto" }
                 if (screen == "terminal") { xrTerminal = true; screen = "auto" }
             }
-            XrPanels(
+            XrImmersiveGate(state.desktopContainer ?: state.container, full = true, setSpace, prompts = state.rootRequests.isNotEmpty()) { XrPanels(
                 desktopSize = (state.desktop as? DesktopState.Running)?.let { it.width to it.height },
-                main = main,
+                main = { Column { XrRunningBanner(full = true, setSpace); main() } },
                 desktop = if (xrDesktop) ({
                     DesktopScreen(service, immersive = false,
                         onTerminal = {
@@ -694,7 +694,12 @@ class MainActivity : ComponentActivity() {
                     key(openSession) { TerminalScreen(service, onBack = { xrTerminal = false; openSession = null; service.refreshStatus() },
                         initialSession = openSession) }
                 }) else null,
-            )
+            ) }
+        } else if (xr) {
+            // In Home Space an app can still ask for the view; starting it moves Selkie to Full Space.
+            XrImmersiveGate(state.desktopContainer ?: state.container, full = false, setSpace, prompts = state.rootRequests.isNotEmpty()) {
+                Column { XrRunningBanner(full = false, setSpace); main() }
+            }
         } else main()
     }
 }
