@@ -653,6 +653,14 @@ fun ImagesPreview() = InSection(Section.Images) { rail -> ImagesScreen(imagesSta
 
 @PhonePreviews
 @Composable
+fun ImagesDownloadedPreview() = InSection(Section.Images) { rail ->
+    ImagesScreen(imagesState.copy(canPull = true, pulled = listOf(io.github.keplersj.selkie.engine.Pulled(
+        "ghcr.io/pinniped-os/monk:latest", "sha256:" + "ab".repeat(32), 412_000_000, "https://github.com/pinniped-os/monk/.github/workflows/build.yml@refs/heads/main"))),
+        rail, onNewContainer = {}, onCleanUp = {})
+}
+
+@PhonePreviews
+@Composable
 fun ImagesEmptyPreview() = InSection(Section.Images) { rail -> ImagesScreen(Fixtures.homeEmpty, rail, onNewContainer = {}, onCleanUp = {}) }
 
 private val activityState = Fixtures.homeInstalled.copy(sessions = listOf(

@@ -393,6 +393,26 @@ class SessionService : Service() {
     fun switchTo(ref: String, insecure: Boolean) =
         start(OpKind.SWITCH, ref, insecure) { c -> c.switch(ref, insecure) }
 
+    /** Downloads [ref] and checks its signature, for a container made from it later. */
+    fun pullImage(ref: String) = start(OpKind.PULL, ref, false, onSuccess = { refreshPulled() }) { it.pull(ref) }
+
+    private var pullAsked = false
+
+    /** Reads the images downloaded ahead of use, and asks the engine once whether it can do that. */
+    private fun refreshPulled() {
+        scope.launch {
+            if (!pullAsked) {
+                pullAsked = true
+                val can = client(_state.value.container).canPull()
+                _state.update { it.copy(canPull = can) }
+            }
+            val pulled = withContext(Dispatchers.IO) {
+                io.github.keplersj.selkie.engine.Pulled.read(io.github.keplersj.selkie.engine.engineEnvFrom(this@SessionService, dns = emptyList()).droidcRoot)
+            }
+            _state.update { it.copy(pulled = pulled) }
+        }
+    }
+
     fun upgrade() = start(OpKind.UPGRADE, _state.value.status?.current?.imageRef, false) { it.upgrade() }
     fun rollback() = start(OpKind.ROLLBACK, null, false) { it.rollback() }
     fun fixOwnership() = start(OpKind.FIX_OWNERSHIP, null, false) { it.fixOwnership(undo = false) }
@@ -452,6 +472,7 @@ class SessionService : Service() {
             OpKind.ROLLBACK -> rollback()
             OpKind.FIX_OWNERSHIP -> fixOwnership()
             OpKind.UNDO_OWNERSHIP -> setRootMode(false)
+            OpKind.PULL -> pullImage(f.ref ?: return)
         }
     }
 
@@ -521,17 +542,21 @@ class SessionService : Service() {
      * Frees downloaded layers and old deployments no container uses (`droidc gc`), as the "Not enough
      * space" screen offers. [onDone] gets an error message, or null.
      */
-    fun cleanUpImages(onDone: (String?) -> Unit = {}) {
+    fun cleanUpImages(forgetPulled: Boolean = false, onDone: (String?) -> Unit = {}) {
         if (_state.value.operation is Operation.Running) return
         scope.launch {
             engineUsers++
             val outcome = try {
                 yieldEngineUpdate()
-                withContext(Dispatchers.IO) { client(_state.value.container).gc() }
+                withContext(Dispatchers.IO) {
+                    val c = client(_state.value.container)
+                    if (forgetPulled && _state.value.canPull) c.gcPulled() else c.gc()
+                }
             } finally {
                 engineUsers--
             }
             onDone((outcome as? DroidcOutcome.Failure)?.error?.message)
+            refreshPulled()
             activateEngineIfIdle()
         }
     }
@@ -1334,6 +1359,7 @@ class SessionService : Service() {
 
     /** Keeps the list Android's backup carries in step with what is installed; see [ContainerMemo]. */
     private fun rememberContainers(listed: List<io.github.keplersj.selkie.engine.ContainerInfo>) {
+        refreshPulled()
         val installed = listed.mapNotNull { c -> c.current?.imageRef?.let { ContainerMemo.Entry(c.name, it) } }
         val before = ContainerMemo.decode(memoPrefs.getString(ContainerMemo.KEY, null))
         val memo = ContainerMemo.remember(before, installed)

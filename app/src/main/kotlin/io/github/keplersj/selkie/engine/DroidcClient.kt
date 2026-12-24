@@ -24,6 +24,10 @@ class RingBuffer(private val capacity: Int = 60) {
 
 /** Builds droidc argv. Separate from the process plumbing so it is trivially unit-testable. */
 object DroidcArgs {
+    /** Download and check an image without changing any container. */
+    fun pull(ref: String): List<String> = listOf("pull", ref)
+    /** `gc` that also forgets the images [pull] downloaded. */
+    val gcPulled: List<String> = listOf("gc", "--pulled")
     fun global(env: EngineEnv, json: Boolean): List<String> = buildList {
         addAll(env.droidcCommand)
         add("--root"); add(env.droidcRoot.path)
@@ -180,6 +184,20 @@ class DroidcClient internal constructor(
     suspend fun listContainers(): DroidcOutcome = run(DroidcArgs.containerList)
     /** Removes deployments and blobs no container references. */
     suspend fun gc(asRoot: Boolean = env.useRoot): DroidcOutcome = run(listOf("gc"), asRoot)
+    /** As [gc], and also forgets the images downloaded ahead of use. Only for an engine that [canPull]. */
+    suspend fun gcPulled(): DroidcOutcome = run(DroidcArgs.gcPulled, false)
+
+    /** Whether this engine has `pull`: older ones answer its `--help` with a usage error. */
+    suspend fun canPull(): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            env.prootTmp.mkdirs()
+            val pb = ProcessBuilder(env.droidcCommand + listOf("pull", "--help")).redirectErrorStream(true)
+            pb.environment().apply { clear(); putAll(env.droidcLaunchEnv); put("PATH", "/system/bin") }
+            val p = pb.start()
+            p.inputStream.readBytes()
+            p.waitFor() == 0
+        }.getOrDefault(false)
+    }
     /** Deletes a named container's deployments, /var, /home and session, then GCs unused images. */
     suspend fun removeContainer(name: String, asRoot: Boolean = false): DroidcOutcome = run(DroidcArgs.containerRm(name), asRoot)
 
@@ -194,6 +212,8 @@ class DroidcClient internal constructor(
     // Read-only commands (status, shell-spec) never need root: droidc hands records back to the app.
     fun switch(ref: String, insecure: Boolean): Flow<DroidcEvent> =
         events(DroidcArgs.switch(ref, insecure, root = env.useRoot), asRoot = env.useRoot)
+    /** Never as root: nothing is unpacked, and the blobs belong to the app. */
+    fun pull(ref: String): Flow<DroidcEvent> = events(DroidcArgs.pull(ref), asRoot = false)
     fun upgrade(): Flow<DroidcEvent> = events(listOf("upgrade"), asRoot = env.useRoot)
     fun rollback(): Flow<DroidcEvent> = events(listOf("rollback"), asRoot = env.useRoot)
     /** Always as root: apply the image's ownership, or ([undo]) give everything back to the app. */

@@ -44,6 +44,7 @@ internal fun runningTitle(kind: OpKind, container: String, creating: Boolean): S
     OpKind.ROLLBACK -> "Going back in $container"
     OpKind.FIX_OWNERSHIP -> "Turning on root mode for $container"
     OpKind.UNDO_OWNERSHIP -> "Turning off root mode for $container"
+    OpKind.PULL -> "Downloading an image"
 }
 
 /**
@@ -64,6 +65,7 @@ internal fun failedTitle(kind: OpKind, container: String, creating: Boolean): St
     OpKind.ROLLBACK -> "Couldn't go back in $container"
     OpKind.FIX_OWNERSHIP -> "Couldn't turn on root mode"
     OpKind.UNDO_OWNERSHIP -> "Couldn't turn off root mode"
+    OpKind.PULL -> "Couldn't download the image"
 }
 
 /** An install's progress, its result, or why it failed and what to do next. */
@@ -105,12 +107,15 @@ fun ProgressScreen(
                         OpKind.ROLLBACK -> "${op.container} went back"
                         OpKind.FIX_OWNERSHIP -> "Root mode is on"
                         OpKind.UNDO_OWNERSHIP -> "Root mode is off"
+                        OpKind.PULL -> "The image is downloaded"
                     },
                     body = when {
                         op.kind == OpKind.SWITCH && creating ->
                             "It's on your containers list. Open a terminal or its desktop from there."
                         op.kind in setOf(OpKind.SWITCH, OpKind.UPGRADE, OpKind.ROLLBACK) ->
                             "The previous version is kept, so you can go back from the Updates tab."
+                        op.kind == OpKind.PULL ->
+                            "Its signature was checked. It's on the Images list, and a container made from it starts without downloading."
                         else -> null
                     },
                     icon = SelkieIcons.Check, button = "Done", onDismiss = onDismiss)

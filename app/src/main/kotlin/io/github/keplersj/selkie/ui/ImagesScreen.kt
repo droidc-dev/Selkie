@@ -79,8 +79,13 @@ fun ImagesScreen(
     onCleanUp: (done: (String?) -> Unit) -> Unit,
     onPublishers: () -> Unit = {},
     onOpenImage: (ref: String) -> Unit = {},
+    /** Downloads an image no container uses yet. Offered only when the engine can ([ServiceState.canPull]). */
+    onDownload: (ref: String) -> Unit = {},
 ) {
     val entries = imageEntries(state)
+    val waiting = io.github.keplersj.selkie.engine.Pulled.waiting(state.pulled, entries.map { it.ref })
+    var asking by remember { mutableStateOf(false) }
+    var address by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf(false) }
     var cleaning by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
@@ -99,6 +104,16 @@ fun ImagesScreen(
             }
             for (e in entries) ImageCard(e, enabled = !busy, onNewContainer = { onNewContainer(e.ref) }, onOpen = { onOpenImage(e.ref) })
 
+            if (waiting.isNotEmpty()) {
+                SectionTitle("Downloaded, not used yet", Modifier.padding(top = 12.dp))
+                Group {
+                    for (p in waiting) GroupItem(imageTitle(p.ref),
+                        supporting = downloadedText(p),
+                        leading = { Icon(SelkieIcons.Download, contentDescription = null) },
+                        trailing = { TextButton(onClick = { onNewContainer(p.ref) }, enabled = !busy) { Text("New container") } })
+                }
+            }
+
             SectionTitle("Store", Modifier.padding(top = 12.dp))
             Group {
                 GroupItem("Trusted publishers",
@@ -106,8 +121,14 @@ fun ImagesScreen(
                     leading = { Icon(SelkieIcons.Shield, contentDescription = null) },
                     trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
                     onClick = onPublishers)
+                if (state.canPull) GroupItem("Download an image",
+                    supporting = "Have it ready before you make a container from it",
+                    leading = { Icon(SelkieIcons.Download, contentDescription = null) },
+                    trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
+                    onClick = if (busy) null else ({ asking = true }))
                 GroupItem("Free up space",
-                    supporting = result ?: "Removes downloaded layers no container uses",
+                    supporting = result ?: if (waiting.isEmpty()) "Removes downloaded layers no container uses"
+                        else "Removes downloaded layers and images no container uses",
                     leading = { Icon(SelkieIcons.Storage, contentDescription = null) },
                     trailing = {
                         if (cleaning) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
@@ -122,7 +143,9 @@ fun ImagesScreen(
         icon = { Icon(SelkieIcons.Storage, contentDescription = null) },
         title = { Text("Clean up images?") },
         text = { Text("Selkie removes downloaded layers that no container uses. Every container keeps what it " +
-            "needs, and a removed layer downloads again if an image needs it later.") },
+            "needs, and a removed layer downloads again if an image needs it later." +
+            if (waiting.isEmpty()) "" else " The ${waiting.size} downloaded ${if (waiting.size == 1) "image" else "images"} " +
+                "no container uses ${if (waiting.size == 1) "goes" else "go"} too.") },
         confirmButton = {
             TextButton(onClick = {
                 confirm = false; cleaning = true; result = null
@@ -131,7 +154,36 @@ fun ImagesScreen(
         },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
     )
+
+    if (asking) AlertDialog(
+        onDismissRequest = { asking = false },
+        icon = { Icon(SelkieIcons.Download, contentDescription = null) },
+        title = { Text("Download an image") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                androidx.compose.material3.OutlinedTextField(address, { address = it.trim() }, singleLine = true,
+                    label = { Text("Image address") }, placeholder = { Text("ghcr.io/owner/image:tag") },
+                    modifier = Modifier.fillMaxWidth())
+                MutedText("Selkie downloads it and checks its signature. Only images from a trusted publisher can be " +
+                    "downloaded ahead; an unsigned one is asked about when you make a container from it.")
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { asking = false; onDownload(address) }, enabled = downloadable(address)) { Text("Download") }
+        },
+        dismissButton = { TextButton(onClick = { asking = false }) { Text("Cancel") } },
+    )
 }
+
+/** Whether [address] names an image well enough to try: a registry or owner, and a name. */
+internal fun downloadable(address: String): Boolean =
+    address.none { it.isWhitespace() } && address.contains('/') && !address.startsWith("/") && !address.endsWith("/") &&
+        !address.endsWith(":") && !address.contains("://")
+
+/** `412 MB downloaded · Signed by owner`. */
+internal fun downloadedText(p: io.github.keplersj.selkie.engine.Pulled): String =
+    listOfNotNull(if (p.bytes > 0) "${formatBytes(p.bytes)} downloaded" else null,
+        signer(p.signer)?.let { "Signed by $it" } ?: "Signature checked").joinToString(" · ")
 
 @Composable
 private fun ImageCard(e: ImageEntry, enabled: Boolean, onNewContainer: () -> Unit, onOpen: () -> Unit) {

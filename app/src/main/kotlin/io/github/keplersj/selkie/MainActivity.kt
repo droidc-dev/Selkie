@@ -391,7 +391,7 @@ class MainActivity : ComponentActivity() {
                         retryName = f.container.takeIf { f.creating }
                         screen = if (f.creating) "new" else "change"
                     },
-                    onCleanUp = { done -> service.cleanUpImages(done) })
+                    onCleanUp = { done -> service.cleanUpImages(onDone = done) })
                 screen == "terminal" -> {
                     BackHandler { screen = "auto"; openSession = null; service.refreshStatus() }
                     TerminalScreen(service, onBack = { screen = "auto"; openSession = null; service.refreshStatus() }, initialSession = openSession)
@@ -593,7 +593,8 @@ class MainActivity : ComponentActivity() {
                                 }) else null)
                             Section.Images -> ImagesScreen(state, rail,
                                 onNewContainer = { ref -> newRef = ref; screen = "new" },
-                                onCleanUp = { done -> service.cleanUpImages(done) },
+                                onCleanUp = { done -> service.cleanUpImages(forgetPulled = true, onDone = done) },
+                                onDownload = { ref -> service.pullImage(ref) },
                                 onPublishers = { screen = "publishers" },
                                 onOpenImage = { ref -> imageShown = ref; screen = "image" })
                             Section.Activity -> ActivityScreen(state, rail,

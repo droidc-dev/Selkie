@@ -15,6 +15,8 @@ import io.github.keplersj.selkie.engine.StatusData
 enum class OpKind(val label: String) {
     SWITCH("Installing"), UPGRADE("Upgrading"), ROLLBACK("Rolling back"),
     FIX_OWNERSHIP("Applying image ownership"), UNDO_OWNERSHIP("Giving files back to Selkie"),
+    /** Downloading an image no container uses yet. */
+    PULL("Downloading"),
 }
 
 sealed interface Operation {
@@ -76,6 +78,10 @@ sealed interface DesktopState {
 data class ServiceState(
     /** Containers a backup brought the names of that aren't on this phone; see [ContainerMemo]. */
     val missingContainers: List<ContainerMemo.Entry> = emptyList(),
+    /** Whether the engine can download an image ahead of use. False until it was asked. */
+    val canPull: Boolean = false,
+    /** The images downloaded ahead of use. */
+    val pulled: List<io.github.keplersj.selkie.engine.Pulled> = emptyList(),
     /** Every installed container's image trust, and the person's Connect choices; see [Trust]. */
     val trustMembers: List<Trust.Member> = emptyList(),
     val trustChoices: Trust.Choices = Trust.Choices(),
