@@ -7,6 +7,9 @@ import java.io.File
  * Opening one of Android's files with a Linux app (canvas: Phone-OpenWith): the file is copied into
  * the container's Downloads and the app is started with the copy. When the app closes and the copy
  * has changed, Selkie offers to save it over the Android file, if Android let Selkie write there.
+ *
+ * In root mode the copy belongs to the container's user: root puts it there, and reads it back
+ * through the container ([readCommand]) into Selkie's cache to see whether it changed.
  */
 object OpenWith {
     /** The folder of the home the copy goes in. */
@@ -63,6 +66,55 @@ object OpenWith {
         if (canon != runCatching { File(homeDir.canonicalFile, rel) }.getOrNull() || !canon.isFile) return null
         val now = fingerprint(canon) ?: return null
         return canon.takeIf { now != before }
+    }
+
+    /** What [readCommand] sends before the file, so nothing else on its output is taken for the file. */
+    const val MARK = "selkie-copy\n"
+    /** The most of a root-mode copy Selkie reads back: past this it isn't offered to Android. */
+    const val MOST = 1L shl 30
+
+    /**
+     * Root mode: the command, run in the container, that sends the copy at [guestPath] to its output
+     * after [MARK]. The copy is the container's users', not Selkie's, so root reads it, and from
+     * inside the container: whatever a program there swapped the copy for, the command reaches only
+     * what that container already could.
+     */
+    fun readCommand(guestPath: String): List<String> = listOf("/bin/sh", "-c", """
+        [ -f "${'$'}1" ] && [ ! -L "${'$'}1" ] || exit 3
+        printf 'selkie-copy\n'
+        exec cat -- "${'$'}1"
+    """.trimIndent(), "sh", guestPath)
+
+    /**
+     * Saves what [process] (a [readCommand]) sends to [to]. False, with nothing left at [to], when it
+     * didn't start with [MARK], sent more than [most], or didn't end well.
+     */
+    fun readBack(process: Process, to: File, most: Long = MOST): Boolean {
+        val said = kotlin.concurrent.thread(isDaemon = true) { runCatching { val e = process.errorStream; val b = ByteArray(4096); while (e.read(b) >= 0) { /* dropped */ } } }
+        runCatching { process.outputStream.close() }
+        val ok = runCatching {
+            val input = process.inputStream
+            val mark = MARK.toByteArray()
+            val first = ByteArray(mark.size)
+            var n = 0
+            while (n < first.size) { val r = input.read(first, n, first.size - n); if (r < 0) break; n += r }
+            if (n < first.size || !first.contentEquals(mark)) return@runCatching false
+            var total = 0L
+            to.outputStream().use { out ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val r = input.read(buf)
+                    if (r < 0) break
+                    total += r
+                    if (total > most) return@runCatching false
+                    out.write(buf, 0, r)
+                }
+            }
+            process.waitFor() == 0
+        }.getOrDefault(false)
+        if (!ok) { runCatching { process.destroy() }; to.delete() }
+        said.join(1_000)
+        return ok
     }
 
     /** Writes the copy over the Android file. Returns the bytes written. */

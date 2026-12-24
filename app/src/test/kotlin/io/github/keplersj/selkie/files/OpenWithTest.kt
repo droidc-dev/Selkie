@@ -68,4 +68,30 @@ class OpenWithTest {
         org.junit.Assert.assertNull(OpenWith.changedCopy(home, java.io.File(link, "real.md").path, before))
         org.junit.Assert.assertNotNull(OpenWith.changedCopy(home, inside.path, before))
     }
+
+    /** Root mode's read-back, with the command run by this machine's shell as the container's would. */
+    @Test fun a_root_copy_is_read_back_through_the_container_s_shell() {
+        val dir = tmp.newFolder("guest")
+        val copy = File(dir, "notes it's.md").apply { writeBytes(byteArrayOf(0, 1, 2, '\n'.code.toByte(), -1)) }
+        val back = File(tmp.newFolder("cache"), "back")
+        fun run(path: String) = ProcessBuilder(OpenWith.readCommand(path)).start()
+
+        assertEquals(true, OpenWith.readBack(run(copy.path), back))
+        assertEquals(copy.readBytes().toList(), back.readBytes().toList())
+        assertEquals(OpenWith.fingerprint(copy), OpenWith.fingerprint(back))
+
+        // Past the most Selkie takes, nothing is kept.
+        assertEquals(false, OpenWith.readBack(run(copy.path), back, most = 2))
+        assertEquals(false, back.exists())
+        // A link where the copy was, a folder, and nothing at all are refused by the command.
+        val link = File(dir, "link.md")
+        java.nio.file.Files.createSymbolicLink(link.toPath(), copy.toPath())
+        for (path in listOf(link.path, dir.path, File(dir, "gone").path)) {
+            assertEquals(path, false, OpenWith.readBack(run(path), back))
+            assertEquals(false, back.exists())
+        }
+        // What didn't come from the command (a message from su, say) isn't taken for the file.
+        assertEquals(false, OpenWith.readBack(ProcessBuilder("/bin/sh", "-c", "echo 'su: denied'; cat '${copy.path.replace("'", "'\\''")}'").start(), back))
+        assertEquals(false, back.exists())
+    }
 }

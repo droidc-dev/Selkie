@@ -124,8 +124,8 @@ class OpenWithActivity : ComponentActivity() {
     private val rootSu: String? by lazy { io.github.keplersj.selkie.engine.RootShell.findSu() }
 
     /**
-     * Root mode's [copyIn]: through Selkie's cache, then by root. The copy can't be read back by Selkie,
-     * so a change the app makes isn't offered to the Android file.
+     * Root mode's [copyIn]: through Selkie's cache, then by root. What it held is taken from the
+     * staged file, since the copy itself isn't Selkie's to read.
      */
     private fun copyInAsRoot(su: String, home: java.io.File, uri: Uri, name: String): Copy? {
         val stage = java.io.File(cacheDir, "open-with/${java.util.UUID.randomUUID()}")
@@ -135,7 +135,7 @@ class OpenWithActivity : ComponentActivity() {
             contentResolver.openInputStream(uri)?.use { src -> staged.outputStream().use { src.copyTo(it) } } ?: return null
             val script = ShareIn.rootScript(home, OpenWith.FOLDER, listOf(staged to name)) ?: return null
             val saved = ShareIn.runRoot(su, script).singleOrNull() ?: return null
-            OpenWith.guestPathOf(home, saved)?.let { Copy(saved, it, null) }
+            OpenWith.guestPathOf(home, saved)?.let { Copy(saved, it, OpenWith.fingerprint(staged)) }
         } catch (_: Exception) {
             null
         } finally {

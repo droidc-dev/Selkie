@@ -2,6 +2,7 @@ package io.github.keplersj.selkie
 
 import androidx.compose.runtime.rememberCoroutineScope
 import io.github.keplersj.selkie.engine.engineEnvFrom
+import io.github.keplersj.selkie.engine.rootModeEnabled
 import io.github.keplersj.selkie.files.HomeFiles
 import io.github.keplersj.selkie.files.OpenWith
 import kotlinx.coroutines.Dispatchers
@@ -92,6 +93,8 @@ class AppActivity : ComponentActivity() {
         /** The copy on disk, and what it held when it was made. */
         const val EXTRA_COPY = "copy"
         const val EXTRA_FINGERPRINT = "fingerprint"
+        /** In the cache: root-mode copies read back to be offered to Android. */
+        private const val ROOT_COPIES = "open-with-back"
 
         fun taskDescription(target: AppShortcuts.Target): ActivityManager.TaskDescription =
             GuestBranding(target.container).taskDescription(target.name)
@@ -100,6 +103,31 @@ class AppActivity : ComponentActivity() {
     override fun onDestroy() {
         runCatching { unbindService(conn) }
         super.onDestroy()
+    }
+
+    /**
+     * Root mode: the copy the app was given, read back through the container into Selkie's cache, if
+     * it no longer holds what it did. Null when it is unchanged or couldn't be read.
+     */
+    private suspend fun rootCopy(service: SessionService, container: String): java.io.File? {
+        val path = intent?.getStringExtra(EXTRA_FILE)?.takeIf { it.startsWith("/home/") && ".." !in it.split('/') } ?: return null
+        val before = intent?.getStringExtra(EXTRA_FINGERPRINT) ?: return null
+        val dir = java.io.File(cacheDir, ROOT_COPIES)
+        // What an earlier window left behind, had it been closed before it was answered.
+        dir.listFiles()?.forEach { it.delete() }
+        if (!dir.isDirectory && !dir.mkdirs()) return null
+        val back = java.io.File(dir, java.util.UUID.randomUUID().toString())
+        val read = runCatching {
+            service.rootInContainer(container, OpenWith.readCommand(path)) { OpenWith.readBack(it, back) }
+        }.getOrDefault(false)
+        if (read && OpenWith.fingerprint(back).let { it != null && it != before }) return back
+        back.delete()
+        return null
+    }
+
+    /** Removes a copy [rootCopy] read back; any other file is left alone. */
+    private fun dropRootCopy(copy: java.io.File) {
+        if (copy.parentFile == java.io.File(cacheDir, ROOT_COPIES)) copy.delete()
     }
 
     private fun openSelkie() {
@@ -188,6 +216,7 @@ class AppActivity : ComponentActivity() {
             if (desktop is DesktopState.Running && mine) wasRunning = true
             if (wasRunning && (desktop is DesktopState.Stopped || !mine)) {
                 val copy = if (source == null) null else withContext(Dispatchers.IO) {
+                    if (rootModeEnabled(this@AppActivity, target.container)) return@withContext rootCopy(service, target.container)
                     val root = engineEnvFrom(this@AppActivity, dns = emptyList()).droidcRoot
                     OpenWith.changedCopy(HomeFiles.homeDir(root, target.container), intent?.getStringExtra(EXTRA_COPY),
                         intent?.getStringExtra(EXTRA_FINGERPRINT))
@@ -206,11 +235,11 @@ class AppActivity : ComponentActivity() {
                                 contentResolver.openOutputStream(source!!, "wt")!!.use { OpenWith.sendBack(copy, it) }
                             }.isSuccess
                         }
-                        if (ok) finishAndRemoveTask()
+                        if (ok) { dropRootCopy(copy); finishAndRemoveTask() }
                         else sendProblem = "Android didn't let Selkie write to $sourceName. The changed copy is still in ${target.container}'s Downloads."
                     }
                 },
-                onKeep = { finishAndRemoveTask() })
+                onKeep = { dropRootCopy(copy); finishAndRemoveTask() })
             return
         }
 
