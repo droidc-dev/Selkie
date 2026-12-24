@@ -453,9 +453,10 @@ class MainActivity : ComponentActivity() {
         val phoneDesktop = screen == "desktop" && state.desktopApp == null &&
             ShapeChange.shapeOf(LocalConfiguration.current) == "phone" &&
             rootRequest == null && !needPhantom && !opShown
-        val newScreen: @Composable () -> Unit = {
+        val newScreen: @Composable (io.github.keplersj.selkie.ui.PageBack?) -> Unit = { back ->
             val draft = "new $newRef $retryName"
-            BackHandler { service.restoreNext(null); screen = "auto" }
+            val leave = { service.restoreNext(null); screen = "auto" }
+            if (back != null) back.To("auto", leave) else BackHandler(onBack = leave)
             val existing = summaries(state).map { it.name }
             val create = { name: String, ref: String, insecure: Boolean, wait: Boolean ->
                 drafts.removeState(draft)
@@ -481,11 +482,14 @@ class MainActivity : ComponentActivity() {
                 metered = onMetered, sizes = sizes, onMore = { moreImages = true })
             } }
         }
+        val main: @Composable () -> Unit = { io.github.keplersj.selkie.ui.BackPreview(screen) { at, back ->
         var edge by remember { mutableStateOf(false) }
-        val main: @Composable () -> Unit = { Box(
+        // A root request, the setup question and a running task cover the page, and none of them scrolls under the bars.
+        val edgePage = at in io.github.keplersj.selkie.ui.EDGE_PAGES && !cover && rootRequest == null && !needPhantom && !opShown
+        Box(
             when {
                 phoneDesktop -> Modifier.fillMaxSize()
-                edge -> Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                edge || edgePage -> Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                 else -> Modifier.fillMaxSize().safeDrawingPadding()
             }
         ) {
@@ -494,10 +498,10 @@ class MainActivity : ComponentActivity() {
                 // hidden until asked for, and everything but terminals waits for the phone to be opened.
                 cover && rootRequest != null -> CoverRoot(rootRequest.container,
                     onDeny = { service.answerRootRequest(rootRequest, io.github.keplersj.selkie.service.RootChoice.Deny) })
-                cover && !needPhantom && !opShown && screen == "desktop" && !coverShow ->
+                cover && !needPhantom && !opShown && at == "desktop" && !coverShow ->
                     CoverHidden(state.desktopApp?.name ?: state.graphical?.name ?: "The desktop",
                         onShow = { coverShow = true }, onBack = { screen = "auto" })
-                cover && !needPhantom && !opShown && screen != "desktop" && screen != "terminal" ->
+                cover && !needPhantom && !opShown && at != "desktop" && at != "terminal" ->
                     CoverList(summaries(state), onTerminal = { name ->
                         if (name != state.container) service.selectContainer(name)
                         openTerminal()
@@ -540,13 +544,13 @@ class MainActivity : ComponentActivity() {
                         screen = if (f.creating) "new" else "change"
                     },
                     onCleanUp = { done -> service.cleanUpImages(onDone = done) })
-                screen == "terminal" -> {
-                    BackHandler { screen = "auto"; openSession = null; service.refreshStatus() }
+                at == "terminal" -> {
+                    back.To("auto") { screen = "auto"; openSession = null; service.refreshStatus() }
                     TerminalScreen(service, onBack = { screen = "auto"; openSession = null; service.refreshStatus() }, initialSession = openSession,
                         onRootRequest = { r -> laterRoot = laterRoot - (r.container to r.id) })
                 }
                 // The desktop handles Back itself: the first press shows its controls.
-                screen == "desktop" -> DesktopScreen(service,
+                at == "desktop" -> DesktopScreen(service,
                     onTerminal = {
                         state.desktopContainer?.let { if (it != state.container) service.selectContainer(it) }
                         openTerminal()
@@ -557,14 +561,16 @@ class MainActivity : ComponentActivity() {
                     onMoveTo = if (full || tv) null else ({ id ->
                         DesktopWindowActivity.openOn(this@MainActivity, id).also { if (it) screen = "auto" }
                     }))
-                screen == "logs" -> {
+                at == "logs" -> {
                     // From a session that closed, Back returns to its card; from Settings, to Settings.
-                    val back = { screen = if (state.desktop is DesktopState.Ended || state.desktop is DesktopState.Failed) "desktop" else "auto" }
-                    BackHandler(onBack = back)
-                    LogsScreen(service, logsOf ?: state.container, onBack = back)
+                    val toCard = state.desktop is DesktopState.Ended || state.desktop is DesktopState.Failed
+                    val leave = { screen = if (toCard) "desktop" else "auto" }
+                    // The session card isn't drawn underneath: it belongs to a running surface.
+                    if (toCard) BackHandler(onBack = leave) else back.To("auto", leave)
+                    LogsScreen(service, logsOf ?: state.container, onBack = leave)
                 }
-                screen == "tv-pointer" -> {
-                    BackHandler { screen = "auto" }
+                at == "tv-pointer" -> {
+                    back.To("auto") { screen = "auto" }
                     // Pairing a mouse from the gate carries on into the desktop.
                     LaunchedEffect(inputs.pointer) { if (inputs.pointer) screen = "desktop" }
                     TvPointerGate(state.graphical?.name, inputs, app = state.desktopApp?.name,
@@ -574,12 +580,12 @@ class MainActivity : ComponentActivity() {
                         },
                         onOpenAnyway = { screen = "desktop" })
                 }
-                screen == "trackpad" -> {
-                    BackHandler { screen = "auto" }
+                at == "trackpad" -> {
+                    back.To("auto") { screen = "auto" }
                     io.github.keplersj.selkie.ui.TrackpadScreen(onBack = { screen = "auto" })
                 }
-                screen == "session" -> {
-                    BackHandler { screen = "auto" }
+                at == "session" -> {
+                    back.To("auto") { screen = "auto" }
                     SessionsScreen(state.container, state.graphicalSessions, state.sessionPick,
                         current = service.chosenSession(),
                         running = state.desktopSession.takeIf { state.desktopContainer == state.container && state.desktopApp == null },
@@ -588,21 +594,21 @@ class MainActivity : ComponentActivity() {
                         onAddOwn = { screen = "session-own" },
                         onBack = { screen = "auto" })
                 }
-                screen == "session-own" -> {
-                    BackHandler { screen = "session" }
+                at == "session-own" -> {
+                    back.To("session") { screen = "session" }
                     SessionConfigScreen(state.graphical,
                         onSave = { r, e, s, n, d, done -> service.configureSession(r, e, s, n, d, done) },
                         currentDevices = state.graphicalSessions.firstOrNull { it.id == state.graphical?.id }?.formFactors.orEmpty(),
                         onClear = { service.clearSessionOverride() },
                         onBack = { screen = "session" })
                 }
-                screen == "about" -> { BackHandler { screen = "auto" }; AboutScreen { screen = "auto" } }
-                screen == "shape" -> { BackHandler { screen = "auto" }; ShapeSettingsScreen(service,
+                at == "about" -> { back.To("auto") { screen = "auto" }; AboutScreen { screen = "auto" } }
+                at == "shape" -> { back.To("auto") { screen = "auto" }; ShapeSettingsScreen(service,
                     onSessions = if (state.graphicalSessions.isEmpty()) null else ({ screen = "session" })) { screen = "auto" } }
-                screen == "terminal-settings" -> { BackHandler { screen = "auto" }; TerminalSettingsScreen { screen = "auto" } }
-                screen == "storage" -> { BackHandler { screen = "auto" }; StorageScreen(service, state.container) { screen = "auto" } }
-                screen == "integrations" -> {
-                    BackHandler { screen = "auto" }
+                at == "terminal-settings" -> { back.To("auto") { screen = "auto" }; TerminalSettingsScreen { screen = "auto" } }
+                at == "storage" -> { back.To("auto") { screen = "auto" }; StorageScreen(service, state.container) { screen = "auto" } }
+                at == "integrations" -> {
+                    back.To("auto") { screen = "auto" }
                     IntegrationsScreen(service,
                         onOpenContainer = { name ->
                             if (name != state.container) service.selectContainer(name)
@@ -615,15 +621,16 @@ class MainActivity : ComponentActivity() {
                         onSpecialAccess = { screen = "special" },
                         onPermissions = { permissionsFor = null; screen = "permissions" })
                 }
-                screen == "permissions" -> {
-                    BackHandler { screen = "integrations" }
+                at == "permissions" -> {
+                    val up = if (permissionsFor != null) "access" else "integrations"
+                    back.To(up) { screen = up }
                     StateAccessScreen(service,
                         lowered = Trust.groupLevel(state.trustMembers, state.trustChoices) == TrustLevel.Unsigned,
-                        onBack = { screen = if (permissionsFor != null) "access" else "integrations" },
+                        onBack = { screen = up },
                         container = permissionsFor)
                 }
-                screen == "image" && imageShown != null -> {
-                    BackHandler { screen = "auto" }
+                at == "image" && imageShown != null -> {
+                    back.To("auto") { screen = "auto" }
                     ImageDetailScreen(state, imageShown!!,
                         onOpenContainer = { c -> service.selectContainer(c); section = Section.Containers; screen = "auto" },
                         onNewContainer = { ref -> newRef = ref; screen = "new" },
@@ -634,8 +641,8 @@ class MainActivity : ComponentActivity() {
                         onDrop = { c, done -> service.dropPrevious(c, done) },
                         onBack = { screen = "auto" })
                 }
-                screen == "access" -> {
-                    BackHandler { screen = "auto" }
+                at == "access" -> {
+                    back.To("auto") { screen = "auto" }
                     ContainerAccessScreen(service, state.container,
                         onIntegrations = { screen = "integrations" },
                         // A sealed-off container is asked on its own; the rest share the group's answers.
@@ -644,24 +651,24 @@ class MainActivity : ComponentActivity() {
                         onSpecial = { screen = "special" },
                         onBack = { screen = "auto" })
                 }
-                screen == "publishers" -> {
-                    BackHandler { screen = "auto" }
+                at == "publishers" -> {
+                    back.To("auto") { screen = "auto" }
                     PublishersScreen(state, onIntegrations = { screen = "integrations" }, onBack = { screen = "auto" })
                 }
-                screen == "transfer" || screen == "export" -> {
-                    BackHandler { screen = "auto" }
-                    TransferScreen(service, only = state.container.takeIf { screen == "export" },
+                at == "transfer" || at == "export" -> {
+                    back.To("auto") { screen = "auto" }
+                    TransferScreen(service, only = state.container.takeIf { at == "export" },
                         onCreateAgain = { m -> retryName = m.name; newRef = m.imageRef; screen = "new" },
                         onBack = { screen = "auto" })
                 }
-                screen == "special" -> {
-                    BackHandler { screen = "integrations" }
+                at == "special" -> {
+                    back.To("integrations") { screen = "integrations" }
                     SpecialAccessScreen(service,
                         connected = Trust.groupLevel(state.trustMembers, state.trustChoices) == TrustLevel.Connected,
                         onBack = { screen = "integrations" })
                 }
-                screen == "space" -> {
-                    BackHandler { screen = "auto" }
+                at == "space" -> {
+                    back.To("auto") { screen = "auto" }
                     SpaceScreen(service,
                         onOpenContainer = { name ->
                             if (name != state.container) service.selectContainer(name)
@@ -673,9 +680,9 @@ class MainActivity : ComponentActivity() {
                         onBackup = { screen = "transfer" },
                         onBack = { screen = "auto" })
                 }
-                screen == "android-state" -> { BackHandler { screen = "auto" }; AndroidStateScreen(service, state.container) { screen = "auto" } }
-                screen == "phantom" -> {
-                    BackHandler { screen = "auto" }
+                at == "android-state" -> { back.To("auto") { screen = "auto" }; AndroidStateScreen(service, state.container) { screen = "auto" } }
+                at == "phantom" -> {
+                    back.To("auto") { screen = "auto" }
                     PhantomScreen(phantom == PhantomProcessCheck.State.RESTRICTED || phantom == PhantomProcessCheck.State.UNVERIFIED,
                         phantom == PhantomProcessCheck.State.UNVERIFIED,
                         onRecheck = { phantom = check.check() },
@@ -685,9 +692,9 @@ class MainActivity : ComponentActivity() {
                         }) else null)
                 }
                 // On a headset it opens beside this panel instead (XrPanels).
-                screen == "new" && !full -> newScreen()
-                screen == "change" -> {
-                    BackHandler { screen = "auto" }
+                at == "new" && !full -> newScreen(back)
+                at == "change" -> {
+                    back.To("auto") { screen = "auto" }
                     val entries by androidx.compose.runtime.produceState(emptyList<io.github.keplersj.selkie.trust.Publishers.Entry>()) {
                         value = withContext(Dispatchers.IO) {
                             io.github.keplersj.selkie.trust.Publishers.read(
@@ -850,7 +857,8 @@ class MainActivity : ComponentActivity() {
                         onEdge = { edge = it }) { rail -> body(rail) }
                 }
             }
-        } }
+            if (edgePage) io.github.keplersj.selkie.ui.StatusBarShade()
+        } } }
 
         if (driving) Box(Modifier.fillMaxSize().safeDrawingPadding()) { CarDrivingScreen(state) }
         else if (full) {
@@ -862,7 +870,7 @@ class MainActivity : ComponentActivity() {
             XrImmersiveGate(state.desktopContainer ?: state.container, full = true, setSpace, prompts = state.rootRequests.isNotEmpty()) { XrPanels(
                 desktopSize = (state.desktop as? DesktopState.Running)?.let { it.width to it.height },
                 main = { Column { XrRunningBanner(full = true, setSpace); main() } },
-                creating = if (screen == "new") newScreen else null,
+                creating = if (screen == "new") ({ newScreen(null) }) else null,
                 desktop = if (xrDesktop) ({
                     DesktopScreen(service, immersive = false,
                         onTerminal = {

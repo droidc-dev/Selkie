@@ -31,7 +31,7 @@ class WatchLocalTest {
     }
 
     @Test fun `only Baikal can't be had yet, and nothing unsigned is offered`() {
-        assertEquals(listOf("Baikal"), (WatchImages.tuned + WatchImages.others).filter { it.ref == null }.map { it.name })
+        assertEquals(listOf("Baikal"), WatchImages.all.filter { it.ref == null }.map { it.name })
         assertEquals("Baikal", WatchImages.tuned.first().name)
     }
 

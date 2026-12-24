@@ -77,7 +77,7 @@ private val monk = WatchLocal("ghcr.io/pinniped-os/monk:fedora-droidc", running 
 fun WatchHomeLocalPreview() = Round { WatchHome(null, loaded = true, onOpen = {}, canRun = true, local = monk) }
 
 @WatchPreview @Composable
-fun WatchNewPreview() = Round { WatchNewScreen(onPick = {}, onAddress = {}) }
+fun WatchNewPreview() = Round { WatchNewScreen(onPick = {}, onAddress = {}, arm64 = true) }
 
 @WatchPreview @Composable
 fun WatchAddressPreview() = Round { WatchAddressScreen(waiting = false, problem = null, hasPhone = true, onSay = {}, onType = {}, onFromPhone = {}) }

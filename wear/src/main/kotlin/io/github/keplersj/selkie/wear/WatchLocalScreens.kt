@@ -99,7 +99,11 @@ private fun Label(text: String, color: Color = MaterialTheme.colorScheme.onSurfa
 
 /** The list a new container is chosen from: Pinniped OS first, then other images, then any address. */
 @Composable
-fun WatchNewScreen(onPick: (WatchImage) -> Unit, onAddress: () -> Unit) {
+fun WatchNewScreen(
+    onPick: (WatchImage) -> Unit,
+    onAddress: () -> Unit,
+    arm64: Boolean = "arm64-v8a" in android.os.Build.SUPPORTED_64_BIT_ABIS,
+) {
     ScalingLazyColumn(Modifier.fillMaxSize(), autoCentering = null, contentPadding = ListPadding) {
         item { Label("Pinniped OS", MaterialTheme.colorScheme.primary) }
         for (image in WatchImages.tuned) item(key = image.name) {
@@ -118,6 +122,12 @@ fun WatchNewScreen(onPick: (WatchImage) -> Unit, onAddress: () -> Unit) {
         }
         item { Label("Other images") }
         for (image in WatchImages.others) item(key = image.name) {
+            FilledTonalButton(onClick = { onPick(image) }, modifier = Modifier.fillMaxWidth(),
+                secondaryLabel = { Text(image.note) }, label = { Text(image.name) })
+        }
+        val featured = WatchImages.featured.filter { arm64 || !it.arm64Only }
+        if (featured.isNotEmpty()) item { Label("Featured distros") }
+        for (image in featured) item(key = image.name) {
             FilledTonalButton(onClick = { onPick(image) }, modifier = Modifier.fillMaxWidth(),
                 secondaryLabel = { Text(image.note) }, label = { Text(image.name) })
         }
@@ -192,7 +202,7 @@ fun WatchCreateScreen(create: WatchCreate, onCancel: () -> Unit) {
         item { Label(if (create.error == null) "Getting" else "Couldn't get") }
         item { Text(WatchImages.nameOf(create.image), style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth()) }
-        if (WatchImages.nameOf(create.image) != create.image && (WatchImages.tuned + WatchImages.others).none { it.ref == create.image }) {
+        if (WatchImages.nameOf(create.image) != create.image && WatchImages.all.none { it.ref == create.image }) {
             item { Text(create.image, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)) }
         }

@@ -91,9 +91,7 @@ fun SectionScaffold(
             Column(Modifier.weight(1f).fillMaxHeight().then(if (edge) Modifier.imePadding() else Modifier)) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     content(rail)
-                    // Keeps the clock readable over whatever scrolls under it.
-                    if (edge) Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.safeDrawing)
-                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)))
+                    if (edge) StatusBarShade()
                 }
                 if (showNavigation && !rail && !orbiter) {
                     // Open like a book, the bar keeps to the list's half: nothing is placed across the hinge.

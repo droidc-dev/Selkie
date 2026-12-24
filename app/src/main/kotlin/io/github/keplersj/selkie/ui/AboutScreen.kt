@@ -2,8 +2,6 @@ package io.github.keplersj.selkie.ui
 
 import android.os.Build
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -50,7 +48,7 @@ fun AboutContent(
     version: String, selkieCommit: String, droidcRef: String, droidc: String, proot: String, platform: String,
     onOpenSource: () -> Unit, onBack: () -> Unit, protocol: Int? = null, downloaded: Boolean = false,
 ) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+    Column(Modifier.fillMaxSize().pageScroll().padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("About Selkie", style = MaterialTheme.typography.headlineMedium)
         Text("Selkie manages Linux containers on Android, as Podman Desktop does for Podman. Cloud native on Android.")
