@@ -165,6 +165,17 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- The desktop in a window of its own, where Android shows windows side by side. One desktop, one task. -->
+        <activity
+            android:name=".DesktopWindowActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity="io.github.keplersj.selkie.desktop"
+            android:autoRemoveFromRecents="true"
+            android:resizeableActivity="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- One terminal in a window of its own, where Android shows windows side by side. One task per terminal. -->
         <activity
             android:name=".TerminalWindowActivity"

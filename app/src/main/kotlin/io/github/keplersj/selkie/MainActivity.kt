@@ -247,7 +247,12 @@ class MainActivity : ComponentActivity() {
             if (full) xrDesktop = true else screen = if (tv && needsPointer && !inputs.pointer) "tv-pointer" else "desktop"
         }
         // The whole desktop, unless one is already running (an app left prepared but never opened is dropped).
-        val openDesktop: () -> Unit = { service.prepareDesktop(); showCompositor(true) }
+        val openDesktop: () -> Unit = {
+            service.prepareDesktop()
+            // Where Android shows windows side by side, the desktop gets one of its own, beside Selkie's.
+            if (!full && !tv && DesktopWindowActivity.wanted(this@MainActivity)) DesktopWindowActivity.open(this@MainActivity)
+            else showCompositor(true)
+        }
         // A desktop notification tapped in the shade: tell its app, and show the desktop it came from.
         val tapped = tappedNotification.value
         LaunchedEffect(tapped) {
