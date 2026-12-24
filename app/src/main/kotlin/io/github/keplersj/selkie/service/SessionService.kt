@@ -2213,6 +2213,8 @@ class SessionService : Service() {
     private var padProcess: Process? = null
     private var padOut: java.io.Writer? = null
     private var padContainer: String? = null
+    /** Without root: the placeholders and the programs that opened them. */
+    private var padHost: io.github.keplersj.selkie.platform.PadHost? = null
     /** The container whose controllers couldn't be passed on, so each input doesn't ask again. */
     @Volatile private var padRefused: String? = null
 
@@ -2222,14 +2224,27 @@ class SessionService : Service() {
         override fun onInputDeviceRemoved(deviceId: Int) { padWork.execute { padLines.remove(deviceId)?.let { padWrite(listOf(it)) } } }
     }
 
-    /** The container a controller's input goes to now: the root-mode one on screen, if any. */
+    /** The container a controller's input goes to now: the one on screen, if any. */
     private fun padTarget(): String? =
-        _state.value.desktopContainer?.takeIf { it != padRefused && guestVisibility.isShown(it) && io.github.keplersj.selkie.engine.rootModeEnabled(this, it) }
+        _state.value.desktopContainer?.takeIf { it != padRefused && guestVisibility.isShown(it) }
 
-    /** Starts `droidc gamepad` as root for [container]. On padWork. */
+    /**
+     * Starts passing controllers to [container]: `droidc gamepad` as root in root mode, placeholders
+     * for the engine's padshim otherwise. On padWork.
+     */
     private fun padStart(container: String): Boolean {
         val env = newEnv(container)
-        val su = env.su?.takeIf { env.useRoot } ?: return false
+        if (!env.useRoot) {
+            // An engine from before padshim has nothing to read the placeholders.
+            if (!env.padshimLib.isFile) return false
+            val host = io.github.keplersj.selkie.platform.PadHost(env.padSocket, File(env.guestDev, "input"), ::padReply)
+            if (!host.start()) return false
+            padHost = host
+            padContainer = container
+            runCatching { getSystemService(android.hardware.input.InputManager::class.java)?.registerInputDeviceListener(padGone, android.os.Handler(android.os.Looper.getMainLooper())) }
+            return true
+        }
+        val su = env.su ?: return false
         if (Gamepads.FEATURE !in featuresOf(env).orEmpty()) return false
         // The device's node goes into the container its keeper made.
         if (synchronized(services) { services[container] } == null) return false
@@ -2259,8 +2274,9 @@ class SessionService : Service() {
     }
 
     private fun padWrite(lines: List<String>) {
-        val out = padOut ?: return
         if (lines.isEmpty()) return
+        padHost?.let { it.write(lines); return }
+        val out = padOut ?: return
         runCatching { for (l in lines) { out.write(l); out.write("\n") }; out.flush() }.onFailure { padClose() }
     }
 
@@ -2269,6 +2285,8 @@ class SessionService : Service() {
         runCatching { getSystemService(android.hardware.input.InputManager::class.java)?.unregisterInputDeviceListener(padGone) }
         runCatching { padOut?.close() }
         padProcess?.let { p -> runCatching { p.destroy() } }
+        padHost?.close()
+        padHost = null
         padProcess = null; padOut = null; padContainer = null
         padLines.clear()
     }
@@ -2300,7 +2318,7 @@ class SessionService : Service() {
     private fun padSend(container: String, id: Int, vendor: Int, product: Int, name: String?, lines: (Gamepads.Lines) -> List<String>) {
         padWork.execute {
             if (padContainer != null && padContainer != container) padClose()
-            if (padProcess == null && !padStart(container)) { padRefused = container; return@execute }
+            if (padContainer == null && !padStart(container)) { padRefused = container; return@execute }
             padWrite(listOfNotNull(padLines.add(id, vendor, product, name)) + lines(padLines))
         }
     }

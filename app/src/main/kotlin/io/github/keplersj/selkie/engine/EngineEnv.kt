@@ -67,6 +67,11 @@ data class EngineEnv(
      * Android gave Selkie for that device ([io.github.keplersj.selkie.usb.UsbBridge]). Preloaded by supervise.
      */
     val usbshimLib: File get() = File(engineLibDir, "libusbshim.so")
+    /**
+     * glibc LD_PRELOAD shim that makes a placeholder `/dev/input/eventN` read as a game controller
+     * ([io.github.keplersj.selkie.platform.PadHost]). Not in engines from before it: check [File.isFile].
+     */
+    val padshimLib: File get() = File(engineLibDir, "libpadshim.so")
 
     /** Android cannot exec files from app storage directly. */
     val droidcCommand: List<String>
@@ -159,6 +164,9 @@ data class EngineEnv(
 
     /** The abstract socket usbshim asks for USB devices on (the guest's `DROIDC_USB_SOCKET`); one per app. */
     val usbSocket: String get() = "selkie-$uid-usb"
+
+    /** The abstract socket padshim reaches game controllers on (the guest's `DROIDC_PAD_SOCKET`); one per app. */
+    val padSocket: String get() = "selkie-$uid-pad"
 
     /**
      * The guest's `/etc/hostname`. A named container is called by its name; the default one, which has

@@ -37,6 +37,10 @@ val nativeLibs = listOf(
     "libselkie_compositor.so",
 )
 
+// Copied when the engine at hand has them, and not missed when it doesn't: libpadshim.so (game
+// controllers without root) is in droidc releases after the one pinned today.
+val optionalNativeLibs = listOf("libpadshim.so")
+
 // Native binaries are not committed. They are copied into src/main/jniLibs/<abi>/ from
 //   -Pselkie.nativeBinDir=<dir>   (layout <dir>/<abi>/lib*.so)   or   third_party/bin/<abi>/
 // -Pselkie.allowMissingNative=true lets a local compile check proceed without them.
@@ -78,6 +82,10 @@ val stageNativeLibs by tasks.registering {
             } else if (!dst.isFile) {
                 missing += src.path
             }
+        }
+        for (abi in abis) for (lib in optionalNativeLibs) {
+            val src = File(nativeBinDir, "$abi/$lib")
+            if (src.isFile) src.copyTo(jniLibsOut.file("$abi/$lib").asFile.also { it.parentFile.mkdirs() }, overwrite = true)
         }
         if (missing.isNotEmpty()) {
             val msg = "Missing native binaries:\n  " + missing.joinToString("\n  ") +
