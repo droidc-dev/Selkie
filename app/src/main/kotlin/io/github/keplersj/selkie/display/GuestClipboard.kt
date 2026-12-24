@@ -30,11 +30,54 @@ object GuestClipboard {
      * Sets what a guest app copies as Android's clip, on the main thread, while [allowed] says the
      * container may use the clipboard.
      */
-    fun writer(context: Context, allowed: () -> Boolean = { true }): NativeCompositor.ClipboardListener {
+    /** The view showing each compositor, which is where a drag out of Linux has to start from. */
+    private val views = java.util.WeakHashMap<NativeCompositor, java.lang.ref.WeakReference<android.view.View>>()
+
+    fun shows(view: android.view.View, compositor: NativeCompositor?) = synchronized(views) {
+        views.entries.removeAll { it.value.get() === view }
+        if (compositor != null) views[compositor] = java.lang.ref.WeakReference(view)
+    }
+
+    /** The folder under the cache that the one dragged image is kept in. */
+    const val DRAG_DIR = "drag"
+
+    /**
+     * Starts Android's own drag from [view] carrying what a Linux app began dragging, so it can be
+     * dropped on another app (or back on this one). Needs the finger still down, as Android requires.
+     */
+    internal fun startDrag(view: android.view.View, mime: String, bytes: ByteArray) {
+        val context = view.context
+        val (clip, flags) = if (mime == TEXT) {
+            ClipData.newPlainText(LABEL, String(bytes)) to android.view.View.DRAG_FLAG_GLOBAL
+        } else {
+            val file = saveImage(context.cacheDir, mime, bytes, DRAG_DIR) ?: return
+            val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".backups", file)
+            ClipData(LABEL, arrayOf(mime), ClipData.Item(uri)) to
+                (android.view.View.DRAG_FLAG_GLOBAL or android.view.View.DRAG_FLAG_GLOBAL_URI_READ)
+        }
+        val size = (56 * view.resources.displayMetrics.density).toInt()
+        val shadow = object : android.view.View.DragShadowBuilder() {
+            private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0x99808080.toInt() }
+            override fun onProvideShadowMetrics(outSize: android.graphics.Point, touch: android.graphics.Point) {
+                outSize.set(size, size); touch.set(size / 2, size / 2)
+            }
+            override fun onDrawShadow(canvas: android.graphics.Canvas) {
+                canvas.drawRoundRect(0f, 0f, size.toFloat(), size.toFloat(), size / 5f, size / 5f, paint)
+            }
+        }
+        runCatching { view.startDragAndDrop(clip, shadow, null, flags) }
+    }
+
+    fun writer(context: Context, compositor: NativeCompositor? = null, allowed: () -> Boolean = { true }): NativeCompositor.ClipboardListener {
         val app = context.applicationContext
         val main = Handler(Looper.getMainLooper())
         return object : NativeCompositor.ClipboardListener {
             override fun copied(text: String) { if (allowed()) main.post { write(app, text) } }
+            override fun dragged(mime: String, bytes: ByteArray) {
+                if (!allowed() || (mime != TEXT && mime !in IMAGES)) return
+                val view = synchronized(views) { views[compositor]?.get() } ?: return
+                view.post { startDrag(view, mime, bytes) }
+            }
             override fun copiedImage(mime: String, bytes: ByteArray) {
                 if (!allowed()) return
                 // Written on the compositor's reader thread; only the clip itself is set on the main one.
@@ -45,10 +88,10 @@ object GuestClipboard {
     }
 
     /** Keeps [bytes] as the one copied image under [cache], or null for a type or size not carried. */
-    fun saveImage(cache: java.io.File, mime: String, bytes: ByteArray): java.io.File? {
+    fun saveImage(cache: java.io.File, mime: String, bytes: ByteArray, folder: String = DIR): java.io.File? {
         val name = IMAGES[mime] ?: return null
         if (bytes.isEmpty() || bytes.size > MAX_IMAGE) return null
-        val dir = java.io.File(cache, DIR)
+        val dir = java.io.File(cache, folder)
         dir.mkdirs()
         dir.listFiles()?.forEach { if (it.isFile) it.delete() }
         return java.io.File(dir, name).also { it.writeBytes(bytes) }

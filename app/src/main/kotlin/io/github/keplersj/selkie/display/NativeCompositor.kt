@@ -47,6 +47,8 @@ class NativeCompositor private constructor(@Volatile private var handle: Long) {
         fun copied(text: String)
         /** An image, when the guest's selection has no text; [mime] is `image/png` or `image/jpeg`. */
         fun copiedImage(mime: String, bytes: ByteArray) {}
+        /** A drag the guest started, read whole: [mime] is `text/plain` or an image type. */
+        fun dragged(mime: String, bytes: ByteArray) {}
     }
 
     /** The focused guest text field's state goes to [listener], on the compositor thread; null stops it. */

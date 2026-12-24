@@ -523,3 +523,42 @@ fn a_platform_drop_arrives_as_one_whole_drag_the_client_can_read() {
     assert!(c.drags.is_empty(), "{:?}", c.drags);
     h.stop();
 }
+
+#[test]
+fn a_drag_a_client_starts_is_handed_to_the_platform_and_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("wayland-0");
+    let h = server::start(&socket, 64, 48, None).unwrap();
+    let clip = MemoryClipboard::default();
+    h.send(server::Command::ClipboardSink(Some(Box::new(clip.clone()))));
+
+    let (_conn, mut q, mut c) = connect(&socket);
+    let surface = map(&mut q, &mut c);
+    let dev = device(&mut q, &mut c);
+    let qh = q.handle();
+
+    c.copied = "dragged out of Linux".into();
+    let src = c.ddm.as_ref().unwrap().create_data_source(&qh, ());
+    src.offer("text/plain;charset=utf-8".into());
+    dev.start_drag(Some(&src), &surface, None, 1);
+    until(&mut q, &mut c, "the drag is read and ended", |c| {
+        c.sends == 1 && c.cancelled == 1
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while clip.2.lock().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "timed out waiting for the drag");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let (mime, bytes) = clip.2.lock().unwrap().clone().unwrap();
+    assert_eq!(mime, "text/plain");
+    assert_eq!(bytes, c.copied.as_bytes());
+    assert!(clip.0.lock().unwrap().is_none(), "a drag is not a copy");
+
+    // Something the platform doesn't carry just ends, unread.
+    let other = c.ddm.as_ref().unwrap().create_data_source(&qh, ());
+    other.offer("application/x-thing".into());
+    dev.start_drag(Some(&other), &surface, None, 2);
+    until(&mut q, &mut c, "cancelled", |c| c.cancelled == 2);
+    assert_eq!(c.sends, 1);
+    h.stop();
+}

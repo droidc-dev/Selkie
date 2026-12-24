@@ -85,6 +85,7 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
     }
 
     override fun onDetachedFromWindow() {
+        GuestClipboard.shows(this, null)
         clips?.removePrimaryClipChangedListener(clipChanged)
         inputs?.unregisterInputDeviceListener(deviceChanges)
         layouts.clear()
@@ -213,6 +214,7 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
 
     /** Hands the current surface to the compositor; for a compositor started after the surface existed. */
     fun attach() {
+        GuestClipboard.shows(this, compositor())
         listenTextInput()
         if (hasWindowFocus()) offerClipboard()
         val (w, h) = size ?: return

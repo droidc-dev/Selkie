@@ -8,7 +8,8 @@
 //! platform sets becomes a selection served by the compositor itself.
 //!
 //! Text and PNG or JPEG images are carried. The platform can drop either onto a surface
-//! ([`State::platform_drop`]); drags that clients start are cancelled, and files come later.
+//! ([`State::platform_drop`]), and a drag a client starts is handed to the platform to carry
+//! (`start_drag`). Files come later.
 
 use super::State;
 use crate::ClipboardSink;
@@ -323,6 +324,45 @@ impl State {
         }
     }
 
+    /// A client started a drag. The compositor doesn't run drags itself: text or an image is read
+    /// whole and handed to the platform, which carries it as its own drag (and may drop it back
+    /// here, see [`State::platform_drop`]). Either way the client's drag ends at once, so it never
+    /// waits; one with nothing the platform carries, or with no platform listening, just ends.
+    fn start_drag(&mut self, src: wl_data_source::WlDataSource) {
+        let mimes = self
+            .clipboard
+            .sources
+            .get(&src.id())
+            .cloned()
+            .unwrap_or_default();
+        let listening = self.clipboard.shared.lock().unwrap().sink.is_some();
+        let pick = text_mime(&mimes)
+            .map(|m| (m.to_string(), "text/plain", MAX_TEXT))
+            .or_else(|| image_mime(&mimes).map(|m| (m.to_string(), m, MAX_IMAGE)));
+        let (Some((ask, kind, max)), true) = (pick, listening) else {
+            return src.cancelled();
+        };
+        let Ok((r, w)) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC) else {
+            return src.cancelled();
+        };
+        src.send(ask, w.as_fd());
+        drop(w);
+        // Sent after the request to write, so the client still has its data when it hears.
+        src.cancelled();
+        let shared = self.clipboard.shared.clone();
+        spawn("selkie-drag-read", move || {
+            let Some(bytes) = read_all(r, max, TIMEOUT) else {
+                return;
+            };
+            if bytes.is_empty() {
+                return;
+            }
+            if let Some(sink) = shared.lock().unwrap().sink.as_mut() {
+                sink.dragged(kind, bytes);
+            }
+        });
+    }
+
     /// A drop from the platform at output pixel (x, y), onto the surface there: the whole drag in
     /// one go (offer, enter, motion, drop), since the platform only hands the data over when it is
     /// dropped. Text is offered under every text type, an image under its own. The client reads it
@@ -515,11 +555,10 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for State {
             wl_data_device::Request::SetSelection { source, .. } => {
                 st.set_selection(source.map_or(Selection::None, Selection::Client));
             }
-            // Drag and drop isn't supported yet: end the drag at once so the client doesn't wait.
             wl_data_device::Request::StartDrag {
                 source: Some(source),
                 ..
-            } => source.cancelled(),
+            } => st.start_drag(source),
             _ => {}
         }
     }

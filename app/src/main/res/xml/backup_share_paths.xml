@@ -3,5 +3,6 @@
      the one image a Linux app copied, for the Android app that pastes it. -->
 <paths>
     <cache-path name="clipboard" path="clipboard/" />
+    <cache-path name="drag" path="drag/" />
     <cache-path name="backups" path="backup-share/" />
 </paths>

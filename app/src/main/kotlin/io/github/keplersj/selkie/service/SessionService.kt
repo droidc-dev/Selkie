@@ -1017,7 +1017,7 @@ class SessionService : Service() {
                         compositorAppMode = appMode
                         // What guest apps copy becomes Android's clip; CompositorView offers Android's back.
                         val owner = env.container
-                        it.setClipboardListener(GuestClipboard.writer(this@SessionService) { allows(owner, Bridge.Clipboard) })
+                        it.setClipboardListener(GuestClipboard.writer(this@SessionService, it) { allows(owner, Bridge.Clipboard) })
                     }
                     val pb = ProcessBuilder(inv.argv).redirectErrorStream(true)
                         .redirectOutput(env.desktopLog)
@@ -1137,7 +1137,7 @@ class SessionService : Service() {
                     run.compositor = NativeCompositor.startApp(java.io.File(env.guestRuntimeDir, run.socket), width, height,
                         DisplayScale.of(this@SessionService)).also {
                         val owner = env.container
-                        it.setClipboardListener(GuestClipboard.writer(this@SessionService) { allows(owner, Bridge.Clipboard) })
+                        it.setClipboardListener(GuestClipboard.writer(this@SessionService, it) { allows(owner, Bridge.Clipboard) })
                     }
                     val pb = ProcessBuilder(inv.argv).redirectErrorStream(true).redirectOutput(log)
                     pb.environment().apply { clear(); putAll(inv.env) }

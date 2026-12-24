@@ -320,6 +320,24 @@ impl ClipboardSink for JavaClipboard {
         }
     }
 
+    fn dragged(&mut self, mime: &str, bytes: Vec<u8>) {
+        let Ok(mut env) = self.vm.attach_current_thread() else {
+            return;
+        };
+        let (Ok(m), Ok(b)) = (env.new_string(mime), env.byte_array_from_slice(&bytes)) else {
+            return;
+        };
+        let r = env.call_method(
+            self.listener.as_obj(),
+            "dragged",
+            "(Ljava/lang/String;[B)V",
+            &[JValue::Object(&m), JValue::Object(&b)],
+        );
+        if r.is_err() && env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+        }
+    }
+
     fn copied_image(&mut self, mime: &str, bytes: Vec<u8>) {
         let Ok(mut env) = self.vm.attach_current_thread() else {
             return;
