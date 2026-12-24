@@ -43,6 +43,7 @@ internal object StateAccessText {
         Access.BodySensors -> "Steps and heart rate"
         Access.Contacts -> "Contacts"
         Access.Calendar -> "Calendar"
+        Access.Bluetooth -> "Bluetooth devices"
     }
 
     /** `location/latitude, longitude, accuracy` */
@@ -55,6 +56,7 @@ internal object StateAccessText {
         Access.BodySensors -> "Let Linux read your steps and heart rate?"
         Access.Contacts -> "Let Linux read your contacts?"
         Access.Calendar -> "Let Linux read your calendar?"
+        Access.Bluetooth -> "Let Linux read which Bluetooth devices this phone is paired with?"
     }
 
     fun detail(a: Access): String = when (a) {
@@ -70,6 +72,8 @@ internal object StateAccessText {
             "everyone in your contacts, as one vCard file. Linux can't change them."
         Access.Calendar -> "Every program in every container can read the title, time and place of your events for the " +
             "next ${io.github.keplersj.selkie.link.AndroidState.CALENDAR_DAYS} days, as one iCalendar file. Linux can't change them."
+        Access.Bluetooth -> "Linux gets whether Bluetooth is on, and the name, kind and address of each paired device. " +
+            "It can't connect to them, pair or scan: headphones and speakers stay Android's."
     }
 
     /** What the row says under its title. [chosen] is Selkie's switch; [granted] is Android's answer. */

@@ -188,6 +188,9 @@ class AndroidStateWatcher(
 
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_BATTERY_CHANGED)
+            // Sent to Selkie only once it holds the Bluetooth permission; harmless before.
+            addAction(android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED)
+            addAction(android.bluetooth.BluetoothDevice.ACTION_BOND_STATE_CHANGED)
             addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
             addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
@@ -434,6 +437,17 @@ class AndroidStateWatcher(
                 handler?.post { readCalendar(); changed() }
             }
             put(AndroidState.CALENDAR, calendarText ?: AndroidState.UNKNOWN)
+        }
+        if (AndroidState.Access.Bluetooth in allowed) {
+            val adapter = runCatching { context.getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter }.getOrNull()
+            @Suppress("MissingPermission")
+            val paired = runCatching {
+                adapter?.bondedDevices.orEmpty().map {
+                    AndroidState.PairedDevice(it.address, runCatching { it.name }.getOrNull(),
+                        runCatching { it.bluetoothClass?.majorDeviceClass }.getOrNull())
+                }
+            }.getOrDefault(emptyList())
+            putAll(AndroidState.bluetooth(runCatching { adapter?.isEnabled }.getOrNull(), paired))
         }
         if (AndroidState.Access.BodySensors in allowed) {
             put("sensors/steps", sensors["sensors/steps"] ?: AndroidState.UNKNOWN)

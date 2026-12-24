@@ -490,4 +490,17 @@ class AndroidStateTest {
             AndroidState.contacts(listOf(AndroidState.Contact("A"), AndroidState.Contact("B"))).second))
         org.junit.Assert.assertEquals("0 events", io.github.keplersj.selkie.ui.shownValue("upcoming", AndroidState.calendar(emptyList()).second))
     }
+
+    @org.junit.Test fun bluetooth_is_a_state_and_one_paired_device_a_line() {
+        val m = AndroidState.bluetooth(true, listOf(
+            AndroidState.PairedDevice("f0:11:22:33:44:55", "Buds\nPro", 0x400),
+            AndroidState.PairedDevice("00:AA:BB:CC:DD:EE", null, null),
+            AndroidState.PairedDevice("not an address", "x", 0x100),
+        ))
+        org.junit.Assert.assertEquals("on", m["bluetooth/state"])
+        org.junit.Assert.assertEquals(listOf("00:AA:BB:CC:DD:EE other unknown", "F0:11:22:33:44:55 audio BudsPro"), m["bluetooth/paired"]!!.lines())
+        org.junit.Assert.assertEquals("unknown", AndroidState.bluetooth(null, emptyList())["bluetooth/state"])
+        org.junit.Assert.assertEquals("off", AndroidState.bluetooth(false, emptyList())["bluetooth/state"])
+        org.junit.Assert.assertTrue(AndroidState.refused(emptySet()).containsAll(m.keys))
+    }
 }

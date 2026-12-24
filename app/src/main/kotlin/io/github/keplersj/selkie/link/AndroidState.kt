@@ -264,7 +264,35 @@ object AndroidState {
         Location("location", listOf("location/latitude", "location/longitude", "location/accuracy")),
         Contacts("contacts", listOf(CONTACTS)),
         Calendar("calendar", listOf(CALENDAR)),
+        Bluetooth("bluetooth", listOf(BLUETOOTH_STATE, BLUETOOTH_DEVICES)),
     }
+
+    // ---------------- Bluetooth: what the phone is paired with, not a radio for Linux ----------------
+
+    const val BLUETOOTH_STATE = "bluetooth/state"
+    const val BLUETOOTH_DEVICES = "bluetooth/paired"
+
+    /** [kind] is Android's major device class, or null. */
+    data class PairedDevice(val address: String, val name: String?, val kind: Int? = null)
+
+    private fun deviceKind(major: Int?): String = when (major) {
+        0x100 -> "computer"
+        0x200 -> "phone"
+        0x400 -> "audio"
+        0x500 -> "input"
+        0x600 -> "imaging"
+        0x700 -> "wearable"
+        0x900 -> "health"
+        else -> "other"
+    }
+
+    /** `on` or `off`, and one paired device a line: address, kind, name. Addresses that aren't one are left out. */
+    fun bluetooth(on: Boolean?, paired: List<PairedDevice>): Map<String, String> = mapOf(
+        BLUETOOTH_STATE to (on?.let { if (it) "on" else "off" } ?: UNKNOWN),
+        BLUETOOTH_DEVICES to paired.filter { Regex("[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}").matches(it.address) }
+            .sortedBy { it.address.uppercase() }.take(200)
+            .joinToString("\n") { "${it.address.uppercase()} ${deviceKind(it.kind)} ${oneLine(it.name.orEmpty())}" },
+    )
 
     // ---------------- contacts and calendar: whole files in the formats Linux programs already read ----------------
 
@@ -422,6 +450,7 @@ object AndroidState {
         location/   latitude, longitude (degrees), accuracy (metres): need location allowed
         contacts/all        every contact as vCards: needs contacts allowed
         calendar/upcoming   the next 30 days as iCalendar: needs the calendar allowed
+        bluetooth/  state (on, off), paired (address, kind, name a line): need Bluetooth allowed
 
         A file you cannot read needs something allowed in Selkie: Settings, Android integration,
         Android permissions.
@@ -435,7 +464,7 @@ object AndroidState {
 
     /** The directories in the order the README lists them, for a screen that shows the tree. */
     val ORDER = listOf("battery", "thermal", "power", "network", "wifi", "telephony", "display", "audio", "haptics", "sensors",
-        "device", "theme", "dnd", "locale", "timezone", "storage", "location", "contacts", "calendar")
+        "device", "theme", "dnd", "locale", "timezone", "storage", "location", "contacts", "calendar", "bluetooth")
 
     /**
      * [values] by directory, in [ORDER], each with its files by name. A null value is a refused file.
