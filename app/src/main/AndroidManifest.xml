@@ -23,6 +23,12 @@
     <!-- USB devices for Linux apps (fastboot, adb) where the device can host them. -->
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
 
+    <!-- A Linux app vibrating the phone by writing /run/android/haptics/vibrate (AndroidState). -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Screen brightness from a container, by writing /run/android/display/brightness. Granted only on
+         Android's "Modify system settings" page, which Selkie's Special access screen opens. -->
+    <uses-permission android:name="android.permission.WRITE_SETTINGS" tools:ignore="ProtectedPermissions" />
+
     <application
         android:allowBackup="false"
         android:extractNativeLibs="true"

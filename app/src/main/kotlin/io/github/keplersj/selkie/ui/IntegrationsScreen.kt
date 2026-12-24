@@ -94,7 +94,8 @@ internal object TrustText {
         "was installed. It is not a check of what is inside. Linux apps follow Android's look, battery, network and " +
         "sensors, play sound, and can use the shared folders and USB devices Android asks you about."
     const val CONNECTED = "Adds notifications, media controls, the clipboard, links that open in Android apps, " +
-        "Android's file picker and Linux apps on a long press of Selkie's icon."
+        "Android's file picker, Linux apps on a long press of Selkie's icon, and volume, vibration and brightness " +
+        "for programs that set them."
 }
 
 @Composable
@@ -105,6 +106,7 @@ fun IntegrationsContent(
     onConnect: (container: String, on: Boolean) -> Unit,
     onOpenContainer: (String) -> Unit,
     onBack: () -> Unit,
+    onSpecialAccess: () -> Unit = {},
 ) {
     val group = Trust.group(members)
     val rooted = members.filter { it.root }
@@ -205,6 +207,13 @@ fun IntegrationsContent(
                 LevelItem(SelkieIcons.Open, "Every image trusted, and connected", TrustText.CONNECTED, now == TrustLevel.Connected)
             }
 
+            Group {
+                GroupItem("Special access", supporting = "Screen brightness and your phone's files, on Android's own pages",
+                    leading = { Icon(SelkieIcons.Settings, contentDescription = null) },
+                    trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
+                    onClick = onSpecialAccess)
+            }
+
             MutedText("Notifications and icons from Linux apps carry Selkie's name and the container's. " +
                 "Sound, media controls and shared folders follow a change here when a container next starts.",
                 Modifier.padding(horizontal = 4.dp))
@@ -252,8 +261,10 @@ fun ConnectDialog(containers: List<String>, root: Boolean, onConnect: () -> Unit
 }
 
 @Composable
-fun IntegrationsScreen(service: SessionService, onOpenContainer: (String) -> Unit, onBack: () -> Unit) {
+fun IntegrationsScreen(service: SessionService, onOpenContainer: (String) -> Unit, onBack: () -> Unit,
+                       onSpecialAccess: () -> Unit = {}) {
     val state by service.state.collectAsState()
     IntegrationsContent(state.trustMembers, state.trustChoices, state.trustLoaded,
-        onConnect = service::setConnected, onOpenContainer = onOpenContainer, onBack = onBack)
+        onConnect = service::setConnected, onOpenContainer = onOpenContainer, onBack = onBack,
+        onSpecialAccess = onSpecialAccess)
 }

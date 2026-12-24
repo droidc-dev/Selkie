@@ -49,6 +49,8 @@ enum class Bridge(val needs: TrustLevel) {
     Links(TrustLevel.Connected),
     /** Android's document picker for a Linux app's open and save dialogs. */
     Files(TrustLevel.Connected),
+    /** Volume, vibration and brightness, set by writing the files under `/run/android`. */
+    DeviceControls(TrustLevel.Connected),
     /** Linux apps as icons on the home screen. */
     HomeScreen(TrustLevel.Connected),
 }

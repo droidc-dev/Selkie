@@ -1072,7 +1072,7 @@ class SessionService : Service() {
                 appearanceWatcher = AppearanceWatcher(this@SessionService) { sendAppearance() }.apply { start() }
             if (androidStateWatcher == null)
                 androidStateWatcher = AndroidStateWatcher(this@SessionService) { stateTrees.values.toList() }.apply { start() }
-            androidStateWatcher?.refreshNow()
+            androidStateWatcher?.let { it.refreshNow(); it.watchWrites() }
             if (batteryWatcher == null)
                 batteryWatcher = BatteryWatcher(this@SessionService) { line -> sendToLinks(Bridge.Power, line) }.apply { start() }
             if (powerSaveWatcher == null)
@@ -1341,6 +1341,17 @@ class SessionService : Service() {
         applyTrust(members, Trust.prune(readChoices(), members))
     }
 
+    /**
+     * Sets which state files each running container may write: none unless it is connected, and
+     * brightness only with Android's "Modify system settings". Call after either changes.
+     */
+    fun updateStateWrites() {
+        if (stateTrees.isEmpty()) return
+        val canWrite = android.provider.Settings.System.canWrite(this)
+        for ((name, tree) in stateTrees) tree.writable = AndroidState.writable(allows(name, Bridge.DeviceControls), canWrite)
+        androidStateWatcher?.let { it.refreshNow(); it.watchWrites() }
+    }
+
     /** Turns "Connect Selkie to Android" on or off: for the group, or for [container] alone in root mode. */
     fun setConnected(container: String, on: Boolean) {
         val member = trustMembers.firstOrNull { it.name == container } ?: return
@@ -1361,7 +1372,7 @@ class SessionService : Service() {
         trustChoices = choices
         _state.update { it.copy(trustMembers = members, trustChoices = choices, trustLoaded = true) }
         for ((name, tree) in stateTrees) tree.share = allows(name, Bridge.StateFiles)
-        if (stateTrees.isNotEmpty()) androidStateWatcher?.refreshNow()
+        updateStateWrites()
         for (m in members) {
             val now = trustLevel(m.name)
             val was = before[m.name]
@@ -1400,8 +1411,10 @@ class SessionService : Service() {
             val b = prepare()
             // After the clear, which empties the guest's /run. An image nobody vouched for gets an empty
             // directory: what the phone is doing is for images the user chose to trust.
-            stateTrees.put(env.container, AndroidStateTree(File(env.guestRun, AndroidState.DIR), share = trusted))
-                ?.remove()
+            stateTrees.put(env.container, AndroidStateTree(File(env.guestRun, AndroidState.DIR), share = trusted).apply {
+                writable = AndroidState.writable(allows(env.container, Bridge.DeviceControls),
+                    android.provider.Settings.System.canWrite(this@SessionService))
+            })?.remove()
             services[env.container] = ContainerServices(
                 container = env.container,
                 keeper = startService(b.userServices(), env.userServicesLog),

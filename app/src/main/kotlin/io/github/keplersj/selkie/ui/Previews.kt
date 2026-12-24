@@ -589,6 +589,7 @@ private val androidStateFixture: Map<String, String?> =
         status = android.os.BatteryManager.BATTERY_STATUS_CHARGING, health = android.os.BatteryManager.BATTERY_HEALTH_GOOD,
         temperatureTenths = 312, plugged = android.os.BatteryManager.BATTERY_PLUGGED_USB, timeToFullMs = 1_860_000) +
     io.github.keplersj.selkie.link.AndroidState.powerSaver(false) +
+    io.github.keplersj.selkie.link.AndroidState.haptics +
     io.github.keplersj.selkie.link.AndroidState.thermal(android.os.PowerManager.THERMAL_STATUS_NONE) +
     io.github.keplersj.selkie.link.AndroidState.network(
         io.github.keplersj.selkie.link.NetworkState.of(validated = true, portal = false, notMetered = true, wifi = true),
@@ -734,6 +735,12 @@ fun SessionEndedPreview() = PreviewFrame {
             terminals = 2, canChoose = true, onStartAgain = noop, onChoose = noop, onShowLog = noop, onBack = noop,
             zone = java.time.ZoneOffset.UTC)
     }
+}
+
+@PhonePreviews
+@Composable
+fun SpecialAccessPreview() = PreviewFrame {
+    SpecialAccessContent(brightness = false, files = true, connected = true, onBrightness = noop, onFiles = noop, onBack = noop)
 }
 
 private val trustedPair = listOf(Trust.Member("default", true), Trust.Member("scratch", true))

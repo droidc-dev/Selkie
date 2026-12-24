@@ -258,6 +258,54 @@ object AndroidState {
         "location/latitude", "location/longitude", "location/accuracy",
     )
 
+    // ---------------- the three files a container may write ----------------
+
+    const val BRIGHTNESS = "display/brightness"
+    const val VOLUME = "audio/volume"
+    /** Holds 0; writing a number of milliseconds vibrates the phone that long. */
+    const val VIBRATE = "haptics/vibrate"
+
+    /** The longest one write may vibrate. */
+    const val MAX_VIBRATE_MS = 5_000
+
+    val haptics: Map<String, String> = mapOf(VIBRATE to "0")
+
+    /** What a container asked for by writing one of those files. */
+    sealed interface Write {
+        /** Android's brightness setting, 0 to 255. */
+        data class Brightness(val level: Int) : Write
+        data class Volume(val percent: Int) : Write
+        data class Vibrate(val ms: Int) : Write
+    }
+
+    /**
+     * The files [connected] containers may write now. Volume and vibration act on the phone, so they wait
+     * for "Connect Selkie to Android"; brightness also waits for Android's "Modify system settings".
+     */
+    fun writable(connected: Boolean, canWriteSettings: Boolean): Set<String> = when {
+        !connected -> emptySet()
+        canWriteSettings -> setOf(BRIGHTNESS, VOLUME, VIBRATE)
+        else -> setOf(VOLUME, VIBRATE)
+    }
+
+    /**
+     * What writing [text] to [name] asks for; null for anything but one whole number in the file's range,
+     * which changes nothing and leaves the file as it was.
+     */
+    fun parseWrite(name: String, text: String): Write? {
+        val n = text.trim().takeIf { it.length in 1..5 && it.all(Char::isDigit) }?.toInt() ?: return null
+        return when (name) {
+            BRIGHTNESS -> Write.Brightness(n).takeIf { n in 0..255 }
+            VOLUME -> Write.Volume(n).takeIf { n in 0..100 }
+            VIBRATE -> Write.Vibrate(n).takeIf { n in 1..MAX_VIBRATE_MS }
+            else -> null
+        }
+    }
+
+    /** [percent] of [max] volume steps, never rounding a quiet level down to silence. */
+    fun volumeSteps(percent: Int, max: Int): Int =
+        if (percent <= 0 || max <= 0) 0 else Math.round(percent * max / 100f).coerceIn(1, max)
+
     val README_TEXT = """
         Android's state, one value per file. Selkie writes these; they change as the phone does.
 
@@ -269,6 +317,7 @@ object AndroidState {
         telephony/  operator, signal, call_state: need phone status allowed
         display/    brightness (0-255), rotation (degrees), refresh_rate (Hz), hdr, density (dpi), cutout
         audio/      volume (percent), output, ringer_mode
+        haptics/    vibrate: write milliseconds (1-5000) to vibrate the phone
         sensors/    light (lux), proximity, pressure (hPa), accelerometer, gyroscope, compass (degrees);
                     steps and heart_rate need body sensors allowed
         device/     model, android_version, security_patch, form_factor, posture, docked
@@ -278,11 +327,16 @@ object AndroidState {
         location/   latitude, longitude, accuracy: need location allowed
 
         A file you cannot read needs a permission Selkie's containers do not have.
-        "unknown" means Android did not say. All of it is read-only.
+        "unknown" means Android did not say.
+
+        Read-only, with three exceptions once Selkie is connected to Android: write 0-100 to
+        audio/volume, milliseconds to haptics/vibrate and, with "Modify system settings" allowed
+        for Selkie, 0-255 to display/brightness. A file that is not writable yet says so:
+        the write fails with "Permission denied".
     """.trimIndent() + "\n"
 
     /** The directories in the order the README lists them, for a screen that shows the tree. */
-    val ORDER = listOf("battery", "thermal", "power", "network", "wifi", "telephony", "display", "audio", "sensors",
+    val ORDER = listOf("battery", "thermal", "power", "network", "wifi", "telephony", "display", "audio", "haptics", "sensors",
         "device", "theme", "dnd", "locale", "timezone", "storage", "location")
 
     /**

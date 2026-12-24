@@ -89,7 +89,10 @@ fun AndroidStateContent(
             }
 
             Group {
-                GroupItem("Read-only", supporting = "Containers can read these files and can't change the phone through them.")
+                GroupItem("Read-only, with three exceptions",
+                    supporting = "Once Selkie is connected to Android, a container can write audio/volume and " +
+                        "haptics/vibrate, and display/brightness with \"Modify system settings\" allowed. " +
+                        "Nothing else changes the phone.")
                 GroupItem("A file that needs a permission can't be read",
                     supporting = "It stays in place and reading it is refused, so scripts fail clearly. " +
                         "Selkie doesn't ask for those permissions yet.")

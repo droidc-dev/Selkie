@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import io.github.keplersj.selkie.trust.Bridge
 import io.github.keplersj.selkie.trust.Trust
+import io.github.keplersj.selkie.trust.TrustLevel
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.AlertDialog
@@ -445,7 +446,14 @@ class MainActivity : ComponentActivity() {
                             screen = "auto"
                             detailRequest++
                         },
-                        onBack = { screen = "auto" })
+                        onBack = { screen = "auto" },
+                        onSpecialAccess = { screen = "special" })
+                }
+                screen == "special" -> {
+                    BackHandler { screen = "integrations" }
+                    SpecialAccessScreen(service,
+                        connected = Trust.groupLevel(state.trustMembers, state.trustChoices) == TrustLevel.Connected,
+                        onBack = { screen = "integrations" })
                 }
                 screen == "space" -> {
                     BackHandler { screen = "auto" }

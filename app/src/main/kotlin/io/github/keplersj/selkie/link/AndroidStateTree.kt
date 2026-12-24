@@ -23,7 +23,15 @@ import java.nio.file.attribute.PosixFilePermissions
 class AndroidStateTree(private val root: File, @Volatile var share: Boolean) {
     /** What the last [write] left, by path; null for a refused file. */
     private val written = HashMap<String, String?>()
+    /** Which of [written] were left writable. */
+    private val leftWritable = HashSet<String>()
     private var started = false
+
+    /**
+     * The files the container may write now ([AndroidState.writable]); the rest are read-only. A change
+     * shows in the files' modes at the next [write].
+     */
+    @Volatile var writable: Set<String> = emptySet()
 
     /**
      * Makes the tree hold exactly [values] (a null value is a file that can't be read) and
@@ -47,15 +55,19 @@ class AndroidStateTree(private val root: File, @Volatile var share: Boolean) {
                 // Its directory goes with its last file; one that still holds something stays.
                 if (file.parent != top) try { Files.delete(file.parent) } catch (_: IOException) {}
                 written.remove(gone)
+                leftWritable.remove(gone)
             }
             for ((name, value) in want) {
                 require(isName(name)) { "not a state file: $name" }
                 val file = top.resolve(name)
-                if (written.containsKey(name) && written[name] == value && Files.isRegularFile(file, NOFOLLOW_LINKS)) continue
+                val open = value != null && name in writable
+                if (written.containsKey(name) && written[name] == value && (name in leftWritable) == open &&
+                    Files.isRegularFile(file, NOFOLLOW_LINKS)) continue
                 var dir = top
                 for (part in name.split('/').dropLast(1)) dir = directory(dir.resolve(part))
-                put(dir, file, value)
+                put(dir, file, value, open)
                 written[name] = value
+                if (open) leftWritable.add(name) else leftWritable.remove(name)
             }
         } catch (_: IOException) {
             // The next write starts over: half a tree would be read as the phone's state.
@@ -63,21 +75,50 @@ class AndroidStateTree(private val root: File, @Volatile var share: Boolean) {
         }
     }
 
+    /**
+     * What the container wrote into its writable files since the last look, by name. Each is put back to
+     * the value Selkie last wrote, so a write that changes nothing (a word, a number out of range) simply
+     * reverts, and one that works shows the phone's new value at the next [write].
+     */
+    @Synchronized
+    fun takeWrites(): Map<String, String> {
+        if (!started || !share) return emptyMap()
+        val found = HashMap<String, String>()
+        val top = root.toPath()
+        for (name in leftWritable.toList()) {
+            val was = written[name] ?: continue
+            val file = top.resolve(name)
+            try {
+                // Never through a link, and never more than a number's worth: the guest owns this directory.
+                if (!Files.isRegularFile(file, NOFOLLOW_LINKS)) { put(file.parent, file, was, true); continue }
+                if (Files.size(file) > MAX_WRITE_BYTES) { put(file.parent, file, was, true); found[name] = ""; continue }
+                val now = String(Files.readAllBytes(file))
+                if (now == was + "\n") continue
+                found[name] = now
+                put(file.parent, file, was, true)
+            } catch (_: IOException) {
+                started = false
+            }
+        }
+        return found
+    }
+
     /** Removes the tree, when the container's services stop. */
     @Synchronized
     fun remove() {
         runCatching { deleteTree(root.toPath()) }
         written.clear()
+        leftWritable.clear()
         started = false
     }
 
-    private fun put(dir: Path, file: Path, value: String?) {
+    private fun put(dir: Path, file: Path, value: String?, open: Boolean = false) {
         val temporary = Files.createTempFile(dir, ".new-", ".tmp")
         try {
             if (value != null) Files.write(temporary, (value + "\n").toByteArray())
             // Set explicitly: Android's umask is 077. A refused file has no permission at all, so the
             // guest, which runs as the app's own uid, gets EACCES from the kernel.
-            Files.setPosixFilePermissions(temporary, if (value != null) READABLE else REFUSED)
+            Files.setPosixFilePermissions(temporary, if (value == null) REFUSED else if (open) WRITABLE else READABLE)
             if (Files.isDirectory(file, NOFOLLOW_LINKS)) deleteTree(file)
             Files.move(temporary, file, ATOMIC_MOVE, REPLACE_EXISTING)
         } finally {
@@ -119,6 +160,8 @@ class AndroidStateTree(private val root: File, @Volatile var share: Boolean) {
     companion object {
         private val READABLE = PosixFilePermissions.fromString("r--r--r--")
         private val REFUSED = PosixFilePermissions.fromString("---------")
+        private val WRITABLE = PosixFilePermissions.fromString("rw-r--r--")
+        private const val MAX_WRITE_BYTES = 64L
         private val LISTABLE = PosixFilePermissions.fromString("rwxr-xr-x")
         private val NAME = Regex("[a-z0-9_]+(/[a-z0-9_]+)?|${AndroidState.README}")
 

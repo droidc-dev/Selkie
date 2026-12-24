@@ -59,6 +59,48 @@ class AndroidStateWatcher(private val context: Context, private val trees: () ->
         }
     }
 
+    /** Looks for what containers wrote, often enough for a slider; only while a tree has a writable file. */
+    private val writes = object : Runnable {
+        override fun run() {
+            val trees = trees().filter { it.writable.isNotEmpty() }
+            var acted = false
+            for (tree in trees) for ((name, text) in tree.takeWrites()) {
+                AndroidState.parseWrite(name, text)?.let { apply(it); acted = true }
+            }
+            if (acted) changed()
+            if (trees.isNotEmpty()) handler?.postDelayed(this, WRITES_MS) else polling = false
+        }
+    }
+    @Volatile private var polling = false
+
+    /** Starts looking for writes, after a tree's [AndroidStateTree.writable] was set. */
+    fun watchWrites() {
+        val h = handler ?: return
+        if (polling) return
+        polling = true
+        h.post(writes)
+    }
+
+    private fun apply(write: AndroidState.Write) {
+        runCatching {
+            when (write) {
+                is AndroidState.Write.Brightness -> if (Settings.System.canWrite(context)) {
+                    // A level means nothing while Android sets the backlight itself, so that goes off, as it
+                    // does when Android's own slider is moved on older versions.
+                    Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE,
+                        Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
+                    Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, write.level)
+                }
+                is AndroidState.Write.Volume -> context.getSystemService(AudioManager::class.java)?.let { am ->
+                    am.setStreamVolume(AudioManager.STREAM_MUSIC,
+                        AndroidState.volumeSteps(write.percent, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)), 0)
+                }
+                is AndroidState.Write.Vibrate -> context.getSystemService(android.os.Vibrator::class.java)
+                    ?.vibrate(android.os.VibrationEffect.createOneShot(write.ms.toLong(), android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+            }
+        }
+    }
+
     /** Reads again soon; several changes at once (a dock: power, display, audio) make one write. */
     private fun changed() {
         val h = handler ?: return
@@ -216,6 +258,7 @@ class AndroidStateWatcher(private val context: Context, private val trees: () ->
         settings = null
         thermal = null
         h.removeCallbacksAndMessages(null)
+        polling = false
         thread?.quitSafely()
         thread = null
         handler = null
@@ -317,6 +360,7 @@ class AndroidStateWatcher(private val context: Context, private val trees: () ->
         runCatching { StatFs(context.filesDir.path) }.getOrNull()?.let {
             putAll(AndroidState.storage(it.availableBytes, it.totalBytes))
         }
+        putAll(AndroidState.haptics)
         putAll(sensors)
         for (name in AndroidState.REFUSED) put(name, null)
     }
@@ -326,6 +370,7 @@ class AndroidStateWatcher(private val context: Context, private val trees: () ->
 
     private companion object {
         const val SETTLE_MS = 250L
+        const val WRITES_MS = 400L
         const val PERIOD_MS = 60_000L
         const val SENSOR_PERIOD_US = 1_000_000
         // Sensor.TYPE_HINGE_ANGLE, API 30.

@@ -309,4 +309,86 @@ class AndroidStateTest {
         tree.remove()
         assertFalse(root.exists())
     }
+
+    // ---------------- the writable files ----------------
+
+    @Test fun only_connected_containers_get_writable_files() {
+        assertEquals(emptySet<String>(), AndroidState.writable(connected = false, canWriteSettings = true))
+        assertEquals(setOf("audio/volume", "haptics/vibrate"), AndroidState.writable(connected = true, canWriteSettings = false))
+        assertEquals(setOf("display/brightness", "audio/volume", "haptics/vibrate"),
+            AndroidState.writable(connected = true, canWriteSettings = true))
+    }
+
+    @Test fun a_write_is_one_number_in_range() {
+        assertEquals(AndroidState.Write.Brightness(40), AndroidState.parseWrite("display/brightness", "40\n"))
+        assertEquals(AndroidState.Write.Volume(100), AndroidState.parseWrite("audio/volume", " 100 "))
+        assertEquals(AndroidState.Write.Vibrate(250), AndroidState.parseWrite("haptics/vibrate", "250"))
+        for (bad in listOf("", "loud", "-1", "4 0", "1e2", "40\n50", "999999"))
+            assertEquals(bad, null, AndroidState.parseWrite("audio/volume", bad))
+        assertEquals(null, AndroidState.parseWrite("display/brightness", "256"))
+        assertEquals(null, AndroidState.parseWrite("audio/volume", "101"))
+        assertEquals(null, AndroidState.parseWrite("haptics/vibrate", "0"))
+        assertEquals(null, AndroidState.parseWrite("haptics/vibrate", "5001"))
+        // Nothing else is ever acted on, whatever its mode says.
+        assertEquals(null, AndroidState.parseWrite("battery/capacity", "50"))
+    }
+
+    @Test fun volume_percent_maps_to_steps_without_silencing_a_quiet_level() {
+        assertEquals(0, AndroidState.volumeSteps(0, 15))
+        assertEquals(1, AndroidState.volumeSteps(1, 15))
+        assertEquals(8, AndroidState.volumeSteps(50, 15))
+        assertEquals(15, AndroidState.volumeSteps(100, 15))
+        assertEquals(0, AndroidState.volumeSteps(50, 0))
+    }
+
+    @Test fun the_tree_marks_writable_files_and_takes_what_was_written() {
+        val root = java.io.File(tmp.root, "writes")
+        val tree = AndroidStateTree(root, share = true)
+        val values = mapOf("audio/volume" to "40", "display/brightness" to "128", "battery/capacity" to "82")
+        tree.writable = setOf("audio/volume")
+        tree.write(values)
+        fun mode(name: String) = java.nio.file.attribute.PosixFilePermissions.toString(
+            java.nio.file.Files.getPosixFilePermissions(java.io.File(root, name).toPath()))
+        assertEquals("rw-r--r--", mode("audio/volume"))
+        assertEquals("r--r--r--", mode("display/brightness"))
+        assertEquals(emptyMap<String, String>(), tree.takeWrites())
+
+        java.io.File(root, "audio/volume").writeText("65\n")
+        assertEquals(mapOf("audio/volume" to "65\n"), tree.takeWrites())
+        // Put back until the phone itself reports the new level; taken once.
+        assertEquals("40\n", java.io.File(root, "audio/volume").readText())
+        assertEquals(emptyMap<String, String>(), tree.takeWrites())
+
+        // A file that was never writable is not read back, whatever the guest did to it.
+        java.io.File(root, "battery/capacity").apply { setWritable(true); writeText("1\n") }
+        assertEquals(emptyMap<String, String>(), tree.takeWrites())
+
+        // Allowing brightness later changes its mode at the next write, though its value is the same.
+        tree.writable = setOf("audio/volume", "display/brightness")
+        tree.write(values)
+        assertEquals("rw-r--r--", mode("display/brightness"))
+        tree.writable = emptySet()
+        tree.write(values)
+        assertEquals("r--r--r--", mode("audio/volume"))
+        java.io.File(root, "audio/volume").apply { setWritable(true); writeText("90\n") }
+        assertEquals(emptyMap<String, String>(), tree.takeWrites())
+    }
+
+    @Test fun a_link_or_a_flood_in_a_writable_file_is_not_followed() {
+        val root = java.io.File(tmp.root, "hostile")
+        val tree = AndroidStateTree(root, share = true)
+        tree.writable = setOf("audio/volume")
+        tree.write(mapOf("audio/volume" to "40"))
+        val secret = java.io.File(tmp.root, "secret").apply { writeText("77\n") }
+        val file = java.io.File(root, "audio/volume")
+        file.delete()
+        java.nio.file.Files.createSymbolicLink(file.toPath(), secret.toPath())
+        assertEquals(emptyMap<String, String>(), tree.takeWrites())
+        assertEquals("40\n", file.readText())
+        assertTrue(!java.nio.file.Files.isSymbolicLink(file.toPath()))
+
+        file.writeText("9".repeat(4096))
+        assertEquals(mapOf("audio/volume" to ""), tree.takeWrites())
+        assertEquals("40\n", file.readText())
+    }
 }
