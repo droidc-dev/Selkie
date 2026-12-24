@@ -108,6 +108,8 @@ fun SettingsContent(
     /** Opens Android's own language setting for Selkie; null before Android 13, which has none. */
     onLanguage: (() -> Unit)? = null,
     onPublishers: () -> Unit = {},
+    /** Makes this device a Bluetooth trackpad and keyboard; null where it can't be one. */
+    onTrackpad: (() -> Unit)? = null,
     /** Whether Selkie has All files access, for containers' shared storage (#112). */
     filesAccess: Boolean = true,
     onFilesAccess: () -> Unit = {},
@@ -249,6 +251,10 @@ fun SettingsContent(
                     leading = { Icon(SelkieIcons.Shield, contentDescription = null) },
                     trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
                     onClick = onPublishers)
+                if (onTrackpad != null) GroupItem("Use as a trackpad and keyboard",
+                    supporting = "For Selkie on a TV, or any computer, over Bluetooth",
+                    leading = { Icon(SelkieIcons.Keyboard, contentDescription = null) },
+                    trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) }, onClick = onTrackpad)
                 GroupItem("Container logs in logcat",
                     supporting = if (debugLogs) "On in this debug build. Logs can include paths and user names."
                         else "Only debug builds send them",
@@ -274,6 +280,7 @@ fun SettingsScreen(rail: Boolean, phantom: PhantomProcessCheck.State, suFound: B
                    toBringBack: Int = 0,
                    onPermissions: () -> Unit = {},
                    onPublishers: () -> Unit = {},
+                   onTrackpad: (() -> Unit)? = null,
                    /** The containers the Quick Settings tile can be for. */
                    containers: List<String> = emptyList(),
                    /** What uses the engine now ([io.github.keplersj.selkie.service.SessionService.engineBlockers]). */
@@ -337,7 +344,7 @@ fun SettingsScreen(rail: Boolean, phantom: PhantomProcessCheck.State, suFound: B
         onPauseDesktop = { io.github.keplersj.selkie.service.DesktopPause.set(prefs, it); pauseDesktop = it },
         tileContainer = tileContainer.takeIf { containers.isNotEmpty() }, onTile = { choosingTile = true },
         integration = integration, onIntegrations = onIntegrations, onTransfer = onTransfer, toBringBack = toBringBack,
-        onPermissions = onPermissions, onPublishers = onPublishers,
+        onPermissions = onPermissions, onPublishers = onPublishers, onTrackpad = onTrackpad,
         onWidget = remember {
             val widgets = android.appwidget.AppWidgetManager.getInstance(ctx)
             if (!widgets.isRequestPinAppWidgetSupported) null else ({

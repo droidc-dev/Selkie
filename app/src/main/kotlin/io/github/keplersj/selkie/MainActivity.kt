@@ -41,6 +41,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
@@ -229,6 +230,7 @@ class MainActivity : ComponentActivity() {
         var section by rememberSaveable { mutableStateOf(Section.Containers) }
         // Images' Container button starts a new container from that image.
         var newRef by rememberSaveable { mutableStateOf<String?>(null) }
+        val drafts = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
         // Activity opens a terminal on the session that was tapped.
         var openSession by remember { mutableStateOf<String?>(null) }
         var homeDetail by remember { mutableStateOf(false) }
@@ -477,6 +479,10 @@ class MainActivity : ComponentActivity() {
                         },
                         onOpenAnyway = { screen = "desktop" })
                 }
+                screen == "trackpad" -> {
+                    BackHandler { screen = "auto" }
+                    io.github.keplersj.selkie.ui.TrackpadScreen(onBack = { screen = "auto" })
+                }
                 screen == "session" -> {
                     BackHandler { screen = "auto" }
                     SessionsScreen(state.container, state.graphicalSessions, state.sessionPick,
@@ -582,28 +588,32 @@ class MainActivity : ComponentActivity() {
                         }) else null)
                 }
                 screen == "new" -> {
-                    BackHandler { screen = "auto" }
+                    val draft = "new $newRef $retryName"
+                    BackHandler { service.restoreNext(null); screen = "auto" }
                     val existing = summaries(state).map { it.name }
                     val create = { name: String, ref: String, insecure: Boolean, wait: Boolean ->
+                        drafts.removeState(draft)
                         screen = "auto"; retryName = null; newRef = null; section = Section.Containers
                         service.createContainer(name, ref, insecure, wait)
                     }
-                    Column(Modifier.fillMaxSize()) {
+                    // What was filled in is still there after Back; Close and Create forget it.
+                    drafts.SaveableStateProvider(draft) { Column(Modifier.fillMaxSize()) {
                     state.restoreNext?.let { r -> io.github.keplersj.selkie.ui.RestoreNextNote(r) { service.restoreNext(null) } }
                     if (tv) TvNewContainerScreen(existing, { n, r, i -> create(n, r, i, false) }, initialName = retryName, initialRef = newRef,
-                        inputs = inputs, variants = tunedVariants, unsignedLowers = unsignedLowers)
+                        inputs = inputs, variants = tunedVariants, unsignedLowers = unsignedLowers,
+                        onCreateOnWifi = if (onMetered) ({ n, r -> create(n, r, false, true) }) else null)
                     else NewContainerScreen(
                         existing = existing,
                         // The first container takes droidc's default name, which the user can still change.
                         initialName = retryName ?: if (existing.isEmpty()) EngineEnv.DEFAULT_CONTAINER else "",
                         initialRef = newRef,
                         onCreate = create,
-                        onClose = { screen = "auto"; retryName = null; newRef = null },
+                        onClose = { service.restoreNext(null); drafts.removeState(draft); screen = "auto"; retryName = null; newRef = null },
                         variants = tunedVariants, unsignedLowers = unsignedLowers,
                         connected = state.trustMembers.filter { !it.root }.takeIf { it.isNotEmpty() }
                             ?.let { l -> l.any { Trust.level(it.name, state.trustMembers, state.trustChoices) == TrustLevel.Connected } },
                         metered = onMetered, sizes = sizes, onMore = { moreImages = true })
-                    }
+                    } }
                 }
                 screen == "change" -> {
                     BackHandler { screen = "auto" }
@@ -647,7 +657,9 @@ class MainActivity : ComponentActivity() {
                                 onChangeImage = { screen = "change" },
                                 onNewContainer = newContainer,
                                 inputs = inputs,
-                                onOpenApp = openApp)
+                                onOpenApp = openApp,
+                                preview = io.github.keplersj.selkie.display.SessionPreview.last.collectAsState().value
+                                    ?.let { b -> remember(b) { b.asImageBitmap() } })
                             else HomeScreen(state,
                                 onOpenTerminal = openTerminal,
                                 onOpenDesktop = openDesktop,
@@ -696,6 +708,12 @@ class MainActivity : ComponentActivity() {
                                 }.value,
                                 variants = tunedVariants, metered = onMetered, sizes = io.github.keplersj.selkie.ui.rememberSizes(listed.distinct()),
                                 onPublishers = { screen = "publishers" },
+                                publishers = androidx.compose.runtime.produceState<String?>(null, state.containers) {
+                                    value = withContext(Dispatchers.IO) { io.github.keplersj.selkie.trust.Publishers.read(
+                                        io.github.keplersj.selkie.engine.engineEnvFrom(this@MainActivity, dns = emptyList()).droidcRoot) }
+                                        .map { io.github.keplersj.selkie.trust.Publishers.name(it) }.distinct()
+                                        .takeIf { it.isNotEmpty() }?.joinToString(", ")
+                                }.value,
                                 onOpenImage = { ref -> imageShown = ref; screen = "image" })
                             Section.Activity -> ActivityScreen(state, rail,
                                 onStopContainer = { service.stopContainer(it) },
@@ -727,6 +745,8 @@ class MainActivity : ComponentActivity() {
                                 onTransfer = { screen = "transfer" },
                                 onPermissions = { permissionsFor = null; screen = "permissions" },
                                 onPublishers = { screen = "publishers" },
+                                onTrackpad = if (!tv && io.github.keplersj.selkie.platform.PhoneHid.offered(this@MainActivity))
+                                    ({ screen = "trackpad" }) else null,
                                 toBringBack = state.missingContainers.size,
                                 integration = TrustText.summary(state.trustMembers, state.trustChoices, state.trustLoaded),
                                 containers = summaries(state).map { it.name },
@@ -738,7 +758,7 @@ class MainActivity : ComponentActivity() {
                     if (tv) {
                         // Back from another tab returns to Containers; from Containers it leaves Selkie.
                         BackHandler(enabled = section != Section.Containers) { section = Section.Containers }
-                        TvScaffold(section, onSection = { section = it }, inputs = inputs) { body(true) }
+                        TvScaffold(section, onSection = { section = it }, inputs = inputs, onNewContainer = newContainer) { body(true) }
                     } else SectionScaffold(section, onSection = { section = it }, onNewContainer = newContainer,
                         showNavigation = !(section == Section.Containers && homeDetail),
                         railFooter = if (xr) ({ XrSpaceRailItem(full, setSpace) }) else null, orbiter = full) { rail -> body(rail) }

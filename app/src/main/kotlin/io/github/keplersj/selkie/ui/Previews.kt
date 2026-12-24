@@ -1179,3 +1179,20 @@ fun XrCantStartPreview() = XrPanelFrame {
 @XrPanelPreview
 @Composable
 fun XrRunningRowPreview() = PreviewFrame { Column { XrRunningRow("hello_xr", minutes = 75, onReturn = noop, onStop = noop) } }
+
+// --- This phone as a trackpad and keyboard ---
+
+@PhonePreviews
+@Composable
+fun TrackpadPairPreview() = PreviewFrame {
+    TrackpadContent(io.github.keplersj.selkie.platform.PhoneHid.State.Waiting(listOf(
+        io.github.keplersj.selkie.platform.PhoneHid.Host("Living room TV", "00:11:22:33:44:55"))),
+        onAllow = noop, onFindable = noop, onConnect = {}, onDisconnect = noop, onBack = noop)
+}
+
+@PhonePreviews
+@Composable
+fun TrackpadPreview() = PreviewFrame {
+    TrackpadContent(io.github.keplersj.selkie.platform.PhoneHid.State.Connected("Living room TV"),
+        onAllow = noop, onFindable = noop, onConnect = {}, onDisconnect = noop, onBack = noop)
+}

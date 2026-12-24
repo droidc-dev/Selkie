@@ -106,6 +106,17 @@ fun DesktopScreen(service: SessionService, onTerminal: () -> Unit = {}, onBack: 
     }
     LaunchedEffect(desktop) { if (desktop is DesktopState.Running) viewRef?.attach() }
 
+    // TV Home shows how the session looked when it was left.
+    val onTv = currentDeviceClass() == DeviceClass.Tv
+    LaunchedEffect(onTv, desktop is DesktopState.Running, viewRef) {
+        if (!onTv) return@LaunchedEffect
+        if (desktop !is DesktopState.Running) io.github.keplersj.selkie.display.SessionPreview.clear()
+        else while (true) {
+            kotlinx.coroutines.delay(5_000)
+            viewRef?.let(io.github.keplersj.selkie.display.SessionPreview::take)
+        }
+    }
+
     LaunchedEffect(size) {
         val s = size ?: return@LaunchedEffect
         if (service.state.value.desktop is DesktopState.Stopped) service.startDesktop(s.first, s.second)

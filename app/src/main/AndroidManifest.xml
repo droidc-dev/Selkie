@@ -80,6 +80,9 @@
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <!-- The list of paired devices as a read-only file, only after the person turns it on. No scanning or connecting. -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <!-- Only for "Use as a trackpad and keyboard": the TV has to find this phone to pair with it. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <uses-feature android:name="android.hardware.location" android:required="false" />
