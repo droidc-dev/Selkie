@@ -40,7 +40,8 @@ class WatchTest {
     }
 
     @Test fun theProtocolRoundTrips() {
-        val list = watchContainers(state)
+        val list = watchContainers(state.copy(desktopStartedAt = 1_000))
+        assertEquals(1_000L, list[0].since)
         assertEquals(list, WatchProtocol.decode(WatchProtocol.encode(list)))
         assertEquals(emptyList<WatchContainer>(), WatchProtocol.decode(WatchProtocol.encode(emptyList())))
         assertEquals(emptyList<WatchContainer>(), WatchProtocol.decode(null))

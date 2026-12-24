@@ -43,6 +43,8 @@ class WatchLocalTest {
         assertEquals("Signed · just started", monk.copy(running = true).detail)
         assertEquals("Signed · 18 min", monk.copy(running = true, minutes = 18).detail)
         assertEquals("Signed · 2 h 5 min", monk.copy(running = true, minutes = 125).detail)
+        assertEquals("412 MB · signed · 18 min", monk.copy(running = true, minutes = 18, bytes = 432_013_312).detail)
+        assertEquals("2.1 GB · signed · not running", monk.copy(bytes = 2_254_857_830).detail)
     }
 
     @Test fun `progress in words`() {

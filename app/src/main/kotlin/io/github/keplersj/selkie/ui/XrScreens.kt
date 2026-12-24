@@ -115,12 +115,16 @@ fun XrPanels(
     main: @Composable () -> Unit,
     desktop: (@Composable () -> Unit)?,
     terminal: (@Composable () -> Unit)?,
+    /** New container, beside the panel it was opened from. */
+    creating: (@Composable () -> Unit)? = null,
 ) {
     Subspace {
         SpatialRow {
             SpatialPanel(SubspaceModifier.width(XR_MAIN_PANEL.width).height(XR_MAIN_PANEL.height).movable().resizable()) {
                 main()
             }
+            if (creating != null) SpatialPanel(SubspaceModifier.width(XR_MAIN_PANEL.width).height(XR_MAIN_PANEL.height)
+                .movable().resizable()) { Surface { creating() } }
             if (desktop != null) {
                 val size = xrDesktopPanel(desktopSize)
                 SpatialPanel(SubspaceModifier.width(size.width).height(size.height).movable().resizable()) { desktop() }
@@ -158,6 +162,12 @@ fun XrNavigationOrbiter(section: Section, onSection: (Section) -> Unit, onNewCon
             }
         }
     }
+}
+
+/** The desktop's controls under its panel, where they cover nothing and so never need to hide. */
+@Composable
+internal fun XrDesktopOrbiter(content: @Composable () -> Unit) {
+    Orbiter(position = OrbiterPosition.BottomCenter()) { content() }
 }
 
 /** The rail's way between Home Space and Full Space, on a headset only. */
@@ -250,10 +260,11 @@ private fun XrImmersiveView(host: XrHost, session: Session, running: XrImmersive
             onSurfaceCreated { frames.surface = it }
             onSurfaceDestroyed { frames.surface = null }
         }
-        if (running.controls) SpatialPanel(SubspaceModifier.width(480.dp).height(360.dp).offset(z = 120.dp)) {
+        if (running.controls) SpatialPanel(SubspaceModifier.width(480.dp).height(420.dp).offset(z = 120.dp)) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 XrControlsPanel(running.app, container, running.minutes(now),
-                    onBack = { host.hide(true) }, onStop = { host.stop() }, onCarryOn = { host.controls(false) })
+                    onBack = { host.hide(true) }, onStop = { host.stop() }, onCarryOn = { host.controls(false) },
+                    passthrough = running.passthrough, onPassthrough = host::passthrough)
             }
         }
     }

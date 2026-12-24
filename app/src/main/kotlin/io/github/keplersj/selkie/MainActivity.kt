@@ -426,6 +426,34 @@ class MainActivity : ComponentActivity() {
         val phoneDesktop = screen == "desktop" && state.desktopApp == null &&
             ShapeChange.shapeOf(LocalConfiguration.current) == "phone" &&
             rootRequest == null && !needPhantom && !opShown
+        val newScreen: @Composable () -> Unit = {
+            val draft = "new $newRef $retryName"
+            BackHandler { service.restoreNext(null); screen = "auto" }
+            val existing = summaries(state).map { it.name }
+            val create = { name: String, ref: String, insecure: Boolean, wait: Boolean ->
+                drafts.removeState(draft)
+                screen = "auto"; retryName = null; newRef = null; section = Section.Containers
+                service.createContainer(name, ref, insecure, wait)
+            }
+            // What was filled in is still there after Back; Close and Create forget it.
+            drafts.SaveableStateProvider(draft) { Column(Modifier.fillMaxSize()) {
+            state.restoreNext?.let { r -> io.github.keplersj.selkie.ui.RestoreNextNote(r) { service.restoreNext(null) } }
+            if (tv) TvNewContainerScreen(existing, { n, r, i -> create(n, r, i, false) }, initialName = retryName, initialRef = newRef,
+                inputs = inputs, variants = tunedVariants, unsignedLowers = unsignedLowers,
+                onCreateOnWifi = if (onMetered) ({ n, r -> create(n, r, false, true) }) else null)
+            else NewContainerScreen(
+                existing = existing,
+                // The first container takes droidc's default name, which the user can still change.
+                initialName = retryName ?: if (existing.isEmpty()) EngineEnv.DEFAULT_CONTAINER else "",
+                initialRef = newRef,
+                onCreate = create,
+                onClose = { service.restoreNext(null); drafts.removeState(draft); screen = "auto"; retryName = null; newRef = null },
+                variants = tunedVariants, unsignedLowers = unsignedLowers,
+                connected = state.trustMembers.filter { !it.root }.takeIf { it.isNotEmpty() }
+                    ?.let { l -> l.any { Trust.level(it.name, state.trustMembers, state.trustChoices) == TrustLevel.Connected } },
+                metered = onMetered, sizes = sizes, onMore = { moreImages = true })
+            } }
+        }
         val main: @Composable () -> Unit = { Box(
             if (phoneDesktop) Modifier.fillMaxSize() else Modifier.fillMaxSize().safeDrawingPadding()
         ) {
@@ -619,34 +647,8 @@ class MainActivity : ComponentActivity() {
                             service.disablePhantomKillerWithRoot { phantom = check.check() }
                         }) else null)
                 }
-                screen == "new" -> {
-                    val draft = "new $newRef $retryName"
-                    BackHandler { service.restoreNext(null); screen = "auto" }
-                    val existing = summaries(state).map { it.name }
-                    val create = { name: String, ref: String, insecure: Boolean, wait: Boolean ->
-                        drafts.removeState(draft)
-                        screen = "auto"; retryName = null; newRef = null; section = Section.Containers
-                        service.createContainer(name, ref, insecure, wait)
-                    }
-                    // What was filled in is still there after Back; Close and Create forget it.
-                    drafts.SaveableStateProvider(draft) { Column(Modifier.fillMaxSize()) {
-                    state.restoreNext?.let { r -> io.github.keplersj.selkie.ui.RestoreNextNote(r) { service.restoreNext(null) } }
-                    if (tv) TvNewContainerScreen(existing, { n, r, i -> create(n, r, i, false) }, initialName = retryName, initialRef = newRef,
-                        inputs = inputs, variants = tunedVariants, unsignedLowers = unsignedLowers,
-                        onCreateOnWifi = if (onMetered) ({ n, r -> create(n, r, false, true) }) else null)
-                    else NewContainerScreen(
-                        existing = existing,
-                        // The first container takes droidc's default name, which the user can still change.
-                        initialName = retryName ?: if (existing.isEmpty()) EngineEnv.DEFAULT_CONTAINER else "",
-                        initialRef = newRef,
-                        onCreate = create,
-                        onClose = { service.restoreNext(null); drafts.removeState(draft); screen = "auto"; retryName = null; newRef = null },
-                        variants = tunedVariants, unsignedLowers = unsignedLowers,
-                        connected = state.trustMembers.filter { !it.root }.takeIf { it.isNotEmpty() }
-                            ?.let { l -> l.any { Trust.level(it.name, state.trustMembers, state.trustChoices) == TrustLevel.Connected } },
-                        metered = onMetered, sizes = sizes, onMore = { moreImages = true })
-                    } }
-                }
+                // On a headset it opens beside this panel instead (XrPanels).
+                screen == "new" && !full -> newScreen()
                 screen == "change" -> {
                     BackHandler { screen = "auto" }
                     val entries by androidx.compose.runtime.produceState(emptyList<io.github.keplersj.selkie.trust.Publishers.Entry>()) {
@@ -810,6 +812,7 @@ class MainActivity : ComponentActivity() {
             XrImmersiveGate(state.desktopContainer ?: state.container, full = true, setSpace, prompts = state.rootRequests.isNotEmpty()) { XrPanels(
                 desktopSize = (state.desktop as? DesktopState.Running)?.let { it.width to it.height },
                 main = { Column { XrRunningBanner(full = true, setSpace); main() } },
+                creating = if (screen == "new") newScreen else null,
                 desktop = if (xrDesktop) ({
                     DesktopScreen(service, immersive = false,
                         onTerminal = {
@@ -820,7 +823,7 @@ class MainActivity : ComponentActivity() {
                 }) else null,
                 terminal = if (xrTerminal) ({
                     key(openSession) { TerminalScreen(service, onBack = { xrTerminal = false; openSession = null; service.refreshStatus() },
-                        initialSession = openSession) }
+                        initialSession = openSession, onRootRequest = { r -> laterRoot = laterRoot - (r.container to r.id) }) }
                 }) else null,
             ) }
         } else if (xr) {

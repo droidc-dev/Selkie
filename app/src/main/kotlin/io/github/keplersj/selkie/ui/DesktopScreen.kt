@@ -203,7 +203,21 @@ fun DesktopScreen(service: SessionService, onTerminal: () -> Unit = {}, onBack: 
             }
             else -> {}
         }
-        if (desktop !is DesktopState.Failed && desktop !is DesktopState.Ended) {
+        if (desktop !is DesktopState.Failed && desktop !is DesktopState.Ended && xrFullSpace()) {
+            BackHandler(onBack = onBack)
+            XrDesktopOrbiter {
+                DesktopControlBar(state.desktopContainer ?: state.container, state.desktopApp?.name, oneRow = true, labelled = true,
+                    onSuper = { sendKey(service, KEY_LEFTMETA) },
+                    onKeyboard = {
+                        viewRef?.let { v ->
+                            v.requestFocus()
+                            ctx.getSystemService(InputMethodManager::class.java).showSoftInput(v, 0)
+                        }
+                    },
+                    onEsc = { sendKey(service, KEY_ESC) }, onTerminal = onTerminal, onBack = onBack,
+                    onStop = { stopping = true }, onHide = null, onSwitch = if (canSwitch) ({ switching = true }) else null)
+            }
+        } else if (desktop !is DesktopState.Failed && desktop !is DesktopState.Ended) {
             DesktopControlsLayer(controls, paused = stopping || switching, onLeave = onBack) {
                 val appOnly = state.desktopApp
                 if (appOnly != null) AppPill(appOnly.name, state.desktopContainer ?: state.container,
@@ -400,65 +414,81 @@ fun DesktopControls(
             Text(listOfNotNull(app, container, size?.let { "${it.first} × ${it.second}" }).joinToString(" · "),
                 Modifier.padding(horizontal = 12.dp, vertical = 6.dp), style = MaterialTheme.typography.labelLarge)
         }
-        Surface(
-            Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp, start = 16.dp, end = 16.dp)
-                .semantics { paneTitle = "Selkie desktop controls" },
-            shape = RoundedCornerShape(36.dp), color = cs.surfaceContainerHigh, contentColor = cs.onSurface,
-            shadowElevation = 6.dp,
-        ) {
-            val keys: @Composable () -> Unit = {
-                FilledTonalButton(onClick = onSuper, Modifier.height(56.dp), shape = RoundedCornerShape(28.dp)) {
-                    Icon(SelkieIcons.Apps, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Super")
-                }
-                IconButton(onClick = onKeyboard, Modifier.size(56.dp)) {
-                    Icon(SelkieIcons.Keyboard, contentDescription = "Show keyboard")
-                }
-                TextButton(onClick = onEsc, Modifier.height(56.dp), colors = ButtonDefaults.textButtonColors(contentColor = cs.onSurface)) {
-                    Text("Esc")
-                }
-                IconButton(onClick = onTerminal, Modifier.size(56.dp)) {
-                    Icon(SelkieIcons.Terminal, contentDescription = "Open a terminal, keep the desktop running")
-                }
-                if (onSwitch != null) IconButton(onClick = onSwitch, Modifier.size(56.dp)) {
-                    Icon(SelkieIcons.Desktop, contentDescription = "Switch session")
-                }
+        // A phone held upright can't fit one row, so the keys and the ways out stack rather than scroll away.
+        DesktopControlBar(container, app, oneRow = maxWidth >= CONTROLS_ONE_ROW_WIDTH, labelled = labelled, onSuper, onKeyboard, onEsc,
+            onTerminal, onBack, onStop, onHide,
+            Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp, start = 16.dp, end = 16.dp), onSwitch)
+    }
+}
+
+/** The bar itself: over the desktop, or on an orbiter under its panel on a headset. */
+@Composable
+internal fun DesktopControlBar(
+    container: String, app: String?, oneRow: Boolean, labelled: Boolean,
+    onSuper: () -> Unit, onKeyboard: () -> Unit, onEsc: () -> Unit, onTerminal: () -> Unit,
+    onBack: () -> Unit, onStop: () -> Unit,
+    /** Null where the bar covers nothing and stays. */
+    onHide: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    onSwitch: (() -> Unit)? = null,
+) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        modifier.semantics { paneTitle = "Selkie desktop controls" },
+        shape = RoundedCornerShape(36.dp), color = cs.surfaceContainerHigh, contentColor = cs.onSurface,
+        shadowElevation = 6.dp,
+    ) {
+        val keys: @Composable () -> Unit = {
+            FilledTonalButton(onClick = onSuper, Modifier.height(56.dp), shape = RoundedCornerShape(28.dp)) {
+                Icon(SelkieIcons.Apps, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Super")
             }
-            val leave: @Composable () -> Unit = {
-                IconButton(onClick = onBack, Modifier.size(56.dp)) {
-                    Icon(SelkieIcons.Back, contentDescription = "Back to Selkie, keep the desktop running")
-                }
-                Button(onClick = onStop, Modifier.height(56.dp), shape = RoundedCornerShape(28.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = cs.errorContainer, contentColor = cs.onErrorContainer)) {
-                    Icon(SelkieIcons.Stop, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Stop…")
-                }
-                IconButton(onClick = onHide, Modifier.size(56.dp)) {
-                    Icon(SelkieIcons.Close, contentDescription = "Hide these controls")
-                }
+            IconButton(onClick = onKeyboard, Modifier.size(56.dp)) {
+                Icon(SelkieIcons.Keyboard, contentDescription = "Show keyboard")
             }
-            val gap = Arrangement.spacedBy(4.dp)
-            // A phone held upright can't fit one row, so the keys and the ways out stack rather than scroll away.
-            if (maxWidth < CONTROLS_ONE_ROW_WIDTH) Column(Modifier.padding(8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = gap) { keys() }
-                Box(Modifier.width(240.dp).height(1.dp).background(cs.outlineVariant))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = gap) { leave() }
-            } else Row(Modifier.horizontalScroll(rememberScrollState()).padding(8.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = gap) {
-                if (labelled) Row(Modifier.padding(start = 8.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.size(32.dp).clip(CircleShape).background(cs.primary), contentAlignment = Alignment.Center) {
-                        Icon(SelkieIcons.Containers, contentDescription = null, tint = cs.onPrimary, modifier = Modifier.size(18.dp))
-                    }
-                    Text(listOfNotNull("Selkie", container, app).joinToString(" · "), style = MaterialTheme.typography.labelLarge)
-                }
-                keys()
-                Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(32.dp).background(cs.outlineVariant))
-                leave()
+            TextButton(onClick = onEsc, Modifier.height(56.dp), colors = ButtonDefaults.textButtonColors(contentColor = cs.onSurface)) {
+                Text("Esc")
             }
+            IconButton(onClick = onTerminal, Modifier.size(56.dp)) {
+                Icon(SelkieIcons.Terminal, contentDescription = "Open a terminal, keep the desktop running")
+            }
+            if (onSwitch != null) IconButton(onClick = onSwitch, Modifier.size(56.dp)) {
+                Icon(SelkieIcons.Desktop, contentDescription = "Switch session")
+            }
+        }
+        val leave: @Composable () -> Unit = {
+            IconButton(onClick = onBack, Modifier.size(56.dp)) {
+                Icon(SelkieIcons.Back, contentDescription = "Back to Selkie, keep the desktop running")
+            }
+            Button(onClick = onStop, Modifier.height(56.dp), shape = RoundedCornerShape(28.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = cs.errorContainer, contentColor = cs.onErrorContainer)) {
+                Icon(SelkieIcons.Stop, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Stop…")
+            }
+            if (onHide != null) IconButton(onClick = onHide, Modifier.size(56.dp)) {
+                Icon(SelkieIcons.Close, contentDescription = "Hide these controls")
+            }
+        }
+        val gap = Arrangement.spacedBy(4.dp)
+        if (!oneRow) Column(Modifier.padding(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = gap) { keys() }
+            Box(Modifier.width(240.dp).height(1.dp).background(cs.outlineVariant))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = gap) { leave() }
+        } else Row(Modifier.horizontalScroll(rememberScrollState()).padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = gap) {
+            if (labelled) Row(Modifier.padding(start = 8.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.size(32.dp).clip(CircleShape).background(cs.primary), contentAlignment = Alignment.Center) {
+                    Icon(SelkieIcons.Containers, contentDescription = null, tint = cs.onPrimary, modifier = Modifier.size(18.dp))
+                }
+                Text(listOfNotNull("Selkie", container, app).joinToString(" · "), style = MaterialTheme.typography.labelLarge)
+            }
+            keys()
+            Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(32.dp).background(cs.outlineVariant))
+            leave()
         }
     }
 }

@@ -51,13 +51,20 @@ import io.github.keplersj.selkie.watch.WatchImages
 // terminal.
 
 /** The watch's own container, as its screens show it. */
-data class WatchLocal(val image: String, val running: Boolean = false, val minutes: Long = 0) {
+data class WatchLocal(val image: String, val running: Boolean = false, val minutes: Long = 0,
+                      /** What the image takes on the watch, in bytes; 0 when it isn't known. */
+                      val bytes: Long = 0) {
     val name: String get() = WatchImages.nameOf(image)
     val line: String get() = if (running) "$name · running" else name
     /** Under the image's name. Every image the watch installs is signed (see [WatchImages]). */
-    val detail: String get() = if (running) "Signed · ${duration(minutes)}" else "Signed · not running"
+    val detail: String get() = listOfNotNull(size(bytes).takeIf { bytes > 0 }, "signed",
+        if (running) duration(minutes) else "not running").joinToString(" · ").replaceFirstChar { it.uppercase() }
 
     companion object {
+        /** `412 MB`, `2.1 GB`. */
+        fun size(bytes: Long): String = if (bytes >= 1L shl 30) String.format(java.util.Locale.ROOT, "%.1f GB", bytes / 1073741824.0)
+            else "${bytes shr 20} MB"
+
         fun duration(minutes: Long): String = when {
             minutes < 1 -> "just started"
             minutes < 60 -> "$minutes min"
@@ -203,7 +210,8 @@ fun WatchCreateScreen(create: WatchCreate, onCancel: () -> Unit) {
 
 /** The watch's own container: what it is, and Stop and Open. [problem] is why Open last failed. */
 @Composable
-fun WatchLocalScreen(local: WatchLocal, problem: String?, onStop: () -> Unit, onOpen: () -> Unit) {
+fun WatchLocalScreen(local: WatchLocal, problem: String?, onStop: () -> Unit, onOpen: () -> Unit, initialConfirm: Boolean = false) {
+    var confirm by remember(local.image) { mutableStateOf(initialConfirm) }
     ScalingLazyColumn(Modifier.fillMaxSize(), autoCentering = null, contentPadding = ListPadding,
         horizontalAlignment = Alignment.CenterHorizontally) {
         item { Label("On this watch") }
@@ -213,7 +221,7 @@ fun WatchLocalScreen(local: WatchLocal, problem: String?, onStop: () -> Unit, on
         problem?.let { item { Label(it, MaterialTheme.colorScheme.error) } }
         item { Button(onClick = onOpen, modifier = Modifier.fillMaxWidth(), label = { Text(if (local.running) "Open" else "Open terminal") }) }
         if (local.running) item {
-            FilledTonalButton(onClick = onStop, modifier = Modifier.fillMaxWidth(), label = { Text("Stop") })
+            ConfirmButton("Stop", "Tap again to stop", armed = confirm, onArm = { confirm = true }) { confirm = false; onStop() }
         }
     }
 }

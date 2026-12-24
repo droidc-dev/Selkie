@@ -57,11 +57,14 @@ class WatchEngine(context: Context) {
     } catch (_: Exception) { emptyList() }
 
     /** The image of the watch's container, or null when it has none (or no engine). */
-    suspend fun image(): String? {
+    suspend fun image(): String? = installed()?.first
+
+    /** That image, and what it takes on the watch in bytes. */
+    suspend fun installed(): Pair<String, Long>? {
         if (!available) return null
         val outcome = withContext(Dispatchers.IO) { DroidcClient(env()).status() }
         return (outcome as? DroidcOutcome.Success)?.let { runCatching { it.status() }.getOrNull() }
-            ?.current?.imageRef?.takeIf { it.isNotBlank() }
+            ?.current?.takeIf { it.imageRef.isNotBlank() }?.let { it.imageRef to (it.stats?.bytesOnDisk ?: 0) }
     }
 
     /** Downloads [ref] and makes it the watch's container. Signed images only: nothing is installed unchecked. */

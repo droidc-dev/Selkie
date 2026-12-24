@@ -1617,7 +1617,7 @@ class SessionService : Service() {
                 val answer = { ok: Boolean -> linkOf(container)?.send(io.github.keplersj.selkie.link.GuestVerify.answerLine(id, ok)); Unit }
                 val shown = allows(container, Bridge.Passwords) &&
                     io.github.keplersj.selkie.link.GuestVerify.begin(id, android.os.SystemClock.elapsedRealtime(), answer) &&
-                    (runCatching { startActivity(io.github.keplersj.selkie.link.GuestVerify.intent(this, id, container)) }.isSuccess ||
+                    (runCatching { overImmersive(); startActivity(io.github.keplersj.selkie.link.GuestVerify.intent(this, id, container)) }.isSuccess ||
                         run { io.github.keplersj.selkie.link.GuestVerify.finish(id, false); true })
                 if (!shown) answer(false)
             }
@@ -1646,7 +1646,7 @@ class SessionService : Service() {
                 }
                 val shown = allows(container, Bridge.Passwords) &&
                     verify.begin(id, android.os.SystemClock.elapsedRealtime(), answer) &&
-                    (runCatching { startActivity(verify.intent(this, id, container, secrets.subtitle(container))) }.isSuccess ||
+                    (runCatching { overImmersive(); startActivity(verify.intent(this, id, container, secrets.subtitle(container))) }.isSuccess ||
                         run { verify.finish(id, false); true })
                 if (!shown) answer(false)
             }
@@ -1656,7 +1656,7 @@ class SessionService : Service() {
                 true -> if (allows(container, Bridge.ScreenShare) && container == screenOwner && screenIn != null &&
                     screen == null && !screenWanted) {
                     screenWanted = true
-                    runCatching { startActivity(io.github.keplersj.selkie.ScreenShareActivity.intent(this)) }
+                    runCatching { overImmersive(); startActivity(io.github.keplersj.selkie.ScreenShareActivity.intent(this)) }
                         .onFailure { screenWanted = false }
                 }
                 false -> if (container == screenOwner) stopScreenShare()
@@ -1947,6 +1947,9 @@ class SessionService : Service() {
         }.apply { start() }
     }
 
+    /** A question is about to show: an immersive app would cover it, so the headset goes back to the panels first. */
+    private fun overImmersive() { io.github.keplersj.selkie.platform.XrHost.current?.hide(true) }
+
     private fun applyCamera(gate: io.github.keplersj.selkie.camera.CameraGate, action: io.github.keplersj.selkie.camera.CameraGate.Action) {
         if (gate !== cameraGate) return
         when (action) {
@@ -1959,7 +1962,7 @@ class SessionService : Service() {
                 val image = _state.value.containers.firstOrNull { it.name == owner }?.current?.imageRef
                     ?.let { io.github.keplersj.selkie.ui.imageTitle(it) }
                 // From the background Android refuses the screen; the camera then stays off, as if nobody answered.
-                runCatching { startActivity(io.github.keplersj.selkie.CameraAskActivity.intent(this, owner, image, sealed = sealedName(owner) != null)) }
+                runCatching { overImmersive(); startActivity(io.github.keplersj.selkie.CameraAskActivity.intent(this, owner, image, sealed = sealedName(owner) != null)) }
                     .onFailure { synchronized(gate) { gate.answer(io.github.keplersj.selkie.camera.CameraChoice.Deny); gate.forget() } }
             }
             io.github.keplersj.selkie.camera.CameraGate.Action.Nothing -> {}

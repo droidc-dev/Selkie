@@ -87,7 +87,7 @@ private fun WatchApp(link: PhoneLink, openOnPhone: (node: String, container: Str
             val running by WatchWork.running.collectAsState()
             val creating by WatchWork.create.collectAsState()
             WatchHome(current, loaded, onOpen = { open = it }, onOpenRoot = { openRoot = it.container to it.id },
-                canRun = canRun, local = image?.let { WatchLocal(it, running, WatchWork.minutes()) },
+                canRun = canRun, local = image?.let { WatchLocal(it, running, WatchWork.minutes(), WatchWork.bytes.value) },
                 onOpenLocal = { local = LocalScreen.Detail },
                 onNew = { local = if (creating != null) LocalScreen.Create else LocalScreen.New })
         } else {
@@ -158,7 +158,7 @@ private fun WatchLocalApp(screen: LocalScreen, go: (LocalScreen) -> Unit, engine
         LocalScreen.Terminal -> WatchTerminal.session?.takeIf { running }?.let { WatchTerminalScreen(it, client) }
             ?: LaunchedEffect(Unit) { go(LocalScreen.Detail) }
         else -> image?.let { ref ->
-            WatchLocalScreen(WatchLocal(ref, running, WatchWork.minutes()), problem,
+            WatchLocalScreen(WatchLocal(ref, running, WatchWork.minutes(), WatchWork.bytes.value), problem,
                 onStop = { WatchWork.stop(context) },
                 onOpen = {
                     problem = null

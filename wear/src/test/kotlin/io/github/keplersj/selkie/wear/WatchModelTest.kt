@@ -16,6 +16,9 @@ class WatchModelTest {
     @Test fun lines() {
         assertEquals("Not running", containerLine(WatchContainer("a")))
         assertEquals("Desktop", containerLine(WatchContainer("a", WatchDesktop.Running)))
+        assertEquals("Desktop · 42 min", containerLine(WatchContainer("a", WatchDesktop.Running, since = 1_000), now = 1_000 + 42 * 60_000))
+        // A phone whose clock is ahead.
+        assertEquals("Desktop", containerLine(WatchContainer("a", WatchDesktop.Running, since = 5_000), now = 1_000))
         assertEquals("Desktop starting · 1 terminal", containerLine(WatchContainer("a", WatchDesktop.Starting, 1)))
         assertEquals("3 terminals", containerLine(WatchContainer("a", terminals = 3)))
     }

@@ -229,7 +229,7 @@ fun WatchRootScreen(
 }
 
 @Composable
-private fun ConfirmButton(label: String, again: String, armed: Boolean, onArm: () -> Unit, onConfirm: () -> Unit) {
+internal fun ConfirmButton(label: String, again: String, armed: Boolean, onArm: () -> Unit, onConfirm: () -> Unit) {
     if (armed) {
         Button(
             onClick = onConfirm, modifier = Modifier.fillMaxWidth(),

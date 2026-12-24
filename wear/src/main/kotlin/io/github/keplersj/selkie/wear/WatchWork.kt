@@ -41,8 +41,18 @@ object WatchWork {
     private val _running = MutableStateFlow(false)
     val running: StateFlow<Boolean> = _running
 
+    private val _bytes = MutableStateFlow(0L)
+    /** What [image] takes on the watch. */
+    val bytes: StateFlow<Long> = _bytes
+
     fun refresh(engine: WatchEngine) {
-        scope.launch { _image.value = engine.image() }
+        scope.launch { read(engine) }
+    }
+
+    private suspend fun read(engine: WatchEngine) {
+        val installed = engine.installed()
+        _bytes.value = installed?.second ?: 0
+        _image.value = installed?.first
     }
 
     /** Fetches [ref] and makes it the watch's container, ending the terminal of the one it replaces. */
@@ -71,7 +81,7 @@ object WatchWork {
                 WatchRunService.hide(context)
             }
             _create.value = failure?.let { WatchCreate(ref, error = it) }
-            if (failure == null) _image.value = engine.image()
+            if (failure == null) read(engine)
         }
     }
 

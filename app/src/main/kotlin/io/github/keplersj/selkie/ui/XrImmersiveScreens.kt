@@ -71,10 +71,11 @@ fun XrAskPanel(app: String, container: String, onNotNow: () -> Unit, onStart: (B
 
 /** Selkie's controls, in front of a running app after the menu button. They leave by themselves. */
 @Composable
-fun XrControlsPanel(app: String, container: String, minutes: Long, onBack: () -> Unit, onStop: () -> Unit, onCarryOn: () -> Unit) {
+fun XrControlsPanel(app: String, container: String, minutes: Long, onBack: () -> Unit, onStop: () -> Unit, onCarryOn: () -> Unit,
+                    passthrough: Boolean = false, onPassthrough: (Boolean) -> Unit = {}) {
     var confirm by rememberSaveable { mutableStateOf(false) }
     // Out of the way again after a few seconds, unless a question is open.
-    LaunchedEffect(confirm) { if (!confirm) { kotlinx.coroutines.delay(XR_CONTROLS_MS); onCarryOn() } }
+    LaunchedEffect(confirm, passthrough) { if (!confirm) { kotlinx.coroutines.delay(XR_CONTROLS_MS); onCarryOn() } }
     XrCard {
         Text("Selkie · $container", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (confirm) {
@@ -87,6 +88,11 @@ fun XrControlsPanel(app: String, container: String, minutes: Long, onBack: () ->
         } else {
             Text("$app · running ${xrMinutes(minutes)}", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
             FilledTonalButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("Back to panels, keep it running") }
+            Row(Modifier.fillMaxWidth().toggleable(passthrough, role = Role.Switch, onValueChange = onPassthrough),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Show my room at the edges", Modifier.weight(1f))
+                Switch(checked = passthrough, onCheckedChange = null)
+            }
             OutlinedButton(onClick = { confirm = true }, modifier = Modifier.fillMaxWidth()) { Text("Stop…") }
             Button(onClick = onCarryOn, modifier = Modifier.fillMaxWidth()) { Text("Carry on") }
         }

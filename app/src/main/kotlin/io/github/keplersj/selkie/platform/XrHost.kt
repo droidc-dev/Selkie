@@ -145,6 +145,9 @@ class XrHost(private val socketName: String, private val headset: () -> Boolean)
     /** Back to the panels with the app kept running, or back into it. */
     fun hide(hidden: Boolean) = move { it.copy(hidden = hidden, controls = false) }
 
+    /** Shows or hides the room around the app while it runs. */
+    fun passthrough(shown: Boolean) = move { it.copy(passthrough = shown) }
+
     fun stop() {
         if (_state.value !is XrImmersive.Running) return
         note("stopped from Selkie")

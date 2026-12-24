@@ -71,7 +71,7 @@ fun WatchIdlePreview() = Round {
     WatchContainerScreen(tablet.device, tablet.containers[2], onStopDesktop = {}, onCloseTerminals = {})
 }
 
-private val monk = WatchLocal("ghcr.io/pinniped-os/monk:fedora-droidc", running = true, minutes = 18)
+private val monk = WatchLocal("ghcr.io/pinniped-os/monk:fedora-droidc", running = true, minutes = 18, bytes = 432_013_312)
 
 @WatchPreview @Composable
 fun WatchHomeLocalPreview() = Round { WatchHome(null, loaded = true, onOpen = {}, canRun = true, local = monk) }
@@ -98,3 +98,6 @@ fun WatchLocalPreview() = Round { WatchLocalScreen(monk, problem = null, onStop 
 
 @WatchPreview @Composable
 fun WatchLocalStoppedPreview() = Round { WatchLocalScreen(monk.copy(running = false), problem = null, onStop = {}, onOpen = {}) }
+
+@WatchPreview @Composable
+fun WatchLocalStopPreview() = Round { WatchLocalScreen(monk, problem = null, onStop = {}, onOpen = {}, initialConfirm = true) }
