@@ -43,6 +43,8 @@ class AndroidStateWatcher(
     /** What the person allowed and Android granted ([StateAccess.active]); read at every write. */
     private val access: () -> Set<AndroidState.Access> = { emptySet() },
     private val trees: () -> List<AndroidStateTree>,
+    /** Files from outside this watcher (Android's notifications); read at every write. */
+    private val extra: () -> Map<String, String> = { emptyMap() },
 ) {
     private var thread: HandlerThread? = null
     private var handler: Handler? = null
@@ -317,6 +319,11 @@ class AndroidStateWatcher(
     private val locationListener = android.location.LocationListener { l -> fix = l; changed() }
 
     /** After the person or Android changed what is allowed: starts and stops what feeds those files. */
+    /** Something in [extra] changed: write the files again. */
+    fun extraChanged() {
+        handler?.post { write() }
+    }
+
     fun accessChanged() {
         handler?.post { syncAccess(); write() }
     }
@@ -628,6 +635,7 @@ class AndroidStateWatcher(
         val allowed = access()
         putAll(permitted(allowed))
         for (name in AndroidState.refused(allowed)) put(name, null)
+        putAll(extra())
     }
 
     private fun isDocked(i: Intent): Boolean =

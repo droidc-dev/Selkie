@@ -18,6 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,8 +52,17 @@ fun SpecialAccessContent(
     /** Android lets Selkie's notifications take the screen. */
     fullScreen: Boolean = false,
     onFullScreen: () -> Unit = {},
+    /** The sealed-off, connected containers that may be given Android's notifications. */
+    eligible: List<String> = emptyList(),
+    /** The one given them, if any. */
+    notified: String? = null,
+    /** Android's "Notification access" is on for Selkie. */
+    notificationAccess: Boolean = false,
+    onNotified: (String?) -> Unit = {},
+    onNotificationAccess: () -> Unit = {},
 ) {
     var asking by remember { mutableStateOf(false) }
+    var askingNotified by remember { mutableStateOf(false) }
     var askingDnd by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
         Column(Modifier.widthIn(max = 840.dp).fillMaxWidth().align(Alignment.CenterHorizontally),
@@ -98,8 +108,44 @@ fun SpecialAccessContent(
             }
             MutedText("One answer covers every container: without root mode they run as the same Android app. " +
                 "While any image is unsigned, no container gets any of them.", Modifier.padding(horizontal = 4.dp))
+
+            SectionTitle("Root mode only, one container at a time", Modifier.padding(top = 8.dp))
+            Group {
+                GroupItem("Show Android notifications in Linux",
+                    supporting = SpecialAccessText.notifications(eligible, notified, notificationAccess),
+                    leading = { Icon(SelkieIcons.Device, contentDescription = null) },
+                    trailing = {
+                        if (eligible.isEmpty()) StatusChip("Needs root mode", tone = ChipTone.Neutral)
+                        else Icon(SelkieIcons.Chevron, contentDescription = null)
+                    },
+                    onClick = if (eligible.isEmpty()) null else ({ askingNotified = true }))
+                GroupItem("VPN from a container",
+                    supporting = SpecialAccessText.VPN,
+                    leading = { Icon(SelkieIcons.Device, contentDescription = null) },
+                    trailing = { StatusChip("Not yet", tone = ChipTone.Neutral) })
+            }
+            MutedText("Not offered at all: drawing over other apps, installing apps, accessibility, autofill and " +
+                "keyboard services.", Modifier.padding(horizontal = 4.dp))
         }
     }
+    if (askingNotified) AlertDialog(
+        onDismissRequest = { askingNotified = false },
+        title = { Text("Show Android's notifications in a container?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(SpecialAccessText.NOTIFICATIONS_ASK, Modifier.padding(bottom = 8.dp))
+                for (name in eligible) TextButton(onClick = {
+                    askingNotified = false; onNotified(name)
+                    if (!notificationAccess) onNotificationAccess()
+                }) { Text(if (name == notified) "$name (now)" else name) }
+                if (notified != null) TextButton(onClick = { askingNotified = false; onNotified(null) }) { Text("No container") }
+                if (notified != null && !notificationAccess)
+                    TextButton(onClick = { askingNotified = false; onNotificationAccess() }) { Text("Open Android's setting") }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = { askingNotified = false }) { Text("Not now") } },
+    )
     if (asking) AlertDialog(
         onDismissRequest = { asking = false },
         title = { Text("Let Linux change the screen brightness?") },
@@ -123,6 +169,25 @@ fun SpecialAccessContent(
     )
 }
 
+internal object SpecialAccessText {
+    /** Under "Show Android notifications in Linux". */
+    fun notifications(eligible: List<String>, notified: String?, access: Boolean): String = when {
+        eligible.isEmpty() -> "Without root mode every container could read your messages, so this is not offered. " +
+            "It takes a container that is sealed off in root mode and connected to Android."
+        notified == null -> "Notification access · Off. One sealed-off container can list them, as files under " +
+            "/run/android/notifications."
+        !access -> "For $notified · Android's notification access is off"
+        else -> "For $notified · Allowed"
+    }
+
+    const val NOTIFICATIONS_ASK = "Everything running in the container you pick can read the app, title and text of " +
+        "every notification on this phone, messages included, as files under /run/android/notifications. " +
+        "No other container gets them. Android asks next, on its \"Notification access\" page."
+
+    const val VPN = "WireGuard or Tailscale in Linux would carry the whole phone's traffic, so it would see all of " +
+        "it. Selkie can't hand a container the phone's VPN yet, in root mode or out of it."
+}
+
 internal const val DND_ASK_TITLE = "Let Linux turn Do Not Disturb on and off?"
 internal const val DND_ASK_BODY = "A Linux program that writes off, priority, alarms or silent to " +
     "/run/android/dnd/mode will set the phone's Do Not Disturb. A desktop's own Do Not Disturb switch doesn't do this yet."
@@ -136,7 +201,13 @@ fun SpecialAccessScreen(service: SessionService, connected: Boolean, onBack: () 
     var dnd by remember { mutableStateOf(notifications.isNotificationPolicyAccessGranted) }
     fun canFullScreen() = android.os.Build.VERSION.SDK_INT < 34 || notifications.canUseFullScreenIntent()
     var fullScreen by remember { mutableStateOf(canFullScreen()) }
+    val state by service.state.collectAsState()
+    val eligible = io.github.keplersj.selkie.link.AndroidNotifications.eligible(state.trustMembers, state.trustChoices)
+    var notified by remember(eligible) { mutableStateOf(service.notificationsChoice()) }
+    var notificationAccess by remember { mutableStateOf(io.github.keplersj.selkie.platform.NotificationRelay.granted(ctx)) }
     LifecycleResumeEffect(Unit) {
+        notificationAccess = io.github.keplersj.selkie.platform.NotificationRelay.granted(ctx)
+        service.notificationAccessChanged()
         fullScreen = canFullScreen()
         dnd = notifications.isNotificationPolicyAccessGranted
         brightness = Settings.System.canWrite(ctx)
@@ -146,6 +217,9 @@ fun SpecialAccessScreen(service: SessionService, connected: Boolean, onBack: () 
         onPauseOrDispose {}
     }
     SpecialAccessContent(brightness, files, connected, dnd = dnd, fullScreen = fullScreen,
+        eligible = eligible, notified = notified, notificationAccess = notificationAccess,
+        onNotified = { service.setNotificationsContainer(it); notified = service.notificationsChoice() },
+        onNotificationAccess = { runCatching { ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } },
         onFullScreen = {
             runCatching {
                 ctx.startActivity(if (android.os.Build.VERSION.SDK_INT >= 34)

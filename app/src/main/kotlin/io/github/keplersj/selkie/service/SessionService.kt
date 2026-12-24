@@ -180,6 +180,7 @@ class SessionService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        io.github.keplersj.selkie.platform.NotificationRelay.onChange = { androidStateWatcher?.extraChanged() }
         io.github.keplersj.selkie.platform.AppShortcuts.migrateBranding(this)
         ensureChannel()
         operationNotifications?.clearInterrupted()
@@ -234,6 +235,8 @@ class SessionService : Service() {
 
     override fun onDestroy() {
         destroying = true
+        io.github.keplersj.selkie.platform.NotificationRelay.onChange = null
+        io.github.keplersj.selkie.platform.NotificationRelay.wanted = false
         operationNotifications?.cancelRunning()
         stopDesktop()
         terminals.values.forEach { it.session.finishIfRunning() }
@@ -1293,7 +1296,7 @@ class SessionService : Service() {
             if (appearanceWatcher == null)
                 appearanceWatcher = AppearanceWatcher(this@SessionService) { sendAppearance() }.apply { start() }
             if (androidStateWatcher == null)
-                androidStateWatcher = AndroidStateWatcher(this@SessionService, ::stateAccess) { stateTrees.values.toList() }.apply { start() }
+                androidStateWatcher = AndroidStateWatcher(this@SessionService, ::stateAccess, { stateTrees.values.toList() }, ::notificationFiles).apply { start() }
             androidStateWatcher?.let { it.refreshNow(); it.watchWrites() }
             if (batteryWatcher == null)
                 batteryWatcher = BatteryWatcher(this@SessionService) { line -> sendToLinks(Bridge.Power, line) }.apply { start() }
@@ -1578,7 +1581,7 @@ class SessionService : Service() {
 
     /** What `/run/android` holds now, for the screen that shows it; the same whether a container runs or not. */
     fun androidStateSnapshot(): Map<String, String?> =
-        (androidStateWatcher ?: AndroidStateWatcher(this, ::stateAccess) { emptyList() }).snapshot()
+        (androidStateWatcher ?: AndroidStateWatcher(this, ::stateAccess, { emptyList() })).snapshot()
 
     /** What the person allowed containers to read that Android also granted; see [StateAccess]. */
     private fun stateAccess(): Set<AndroidState.Access> =
@@ -1597,8 +1600,40 @@ class SessionService : Service() {
     /** Keeps from each container's files what only another container was given. */
     private fun applyStateAccess() {
         val all = StateAccess.union(prefs, sealedNames())
-        for ((name, tree) in stateTrees) tree.withheld = StateAccess.withheld(all, StateAccess.chosen(prefs, sealedName(name)))
+        val notified = notificationsContainer()
+        io.github.keplersj.selkie.platform.NotificationRelay.wanted = notified != null
+        for ((name, tree) in stateTrees) {
+            tree.withheld = StateAccess.withheld(all, StateAccess.chosen(prefs, sealedName(name)))
+            tree.omitted = if (name == notified) emptySet() else setOf(io.github.keplersj.selkie.link.AndroidNotifications.DIR)
+        }
     }
+
+    /**
+     * The one container given Android's notifications, while it is sealed off, trusted and connected and
+     * Android's "Notification access" is on for Selkie; null gives them to nobody.
+     */
+    fun notificationsContainer(): String? =
+        io.github.keplersj.selkie.link.AndroidNotifications.chosen(prefs, trustMembers, trustChoices)
+            ?.takeIf { io.github.keplersj.selkie.platform.NotificationRelay.granted(this) }
+
+    /** The container the person named for them, whether or not Android's access is on yet. */
+    fun notificationsChoice(): String? = io.github.keplersj.selkie.link.AndroidNotifications.chosen(prefs, trustMembers, trustChoices)
+
+    /** Gives Android's notifications to [container], or with null to nobody. */
+    fun setNotificationsContainer(container: String?) {
+        io.github.keplersj.selkie.link.AndroidNotifications.choose(prefs, container)
+        notificationAccessChanged()
+    }
+
+    /** The choice, or Android's "Notification access", changed. */
+    fun notificationAccessChanged() {
+        applyStateAccess()
+        androidStateWatcher?.extraChanged()
+    }
+
+    private fun notificationFiles(): Map<String, String> =
+        if (notificationsContainer() == null) emptyMap()
+        else io.github.keplersj.selkie.link.AndroidNotifications.files(io.github.keplersj.selkie.platform.NotificationRelay.notes)
 
     /**
      * What the person turned on in Selkie, whether or not Android has granted it yet: for the group, or

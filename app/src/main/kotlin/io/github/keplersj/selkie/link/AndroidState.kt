@@ -475,6 +475,8 @@ object AndroidState {
         contacts/all        every contact as vCards: needs contacts allowed
         calendar/upcoming   the next 30 days as iCalendar: needs the calendar allowed
         bluetooth/  state (on, off), paired (address, kind, name a line): need Bluetooth allowed
+        notifications/  count, list (seconds since 1970, app, title, text a line, tabs between):
+                    only in the one root-mode container you gave Android's notifications to
 
         A file you cannot read needs something allowed in Selkie: Settings, Android integration,
         Android permissions.

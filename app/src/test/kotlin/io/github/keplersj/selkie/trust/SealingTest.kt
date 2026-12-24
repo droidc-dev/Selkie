@@ -79,4 +79,33 @@ class SealingTest {
         assertEquals("Isolated · trusted image · connected", trust.sealedMember(sealed[0], true))
         assertEquals("Isolated · unsigned image · kept apart from Android", trust.sealedMember(Trust.Member("dev", false, root = true), false))
     }
+
+    @Test fun androidNotificationsGoToOneSealedConnectedContainer() {
+        val n = io.github.keplersj.selkie.link.AndroidNotifications
+        val members = listOf(Trust.Member("a", true), Trust.Member("sealed", true, root = true),
+            Trust.Member("apart", true, root = true), Trust.Member("dev", false, root = true))
+        val choices = Trust.Choices(group = true, root = setOf("sealed", "dev"))
+        // Not the group's, not one that isn't connected, not an unsigned one.
+        assertEquals(listOf("sealed"), n.eligible(members, choices))
+        val prefs = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+            .getSharedPreferences("sealing-test", android.content.Context.MODE_PRIVATE).also { it.edit().clear().commit() }
+        assertEquals(null, n.chosen(prefs, members, choices))
+        n.choose(prefs, "sealed")
+        assertEquals("sealed", n.chosen(prefs, members, choices))
+        // Disconnected, it loses them without being asked.
+        assertEquals(null, n.chosen(prefs, members, Trust.Choices(group = true)))
+        n.choose(prefs, "a")
+        assertEquals(null, n.chosen(prefs, members, choices))
+
+        val files = n.files(listOf(io.github.keplersj.selkie.link.AndroidNotifications.Note("Messages", "Ada", "see you\tat 5\nok", 2_000), io.github.keplersj.selkie.link.AndroidNotifications.Note("Mail", null, "newer", 9_000)))
+        assertEquals("2", files[n.COUNT])
+        assertEquals("9\tMail\t\tnewer\n2\tMessages\tAda\tsee you at 5 ok", files[n.LIST])
+        assertEquals(n.MOST, n.files(List(80) { io.github.keplersj.selkie.link.AndroidNotifications.Note("x", "t", "b", it.toLong()) })[n.LIST]!!.lines().size)
+
+        val relay = io.github.keplersj.selkie.platform.NotificationRelay
+        assertTrue(relay.shown("org.example", "selkie", ongoing = false, flags = 0))
+        assertFalse(relay.shown("selkie", "selkie", ongoing = false, flags = 0))
+        assertFalse(relay.shown("org.example", "selkie", ongoing = true, flags = 0))
+        assertFalse(relay.shown("org.example", "selkie", ongoing = false, flags = android.app.Notification.FLAG_GROUP_SUMMARY))
+    }
 }

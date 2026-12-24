@@ -876,6 +876,14 @@ fun IntegrationsRootPreview() = PreviewFrame {
         onConnect = { _, _ -> }, onOpenContainer = {}, onBack = noop)
 }
 
+/** Canvas: Phone-SpecialAccess, with a sealed-off container given Android's notifications. */
+@PhonePreviews
+@Composable
+fun SpecialAccessRootPreview() = PreviewFrame {
+    SpecialAccessContent(brightness = true, files = false, connected = true, onBrightness = noop, onFiles = noop, onBack = noop,
+        eligible = listOf("default"), notified = "default", notificationAccess = true)
+}
+
 /** Canvas: Phone-AppPerms-Root. */
 @PhonePreviews
 @Composable

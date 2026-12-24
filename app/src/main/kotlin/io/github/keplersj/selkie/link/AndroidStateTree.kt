@@ -39,11 +39,16 @@ class AndroidStateTree(private val root: File, @Volatile var share: Boolean) {
      */
     @Volatile var withheld: Set<String> = emptySet()
 
+    /** Directories this container is not shown at all: what is offered to one container only. */
+    @Volatile var omitted: Set<String> = emptySet()
+
     private fun own(values: Map<String, String?>): Map<String, String?> {
         val keep = withheld
-        if (keep.isEmpty()) return values
+        val out = omitted
+        if (keep.isEmpty() && out.isEmpty()) return values
         fun kept(path: String) = keep.any { path == it || path.startsWith("$it/") }
-        return values.filterKeys { !kept(it) } + keep.associateWith { null }
+        fun left(path: String) = out.any { path == it || path.startsWith("$it/") }
+        return values.filterKeys { !kept(it) && !left(it) } + keep.associateWith { null }
     }
 
     /**
