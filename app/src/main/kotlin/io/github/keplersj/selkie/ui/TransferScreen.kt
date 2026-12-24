@@ -64,6 +64,29 @@ internal fun backupBlocked(running: Boolean, rootMode: Boolean): String? = when 
 internal fun backupResult(container: String, saved: ContainerBackup.Saved): String =
     "Saved ${saved.files} files from $container" + if (saved.skipped > 0) ". ${saved.skipped} couldn't be read and were left out." else ""
 
+internal fun backupAllTitle(rows: List<BackupRow>): String = "Back up all ${rows.count { it.enabled }}"
+
+/** Where they go, and which containers are left out and why they would be. */
+internal fun backupAllNote(rows: List<BackupRow>): String {
+    val out = rows.filter { !it.enabled }.map { it.name }
+    return "One file each, in a folder you choose" + when (out.size) {
+        0 -> ""
+        1 -> ". Not ${out[0]}: it is running or in root mode."
+        else -> ". Not ${out.dropLast(1).joinToString(", ")} or ${out.last()}: running or in root mode."
+    }
+}
+
+/** What "Back up all" did: [done] by container, [failed] the ones that couldn't be written. */
+internal fun backupAllResult(done: Map<String, ContainerBackup.Saved>, failed: List<String>): String {
+    val files = done.values.sumOf { it.files }
+    val skipped = done.values.sumOf { it.skipped }
+    return listOfNotNull(
+        if (done.isEmpty()) null else "Saved ${done.size} ${if (done.size == 1) "backup" else "backups"}, $files files in all",
+        if (skipped > 0) "$skipped couldn't be read and were left out" else null,
+        if (failed.isEmpty()) null else "Couldn't save ${failed.joinToString(", ")}",
+    ).joinToString(". ").ifEmpty { "Nothing to back up" }
+}
+
 internal fun restoreResult(container: String, r: ContainerBackup.Restored): String =
     "Restored ${r.files} files into $container" + if (r.refused > 0) ". ${r.refused} entries were refused." else ""
 
@@ -84,6 +107,8 @@ fun TransferContent(
     result: String? = null,
     onBackup: (String) -> Unit = {},
     onRestore: () -> Unit = {},
+    /** Saves a backup of every container that can be backed up now, into a folder the person picks. */
+    onBackupAll: () -> Unit = {},
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
         Column(Modifier.widthIn(max = 840.dp).fillMaxWidth().align(Alignment.CenterHorizontally),
@@ -120,6 +145,11 @@ fun TransferContent(
                 for (b in backups) GroupItem(b.name, supporting = b.note,
                     leading = { ContainerMark(b.name, size = 40.dp) },
                     trailing = { TextButton(onClick = { onBackup(b.name) }, enabled = b.enabled && busy == null) { Text("Save a backup") } })
+                if (backups.count { it.enabled } > 1) GroupItem(backupAllTitle(backups),
+                    supporting = backupAllNote(backups),
+                    leading = { Icon(SelkieIcons.Download, contentDescription = null) },
+                    trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
+                    onClick = if (busy == null) onBackupAll else null)
                 GroupItem("Restore from a backup file",
                     supporting = "Puts a backup's files into its container. Files with the same name are replaced.",
                     leading = { Icon(SelkieIcons.Rollback, contentDescription = null) },
@@ -185,6 +215,32 @@ fun TransferScreen(service: SessionService, onCreateAgain: (ContainerMemo.Entry)
             busy = null
         }
     }
+    val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        if (tree == null) return@rememberLauncherForActivityResult
+        val names = installed.map { it.name }.filter { blocked(it) == null }
+        val images = installed.associate { it.name to it.imageRef.orEmpty() }
+        scope.launch {
+            val done = LinkedHashMap<String, ContainerBackup.Saved>()
+            val failed = ArrayList<String>()
+            val dir = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, android.provider.DocumentsContract.getTreeDocumentId(tree))
+            for (name in names) {
+                busy = "Saving $name…"
+                val saved = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val file = android.provider.DocumentsContract.createDocument(ctx.contentResolver, dir, "application/x-tar",
+                            ContainerBackup.fileName(name))!!
+                        val note = ContainerBackup.Note(container = name, image = images[name].orEmpty(), created = java.time.Instant.now().toString())
+                        ctx.contentResolver.openOutputStream(file, "wt")!!.buffered().use { out ->
+                            ContainerBackup.save(HomeFiles.homeDir(root, name), note, out)
+                        }
+                    }.getOrNull()
+                }
+                if (saved == null) failed.add(name) else done[name] = saved
+            }
+            result = backupAllResult(done, failed)
+            busy = null
+        }
+    }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
@@ -204,7 +260,8 @@ fun TransferScreen(service: SessionService, onCreateAgain: (ContainerMemo.Entry)
         },
         busy = busy, result = result,
         onBackup = { name -> result = null; saving = name; save.launch(ContainerBackup.fileName(name)) },
-        onRestore = { result = null; open.launch(arrayOf("*/*")) })
+        onRestore = { result = null; open.launch(arrayOf("*/*")) },
+        onBackupAll = { result = null; folder.launch(null) })
 
     chosen?.let { (uri, note) ->
         val here = installed.any { it.name == note.container }

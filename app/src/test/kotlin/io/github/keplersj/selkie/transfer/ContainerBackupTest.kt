@@ -141,4 +141,15 @@ class ContainerBackupTest {
         assertTrue(io.github.keplersj.selkie.ui.backupBlocked(running = true, rootMode = false)!!.startsWith("Running"))
         assertTrue(io.github.keplersj.selkie.ui.backupBlocked(running = true, rootMode = true)!!.startsWith("Root mode"))
     }
+
+    @Test fun backing_up_all_says_how_many_which_are_left_out_and_what_happened() {
+        val rows = listOf(io.github.keplersj.selkie.ui.BackupRow("default", "", true), io.github.keplersj.selkie.ui.BackupRow("work", "", true),
+            io.github.keplersj.selkie.ui.BackupRow("dev", "Running", false))
+        assertEquals("Back up all 2", io.github.keplersj.selkie.ui.backupAllTitle(rows))
+        assertEquals("One file each, in a folder you choose. Not dev: it is running or in root mode.", io.github.keplersj.selkie.ui.backupAllNote(rows))
+        assertEquals("One file each, in a folder you choose", io.github.keplersj.selkie.ui.backupAllNote(rows.take(2)))
+        assertEquals("Saved 2 backups, 15 files in all. 1 couldn't be read and were left out. Couldn't save dev",
+            io.github.keplersj.selkie.ui.backupAllResult(mapOf("default" to ContainerBackup.Saved(12, 1), "work" to ContainerBackup.Saved(3, 0)), listOf("dev")))
+        assertEquals("Nothing to back up", io.github.keplersj.selkie.ui.backupAllResult(emptyMap(), emptyList()))
+    }
 }
