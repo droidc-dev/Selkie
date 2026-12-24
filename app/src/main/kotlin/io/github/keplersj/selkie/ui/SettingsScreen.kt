@@ -92,6 +92,9 @@ fun SettingsContent(
     onTerminal: () -> Unit = {},
     /** Opens where Selkie's storage goes. */
     onStorage: () -> Unit = {},
+    /** Opens what Android's backup carries to a new phone; [toBringBack] containers wait to be created again. */
+    onTransfer: () -> Unit = {},
+    toBringBack: Int = 0,
     /** How far Linux apps are let into Android now, in a word or two; null hides the row. */
     integration: String? = null,
     onIntegrations: () -> Unit = {},
@@ -147,6 +150,15 @@ fun SettingsContent(
                     leading = { Icon(SelkieIcons.Storage, contentDescription = null) },
                     trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
                     onClick = onStorage, onClickLabel = "See what uses it")
+                GroupItem("Moving to a new phone",
+                    supporting = when (toBringBack) {
+                        0 -> "What Android's backup carries, and what it leaves"
+                        1 -> "1 container to create again on this phone"
+                        else -> "$toBringBack containers to create again on this phone"
+                    },
+                    leading = { Icon(SelkieIcons.Device, contentDescription = null) },
+                    trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
+                    onClick = onTransfer)
                 GroupItem(if (suFound) "Root available" else "Not rooted",
                     supporting = if (suFound) "Turn root mode on for a container in its Settings tab"
                         else "Root mode needs Magisk, KernelSU or APatch",
@@ -214,6 +226,8 @@ fun SettingsScreen(rail: Boolean, phantom: PhantomProcessCheck.State, suFound: B
                    onStorage: () -> Unit = {},
                    integration: String? = null,
                    onIntegrations: () -> Unit = {},
+                   onTransfer: () -> Unit = {},
+                   toBringBack: Int = 0,
                    /** The containers the Quick Settings tile can be for. */
                    containers: List<String> = emptyList(),
                    /** What uses the engine now ([io.github.keplersj.selkie.service.SessionService.engineBlockers]). */
@@ -269,7 +283,7 @@ fun SettingsScreen(rail: Boolean, phantom: PhantomProcessCheck.State, suFound: B
         onDismiss = { choosingTile = false })
     SettingsContent(rail, phantom, notificationsOn, used, free, suFound, BuildConfig.DEBUG, BuildConfig.VERSION_NAME,
         tileContainer = tileContainer.takeIf { containers.isNotEmpty() }, onTile = { choosingTile = true },
-        integration = integration, onIntegrations = onIntegrations,
+        integration = integration, onIntegrations = onIntegrations, onTransfer = onTransfer, toBringBack = toBringBack,
         onPhantomHelp = onPhantomHelp,
         onNotificationSettings = {
             runCatching {

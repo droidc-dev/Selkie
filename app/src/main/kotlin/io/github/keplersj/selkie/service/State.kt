@@ -1,5 +1,6 @@
 package io.github.keplersj.selkie.service
 
+import io.github.keplersj.selkie.transfer.ContainerMemo
 import io.github.keplersj.selkie.trust.Trust
 import io.github.keplersj.selkie.engine.AppEntry
 import io.github.keplersj.selkie.engine.AppList
@@ -73,6 +74,8 @@ sealed interface DesktopState {
 }
 
 data class ServiceState(
+    /** Containers a backup brought the names of that aren't on this phone; see [ContainerMemo]. */
+    val missingContainers: List<ContainerMemo.Entry> = emptyList(),
     /** Every installed container's image trust, and the person's Connect choices; see [Trust]. */
     val trustMembers: List<Trust.Member> = emptyList(),
     val trustChoices: Trust.Choices = Trust.Choices(),

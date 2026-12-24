@@ -454,6 +454,12 @@ class MainActivity : ComponentActivity() {
                         onBack = { screen = "auto" },
                         onSpecialAccess = { screen = "special" })
                 }
+                screen == "transfer" -> {
+                    BackHandler { screen = "auto" }
+                    TransferScreen(service,
+                        onCreateAgain = { m -> retryName = m.name; newRef = m.imageRef; screen = "new" },
+                        onBack = { screen = "auto" })
+                }
                 screen == "special" -> {
                     BackHandler { screen = "integrations" }
                     SpecialAccessScreen(service,
@@ -577,6 +583,8 @@ class MainActivity : ComponentActivity() {
                                 onAbout = { screen = "about" },
                                 onStorage = { screen = "space" },
                                 onIntegrations = { screen = "integrations" },
+                                onTransfer = { screen = "transfer" },
+                                toBringBack = state.missingContainers.size,
                                 integration = TrustText.summary(state.trustMembers, state.trustChoices, state.trustLoaded),
                                 containers = summaries(state).map { it.name },
                                 onShape = { screen = "shape" },

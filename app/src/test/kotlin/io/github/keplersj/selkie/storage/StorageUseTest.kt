@@ -64,4 +64,12 @@ class StorageUseTest {
         assertEquals("300 B · your files 100 B, system 200 B",
             containerUseText(ContainerUse("default", yourFiles = 100, system = 200, versions = 1)))
     }
+
+    @Test fun what_a_backup_leaves_behind_is_named_with_its_size() {
+        assertEquals("default 1.0 GB, work 2.0 GB. Android's backup holds 25 MB per app.",
+            io.github.keplersj.selkie.ui.notCarriedText(listOf(
+                ContainerUse("default", yourFiles = 512L shl 20, system = 512L shl 20, versions = 1),
+                ContainerUse("work", yourFiles = 1L shl 30, system = 1L shl 30, versions = 1))))
+        assertEquals("Measuring… Android's backup holds 25 MB per app.", io.github.keplersj.selkie.ui.notCarriedText(null))
+    }
 }

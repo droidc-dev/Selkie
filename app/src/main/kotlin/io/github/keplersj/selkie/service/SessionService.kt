@@ -77,6 +77,7 @@ import io.github.keplersj.selkie.media.GuestMedia
 import io.github.keplersj.selkie.media.GuestMediaSnapshot
 import io.github.keplersj.selkie.media.MediaBridge
 import io.github.keplersj.selkie.platform.AppShortcuts
+import io.github.keplersj.selkie.transfer.ContainerMemo
 import io.github.keplersj.selkie.trust.Bridge
 import io.github.keplersj.selkie.trust.Trust
 import io.github.keplersj.selkie.trust.TrustLevel
@@ -278,6 +279,7 @@ class SessionService : Service() {
             }
             // An image added, changed or removed since the trees were made changes what the group is shown.
             launch(Dispatchers.IO) { refreshTrust(containers) }
+            if (containers != null) rememberContainers(containers)
             val outcome = withContext(Dispatchers.IO) { c.status() }
             if (_state.value.container != container) return@launch
             _state.update {
@@ -368,6 +370,7 @@ class SessionService : Service() {
                 engineUsers--
             }
             if (outcome is DroidcOutcome.Success) {
+                forgetRemembered(name)
                 guestNotifier.removeContainer(name)
                 setRootModeEnabled(this@SessionService, name, false)
                 SessionChoice.forget(prefs, name)
@@ -1307,6 +1310,28 @@ class SessionService : Service() {
 
     /** [trustedImage] by `container/deployment id`: an image's check doesn't change once it is deployed. */
     private val imageTrust = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+    // ---------------- what Android's backup carries ----------------
+
+    private val memoPrefs by lazy { getSharedPreferences(ContainerMemo.FILE, MODE_PRIVATE) }
+
+    /** Keeps the list Android's backup carries in step with what is installed; see [ContainerMemo]. */
+    private fun rememberContainers(listed: List<io.github.keplersj.selkie.engine.ContainerInfo>) {
+        val installed = listed.mapNotNull { c -> c.current?.imageRef?.let { ContainerMemo.Entry(c.name, it) } }
+        val before = ContainerMemo.decode(memoPrefs.getString(ContainerMemo.KEY, null))
+        val memo = ContainerMemo.remember(before, installed)
+        if (memo != before) memoPrefs.edit().putString(ContainerMemo.KEY, ContainerMemo.encode(memo)).apply()
+        // One that is being installed right now is on its way, not missing.
+        val busy = (_state.value.operation as? Operation.Running)?.container
+        _state.update { it.copy(missingContainers = ContainerMemo.missing(memo, listed.map { c -> c.name }).filter { m -> m.name != busy }) }
+    }
+
+    /** Drops [name] from that list: its container was removed, or the person doesn't want it back. */
+    fun forgetRemembered(name: String) {
+        val memo = ContainerMemo.forget(ContainerMemo.decode(memoPrefs.getString(ContainerMemo.KEY, null)), name)
+        memoPrefs.edit().putString(ContainerMemo.KEY, ContainerMemo.encode(memo)).apply()
+        _state.update { it.copy(missingContainers = it.missingContainers.filter { m -> m.name != name }) }
+    }
 
     // ---------------- trust ----------------
 
