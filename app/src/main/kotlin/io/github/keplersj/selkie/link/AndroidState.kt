@@ -401,23 +401,35 @@ object AndroidState {
         data class Brightness(val level: Int) : Write
         data class Volume(val percent: Int) : Write
         data class Vibrate(val ms: Int) : Write
+        /** A `NotificationManager` interruption filter. */
+        data class DoNotDisturb(val filter: Int) : Write
     }
+
+    const val DND = "dnd/mode"
 
     /**
      * The files [connected] containers may write now. Volume and vibration act on the phone, so they wait
      * for "Connect Selkie to Android"; brightness also waits for Android's "Modify system settings".
      */
-    fun writable(connected: Boolean, canWriteSettings: Boolean): Set<String> = when {
-        !connected -> emptySet()
-        canWriteSettings -> setOf(BRIGHTNESS, VOLUME, VIBRATE)
-        else -> setOf(VOLUME, VIBRATE)
-    }
+    fun writable(connected: Boolean, canWriteSettings: Boolean, canSetDnd: Boolean = false): Set<String> =
+        if (!connected) emptySet()
+        else setOf(VOLUME, VIBRATE) + (if (canWriteSettings) setOf(BRIGHTNESS) else emptySet()) +
+            // Do Not Disturb waits for Android's "Do Not Disturb access".
+            (if (canSetDnd) setOf(DND) else emptySet())
 
     /**
      * What writing [text] to [name] asks for; null for anything but one whole number in the file's range,
      * which changes nothing and leaves the file as it was.
      */
     fun parseWrite(name: String, text: String): Write? {
+        // The one file that takes a word: the same four it shows.
+        if (name == DND) return when (text.trim()) {
+            "off" -> NotificationManager.INTERRUPTION_FILTER_ALL
+            "priority" -> NotificationManager.INTERRUPTION_FILTER_PRIORITY
+            "alarms" -> NotificationManager.INTERRUPTION_FILTER_ALARMS
+            "silent" -> NotificationManager.INTERRUPTION_FILTER_NONE
+            else -> null
+        }?.let(Write::DoNotDisturb)
         val n = text.trim().takeIf { it.length in 1..5 && it.all(Char::isDigit) }?.toInt() ?: return null
         return when (name) {
             BRIGHTNESS -> Write.Brightness(n).takeIf { n in 0..255 }

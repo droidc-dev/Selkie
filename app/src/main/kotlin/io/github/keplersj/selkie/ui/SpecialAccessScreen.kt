@@ -45,8 +45,12 @@ fun SpecialAccessContent(
     onBrightness: () -> Unit,
     onFiles: () -> Unit,
     onBack: () -> Unit,
+    /** "Do Not Disturb access" is allowed for Selkie. */
+    dnd: Boolean = false,
+    onDnd: () -> Unit = {},
 ) {
     var asking by remember { mutableStateOf(false) }
+    var askingDnd by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
         Column(Modifier.widthIn(max = 840.dp).fillMaxWidth().align(Alignment.CenterHorizontally),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -68,6 +72,15 @@ fun SpecialAccessContent(
                     leading = { Icon(SelkieIcons.Device, contentDescription = null) },
                     trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
                     onClick = { if (brightness) onBrightness() else asking = true })
+                GroupItem("Change Do Not Disturb",
+                    supporting = "Do Not Disturb access · " + when {
+                        !dnd -> "Off"
+                        connected -> "Allowed"
+                        else -> "Allowed, and waiting for Selkie to be connected to Android"
+                    },
+                    leading = { Icon(SelkieIcons.Device, contentDescription = null) },
+                    trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
+                    onClick = { if (dnd) onDnd() else askingDnd = true })
                 GroupItem("Your phone's files",
                     supporting = "All files access · " + if (files) "Allowed" else "Off",
                     leading = { Icon(SelkieIcons.Storage, contentDescription = null) },
@@ -75,7 +88,7 @@ fun SpecialAccessContent(
                     onClick = onFiles)
             }
             MutedText("One answer covers every container: without root mode they run as the same Android app. " +
-                "While any image is unsigned, no container gets either.", Modifier.padding(horizontal = 4.dp))
+                "While any image is unsigned, no container gets any of them.", Modifier.padding(horizontal = 4.dp))
         }
     }
     if (asking) AlertDialog(
@@ -92,21 +105,36 @@ fun SpecialAccessContent(
         confirmButton = { TextButton(onClick = { asking = false; onBrightness() }) { Text("Open Android's setting") } },
         dismissButton = { TextButton(onClick = { asking = false }) { Text("Not now") } },
     )
+    if (askingDnd) AlertDialog(
+        onDismissRequest = { askingDnd = false },
+        title = { Text(DND_ASK_TITLE) },
+        text = { Text(DND_ASK_BODY) },
+        confirmButton = { TextButton(onClick = { askingDnd = false; onDnd() }) { Text("Open Android's setting") } },
+        dismissButton = { TextButton(onClick = { askingDnd = false }) { Text("Not now") } },
+    )
 }
+
+internal const val DND_ASK_TITLE = "Let Linux turn Do Not Disturb on and off?"
+internal const val DND_ASK_BODY = "A Linux program that writes off, priority, alarms or silent to " +
+    "/run/android/dnd/mode will set the phone's Do Not Disturb. A desktop's own Do Not Disturb switch doesn't do this yet."
 
 @Composable
 fun SpecialAccessScreen(service: SessionService, connected: Boolean, onBack: () -> Unit) {
     val ctx = LocalContext.current
     var brightness by remember { mutableStateOf(Settings.System.canWrite(ctx)) }
     var files by remember { mutableStateOf(StorageAccess.granted(ctx)) }
+    val notifications = remember { ctx.getSystemService(android.app.NotificationManager::class.java) }
+    var dnd by remember { mutableStateOf(notifications.isNotificationPolicyAccessGranted) }
     LifecycleResumeEffect(Unit) {
+        dnd = notifications.isNotificationPolicyAccessGranted
         brightness = Settings.System.canWrite(ctx)
         files = StorageAccess.granted(ctx)
         // Back from Android's page: running containers get or lose the writable file now.
         service.updateStateWrites()
         onPauseOrDispose {}
     }
-    SpecialAccessContent(brightness, files, connected,
+    SpecialAccessContent(brightness, files, connected, dnd = dnd,
+        onDnd = { runCatching { ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) } },
         onBrightness = {
             runCatching {
                 ctx.startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.fromParts("package", ctx.packageName, null)))

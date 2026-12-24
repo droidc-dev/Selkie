@@ -512,4 +512,21 @@ class AndroidStateTest {
         org.junit.Assert.assertEquals(4, io.github.keplersj.selkie.audio.GuestMic.wholeFrames(5, 2))
         org.junit.Assert.assertEquals(0, io.github.keplersj.selkie.audio.GuestMic.wholeFrames(-3, 2))
     }
+
+    @org.junit.Test fun do_not_disturb_is_writable_only_with_androids_access_and_takes_its_own_words() {
+        org.junit.Assert.assertFalse(AndroidState.DND in AndroidState.writable(connected = true, canWriteSettings = true))
+        org.junit.Assert.assertTrue(AndroidState.DND in AndroidState.writable(connected = true, canWriteSettings = false, canSetDnd = true))
+        org.junit.Assert.assertEquals(emptySet<String>(), AndroidState.writable(connected = false, canWriteSettings = true, canSetDnd = true))
+        org.junit.Assert.assertEquals(AndroidState.Write.DoNotDisturb(android.app.NotificationManager.INTERRUPTION_FILTER_ALL),
+            AndroidState.parseWrite(AndroidState.DND, "off\n"))
+        org.junit.Assert.assertEquals(AndroidState.Write.DoNotDisturb(android.app.NotificationManager.INTERRUPTION_FILTER_NONE),
+            AndroidState.parseWrite(AndroidState.DND, "silent"))
+        org.junit.Assert.assertNull(AndroidState.parseWrite(AndroidState.DND, "unknown"))
+        org.junit.Assert.assertNull(AndroidState.parseWrite(AndroidState.DND, "1"))
+        // What it shows is what it takes.
+        for (f in listOf(1, 2, 3, 4)) {
+            val word = AndroidState.doNotDisturb(f).getValue(AndroidState.DND)
+            org.junit.Assert.assertEquals(AndroidState.Write.DoNotDisturb(f), AndroidState.parseWrite(AndroidState.DND, word))
+        }
+    }
 }

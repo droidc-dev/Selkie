@@ -1570,7 +1570,8 @@ class SessionService : Service() {
     fun updateStateWrites() {
         if (stateTrees.isEmpty()) return
         val canWrite = android.provider.Settings.System.canWrite(this)
-        for ((name, tree) in stateTrees) tree.writable = AndroidState.writable(allows(name, Bridge.DeviceControls), canWrite)
+        val canDnd = getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted
+        for ((name, tree) in stateTrees) tree.writable = AndroidState.writable(allows(name, Bridge.DeviceControls), canWrite, canDnd)
         androidStateWatcher?.let { it.refreshNow(); it.watchWrites() }
     }
 
@@ -1635,7 +1636,8 @@ class SessionService : Service() {
             // directory: what the phone is doing is for images the user chose to trust.
             stateTrees.put(env.container, AndroidStateTree(File(env.guestRun, AndroidState.DIR), share = trusted).apply {
                 writable = AndroidState.writable(allows(env.container, Bridge.DeviceControls),
-                    android.provider.Settings.System.canWrite(this@SessionService))
+                    android.provider.Settings.System.canWrite(this@SessionService),
+                    getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted)
             })?.remove()
             services[env.container] = ContainerServices(
                 container = env.container,

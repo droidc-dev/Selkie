@@ -101,6 +101,8 @@ class AndroidStateWatcher(
                     am.setStreamVolume(AudioManager.STREAM_MUSIC,
                         AndroidState.volumeSteps(write.percent, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)), 0)
                 }
+                is AndroidState.Write.DoNotDisturb -> context.getSystemService(android.app.NotificationManager::class.java)
+                    ?.takeIf { it.isNotificationPolicyAccessGranted }?.setInterruptionFilter(write.filter)
                 is AndroidState.Write.Vibrate -> context.getSystemService(android.os.Vibrator::class.java)
                     ?.vibrate(android.os.VibrationEffect.createOneShot(write.ms.toLong(), android.os.VibrationEffect.DEFAULT_AMPLITUDE))
             }
