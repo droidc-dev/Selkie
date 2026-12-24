@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The one folder Selkie shares files from: a backup written to be sent to another device. -->
+<paths>
+    <cache-path name="backups" path="backup-share/" />
+</paths>

@@ -188,4 +188,13 @@ class ContainerBackupTest {
         assertTrue(io.github.keplersj.selkie.ui.systemRestoreWarning("ghcr.io/a/b:1", "ghcr.io/c/d:1").endsWith("may stop working."))
         assertEquals("Restored 2 files into work. The backup's system changes were left out.", io.github.keplersj.selkie.ui.restoreResult("work", r))
     }
+
+    @Test fun the_share_folder_keeps_one_backup_at_a_time() {
+        val cache = tmp.newFolder("cache")
+        val dir = io.github.keplersj.selkie.ui.BackupShare.freshDir(cache)
+        File(dir, "old.tar").writeText("x")
+        val again = io.github.keplersj.selkie.ui.BackupShare.freshDir(cache)
+        assertEquals(dir, again)
+        assertEquals(0, again.list()!!.size)
+    }
 }

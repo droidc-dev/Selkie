@@ -204,6 +204,32 @@ fun TransferContent(
     }
 }
 
+internal const val SEND_NOTE = "A folder can be internal storage, an SD card, a USB drive or a cloud folder. " +
+    "Another device goes through Android's share sheet, such as Quick Share to a device nearby: Selkie first makes " +
+    "the backup in its own space, so it needs that much room free, and removes it the next time you send one."
+
+/** A backup written into Selkie's cache to be handed to Android's share sheet. */
+internal object BackupShare {
+    const val DIR = "backup-share"
+
+    /** The share folder, emptied: one backup is kept there at a time. */
+    fun freshDir(cache: java.io.File): java.io.File {
+        val dir = java.io.File(cache, DIR)
+        dir.listFiles()?.forEach { if (it.isFile) it.delete() }
+        dir.mkdirs()
+        return dir
+    }
+
+    fun intent(ctx: android.content.Context, file: java.io.File): android.content.Intent {
+        val uri = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".backups", file)
+        val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("application/x-tar")
+            .putExtra(android.content.Intent.EXTRA_STREAM, uri)
+            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        send.clipData = android.content.ClipData.newRawUri(file.name, uri)
+        return android.content.Intent.createChooser(send, "Send ${file.name}")
+    }
+}
+
 @Composable
 fun TransferScreen(service: SessionService, onCreateAgain: (ContainerMemo.Entry) -> Unit, onBack: () -> Unit) {
     val ctx = LocalContext.current
@@ -213,6 +239,8 @@ fun TransferScreen(service: SessionService, onCreateAgain: (ContainerMemo.Entry)
     var busy by remember { mutableStateOf<String?>(null) }
     var result by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf<String?>(null) }
+    /** The container whose backup is waiting for "where to". */
+    var saveTo by remember { mutableStateOf<String?>(null) }
     var system by remember { mutableStateOf(false) }
     /** Asked for at restore, for a backup that holds the system's changes. Off each time. */
     var restoreSystem by remember { mutableStateOf(false) }
@@ -291,10 +319,47 @@ fun TransferScreen(service: SessionService, onCreateAgain: (ContainerMemo.Entry)
                 enabled = why == null)
         },
         busy = busy, result = result,
-        onBackup = { name -> result = null; saving = name; save.launch(ContainerBackup.fileName(name)) },
+        onBackup = { name -> result = null; saveTo = name },
         onRestore = { result = null; open.launch(arrayOf("*/*")) },
         onBackupAll = { result = null; folder.launch(null) },
         system = system, onSystem = { system = it })
+
+    saveTo?.let { name ->
+        AlertDialog(
+            onDismissRequest = { saveTo = null },
+            title = { Text("Save $name's backup to") },
+            text = { Text(SEND_NOTE) },
+            confirmButton = { TextButton(onClick = { saveTo = null; saving = name; save.launch(ContainerBackup.fileName(name)) }) {
+                Text("A folder you choose") } },
+            dismissButton = { TextButton(onClick = {
+                saveTo = null
+                val image = installed.firstOrNull { it.name == name }?.imageRef.orEmpty()
+                busy = "Saving $name…"
+                scope.launch {
+                    val file = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val dir = BackupShare.freshDir(ctx.cacheDir)
+                            val f = java.io.File(dir, ContainerBackup.fileName(name))
+                            val note = ContainerBackup.Note(container = name, image = image, created = java.time.Instant.now().toString())
+                            f.outputStream().buffered().use { out ->
+                                ContainerBackup.save(HomeFiles.homeDir(root, name), note, out,
+                                    system = if (system) HomeFiles.varDir(root, name) else null)
+                            }
+                            f
+                        }.onFailure { BackupShare.freshDir(ctx.cacheDir) }
+                    }
+                    busy = null
+                    file.fold(
+                        onSuccess = { f ->
+                            result = "$name's backup is ready to send. On the other device, save it, then use Restore from a backup file."
+                            runCatching { ctx.startActivity(BackupShare.intent(ctx, f)) }
+                                .onFailure { result = "No app on this phone can send the backup." }
+                        },
+                        onFailure = { result = "Couldn't make the backup: ${it.message ?: it.javaClass.simpleName}" })
+                }
+            }) { Text("Another device") } },
+        )
+    }
 
     chosen?.let { (uri, note) ->
         val here = installed.any { it.name == note.container }
