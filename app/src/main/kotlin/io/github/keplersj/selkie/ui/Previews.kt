@@ -697,6 +697,12 @@ fun RootRequestPreview() = PreviewFrame {
     RootRequestScreen(sudoRequest, image = "Bluefin LTS", waiting = 0, onAnswer = {}, awake = true)
 }
 
+@PhonePreviews @TabletPreview
+@Composable
+fun CameraAskPreview() = PreviewFrame {
+    CameraAskScreen("default", image = "Bluefin LTS", onAnswer = {}, awake = true)
+}
+
 @PhonePreviews
 @Composable
 fun RootRequestUnnamedPreview() = PreviewFrame {

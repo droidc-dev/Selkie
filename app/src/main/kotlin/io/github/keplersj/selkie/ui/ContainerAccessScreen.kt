@@ -42,6 +42,7 @@ internal object AccessText {
         Bridge.Sensors -> "Light and motion sensors" to "The ones Android gives every app without asking"
         Bridge.StateFiles -> "Android's state as files" to "Read-only files under /run/android"
         Bridge.Sound -> "Sound output" to "Linux apps play through the phone"
+        Bridge.Camera -> "Camera" to "Selkie asks each time a program opens it"
         Bridge.KeepAwake -> "Keeping the screen on" to "A video or a presentation can hold the screen awake"
         Bridge.SharedFolders -> "Shared folders" to "The folders of your phone you chose"
         Bridge.Devices -> "USB devices" to "Android asks for each device you plug in"

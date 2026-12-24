@@ -41,6 +41,7 @@ object SelkieIcons {
     val Chevron by lazy { line("chevron", "M9 6l6 6-6 6") }
     val Close by lazy { line("close", "M6 6l12 12M18 6L6 18") }
     val Keyboard by lazy { line("keyboard", "M3 6h18v12H3zM7 10v.01M11 10v.01M15 10v.01M8 14h8") }
+    val Camera by lazy { line("camera", "M4 8h3l2-3h6l2 3h3v11H4zM12 16.5a3 3 0 1 0 0-6a3 3 0 0 0 0 6z") }
     val Root by lazy { line("root", "M5 9h14M5 15h14M9.5 4l-1.5 16M16 4l-1.5 16") }
     val Apps by lazy { line("apps", "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z") }
     val Logs by lazy { line("logs", "M5 6h14M5 10h14M5 14h9M5 18h6") }

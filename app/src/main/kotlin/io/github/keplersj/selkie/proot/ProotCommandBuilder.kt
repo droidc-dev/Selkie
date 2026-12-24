@@ -141,6 +141,15 @@ class ProotCommandBuilder(
         command(listOf("/usr/bin/droidc", "supervise", "--", "/usr/bin/droidc", "audio-in", "--timeout", timeout.toString()))
             .let { it.copy(env = it.env + sessionDefaults + joinUserServices) }
 
+    /**
+     * Android's camera for the guest: `droidc camera-in` under the supervisor, a PipeWire camera that
+     * takes raw I420 frames on stdin and prints whether a program is connected to it.
+     */
+    fun cameraIn(width: Int, height: Int, fps: Int, timeout: Int = AUDIO_OUT_WAIT_SECONDS): Invocation =
+        command(listOf("/usr/bin/droidc", "supervise", "--", "/usr/bin/droidc", "camera-in", "--width", width.toString(),
+            "--height", height.toString(), "--fps", fps.toString(), "--timeout", timeout.toString()))
+            .let { it.copy(env = it.env + sessionDefaults + joinUserServices) }
+
     fun audioOut(timeout: Int = AUDIO_OUT_WAIT_SECONDS): Invocation =
         command(listOf("/usr/bin/droidc", "supervise", "--", "/usr/bin/droidc", "audio-out", "--timeout", timeout.toString()))
             .let { it.copy(env = it.env + sessionDefaults + joinUserServices) }

@@ -836,6 +836,10 @@ class SessionService : Service() {
     @Volatile private var desktop: Process? = null
     /** The desktop's sound on Android, while the desktop runs. */
     @Volatile private var audio: GuestAudio? = null
+    /** Android's camera for the desktop, off until a program opens it and the person allows it. */
+    @Volatile private var camera: io.github.keplersj.selkie.camera.GuestCamera? = null
+    private var cameraGate = io.github.keplersj.selkie.camera.CameraGate()
+    private var cameraOwner: String? = null
     /** Android's microphone for the desktop, only while the person allows it. */
     @Volatile private var mic: io.github.keplersj.selkie.audio.GuestMic? = null
     /** Follows Android's look while any container's host-link runs. */
@@ -997,6 +1001,8 @@ class SessionService : Service() {
                     pb.environment().apply { clear(); putAll(inv.env) }
                     pb.start().also {
                         if (allows(env.container, Bridge.Sound)) audio = GuestAudio(b.audioOut(), env.audioLog).apply { start() }
+                        if (allows(env.container, Bridge.Camera) &&
+                            packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_ANY)) startCamera(b, env)
                         if (allows(env.container, Bridge.Sound) && AndroidState.Access.Microphone in stateAccess())
                             mic = io.github.keplersj.selkie.audio.GuestMic(b.audioIn(), env.audioLog).apply { start() }
                         if (allows(env.container, Bridge.MediaControls)) startMedia(b, env)
@@ -1248,6 +1254,9 @@ class SessionService : Service() {
         audio = null
         mic?.stop()
         mic = null
+        camera?.stop()
+        camera = null
+        cameraOwner = null
         media?.stop()
         media = null
         mediaBridge?.release()
@@ -1346,6 +1355,46 @@ class SessionService : Service() {
         StateAccess.choose(prefs, a, on)
         androidStateWatcher?.accessChanged()
         stopMicIfRefused()
+    }
+
+    private fun startCamera(b: ProotCommandBuilder, env: EngineEnv) {
+        cameraGate = io.github.keplersj.selkie.camera.CameraGate()
+        cameraOwner = env.container
+        val gate = cameraGate
+        camera = io.github.keplersj.selkie.camera.GuestCamera(this,
+            b.cameraIn(io.github.keplersj.selkie.camera.GuestCamera.WIDTH, io.github.keplersj.selkie.camera.GuestCamera.HEIGHT,
+                io.github.keplersj.selkie.camera.GuestCamera.FPS), env.cameraLog) { wanted ->
+            synchronized(gate) { applyCamera(gate, gate.onWanted(wanted)) }
+        }.apply { start() }
+    }
+
+    private fun applyCamera(gate: io.github.keplersj.selkie.camera.CameraGate, action: io.github.keplersj.selkie.camera.CameraGate.Action) {
+        if (gate !== cameraGate) return
+        when (action) {
+            io.github.keplersj.selkie.camera.CameraGate.Action.Send ->
+                if (checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED)
+                    camera?.send(true)
+            io.github.keplersj.selkie.camera.CameraGate.Action.Stop -> camera?.send(false)
+            io.github.keplersj.selkie.camera.CameraGate.Action.Ask -> {
+                val owner = cameraOwner ?: return
+                val image = _state.value.containers.firstOrNull { it.name == owner }?.current?.imageRef
+                    ?.let { io.github.keplersj.selkie.ui.imageTitle(it) }
+                // From the background Android refuses the screen; the camera then stays off, as if nobody answered.
+                runCatching { startActivity(io.github.keplersj.selkie.CameraAskActivity.intent(this, owner, image)) }
+                    .onFailure { synchronized(gate) { gate.answer(io.github.keplersj.selkie.camera.CameraChoice.Deny); gate.forget() } }
+            }
+            io.github.keplersj.selkie.camera.CameraGate.Action.Nothing -> {}
+        }
+    }
+
+    /** The person's answer to the camera question. [remember] false: only close the question. */
+    fun answerCamera(choice: io.github.keplersj.selkie.camera.CameraChoice, remember: Boolean = true) {
+        val gate = cameraGate
+        synchronized(gate) {
+            val action = gate.answer(choice)
+            if (!remember) gate.forget()
+            applyCamera(gate, action)
+        }
     }
 
     /** Taking the microphone back takes effect at once; giving it waits for the next desktop. */

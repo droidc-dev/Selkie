@@ -43,6 +43,9 @@
     <!-- A microphone for Linux programs in a desktop, only after the person turns it on. Heard only while Selkie is on screen. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <!-- A camera for Linux programs, asked for on a Selkie screen each time a program opens it. Only while Selkie is on screen. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <!-- The list of paired devices as a read-only file, only after the person turns it on. No scanning or connecting. -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
@@ -115,6 +118,14 @@
             android:exported="false"
             android:excludeFromRecents="true"
             android:theme="@android:style/Theme.NoDisplay" />
+
+        <!-- A container asked for the camera (CameraAskActivity): Selkie's own screen, started by the service. -->
+        <activity
+            android:name=".CameraAskActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Selkie" />
 
         <!-- Android's share sheet (ShareActivity): copies what is shared into a container's home folder. -->
         <activity

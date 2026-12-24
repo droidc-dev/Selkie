@@ -34,6 +34,8 @@ enum class Bridge(val needs: TrustLevel) {
     StateFiles(TrustLevel.Trusted),
     /** Sound out of the desktop. */
     Sound(TrustLevel.Trusted),
+    /** The camera, as a Linux camera. Selkie asks each time a program opens it. */
+    Camera(TrustLevel.Trusted),
     /** Keeping the screen on while a Linux app asks for it. */
     KeepAwake(TrustLevel.Trusted),
     /** Android's shared storage inside the container. Android asks for the access itself. */
