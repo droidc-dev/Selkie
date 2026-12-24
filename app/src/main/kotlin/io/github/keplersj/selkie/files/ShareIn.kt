@@ -1,0 +1,67 @@
+package io.github.keplersj.selkie.files
+
+import java.io.File
+import java.io.InputStream
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.StandardOpenOption
+
+/**
+ * Taking what another Android app shares into a container's home folder: copies, into the folder that
+ * suits them. Nothing is opened or run. The folder is the container's, so the same care as
+ * [HomeFiles] applies: no link is followed and no name leads out of it.
+ */
+object ShareIn {
+    /** The home folder that suits what is shared: photos to Pictures, and Downloads for a mix or anything else. */
+    fun folder(mimeTypes: List<String?>): String {
+        val kinds = mimeTypes.map { it?.substringBefore('/') }.distinct()
+        return when (kinds.singleOrNull()) {
+            "image" -> "Pictures"
+            "video" -> "Videos"
+            "audio" -> "Music"
+            else -> "Downloads"
+        }
+    }
+
+    /** `3 photos`, `1 video`, `2 files`, by what they all are. */
+    fun count(mimeTypes: List<String?>): String {
+        val n = mimeTypes.size
+        val noun = when (folder(mimeTypes)) {
+            "Pictures" -> if (n == 1) "photo" else "photos"
+            "Videos" -> if (n == 1) "video" else "videos"
+            "Music" -> if (n == 1) "sound" else "sounds"
+            else -> if (n == 1) "file" else "files"
+        }
+        return "$n $noun"
+    }
+
+    /** `Saved 3 photos to default's Pictures`, or what went wrong for the ones that didn't. */
+    fun result(saved: Int, failed: Int, what: String, container: String, folder: String): String = when {
+        failed == 0 -> "Saved $what to $container's $folder"
+        saved == 0 -> "Couldn't save to $container's $folder"
+        else -> "Saved $saved to $container's $folder. $failed couldn't be copied."
+    }
+
+    /**
+     * Copies [input] into [folder] of the home folder [top] as [name], or the next free name, and returns
+     * the file. Null when the folder is a link or can't be made, or the name can't be used.
+     */
+    fun save(top: File, folder: String, name: String, input: InputStream): File? {
+        if (!HomeFiles.isShown(folder)) return null
+        val dir = File(top, folder)
+        val p = dir.toPath()
+        if (!Files.exists(p, NOFOLLOW_LINKS)) { if (!dir.mkdir()) return null }
+        // Checked through HomeFiles so a planted link named Downloads is refused, not followed.
+        if (HomeFiles.resolve(top, folder)?.isDirectory != true) return null
+        val free = HomeFiles.freeName(dir, name.ifBlank { "shared" }) ?: HomeFiles.freeName(dir, "shared") ?: return null
+        val out = File(dir, free)
+        return try {
+            // CREATE_NEW never writes through something already there, link or file.
+            Files.newOutputStream(out.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { input.copyTo(it) }
+            out
+        } catch (_: Exception) {
+            runCatching { Files.deleteIfExists(out.toPath()) }
+            null
+        }
+    }
+}

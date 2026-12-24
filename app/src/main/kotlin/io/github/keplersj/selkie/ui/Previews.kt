@@ -746,6 +746,19 @@ fun TransferPreview() = PreviewFrame {
         onCreateAgain = {}, onForget = {}, onBack = noop)
 }
 
+@PhonePreviews
+@Composable
+fun SharePreview() = PreviewFrame {
+    ShareContent(what = "3 photos", targets = listOf(ShareTarget("default", "Pictures"), ShareTarget("work", "Pictures")),
+        busy = false, result = null, onSave = {}, onOpenSelkie = noop, onDone = noop)
+}
+
+@PhonePreviews
+@Composable
+fun ShareNonePreview() = PreviewFrame {
+    ShareContent(what = "1 file", targets = emptyList(), busy = false, result = null, onSave = {}, onOpenSelkie = noop, onDone = noop)
+}
+
 @PhonePreviews @TabletPreview
 @Composable
 fun PublishersPreview() = PreviewFrame {
