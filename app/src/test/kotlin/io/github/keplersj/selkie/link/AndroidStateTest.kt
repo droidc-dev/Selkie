@@ -94,6 +94,9 @@ class AndroidStateTest {
         assertEquals("420", d["display/density"])
         assertEquals("yes", d["display/cutout"])
         assertEquals("unknown", AndroidState.display(null, 0, 0f, false, 0, false)["display/brightness"])
+        assertEquals("unknown", AndroidState.display(null, 0, 0f, false, 0, false)["display/recording"])
+        assertEquals("yes", AndroidState.display(null, 0, 0f, false, 0, false, recording = true)["display/recording"])
+        assertEquals("no", AndroidState.display(null, 0, 0f, false, 0, false, recording = false)["display/recording"])
     }
 
     @Test fun audio_output_prefers_what_is_plugged_in() {

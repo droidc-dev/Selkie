@@ -53,6 +53,9 @@ class AndroidStateWatcher(
     /** The sensors' latest readings, by file; a sensor the device has starts as `unknown`. */
     private val sensors = java.util.concurrent.ConcurrentHashMap<String, String>()
     @Volatile private var hingeAngle: Float? = null
+    /** Selkie's windows are in a screen recording; null where Android doesn't say. */
+    @Volatile private var recording: Boolean? = null
+    private var recordingCallback: java.util.function.Consumer<Int>? = null
     private var hasHinge = false
     private var gravity: FloatArray? = null
     private var magnetic: FloatArray? = null
@@ -187,6 +190,17 @@ class AndroidStateWatcher(
         val h = Handler(t.looper)
         thread = t
         handler = h
+
+        if (Build.VERSION.SDK_INT >= 35) runCatching {
+            val c = java.util.function.Consumer<Int> { s ->
+                recording = s == android.view.WindowManager.SCREEN_RECORDING_STATE_VISIBLE
+                changed()
+            }
+            val now = context.getSystemService(android.view.WindowManager::class.java)
+                ?.addScreenRecordingCallback({ r -> h.post(r) }, c) ?: return@runCatching
+            recordingCallback = c
+            recording = now == android.view.WindowManager.SCREEN_RECORDING_STATE_VISIBLE
+        }
 
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_BATTERY_CHANGED)
@@ -509,6 +523,10 @@ class AndroidStateWatcher(
         sensors.clear()
         gravity = null; magnetic = null; hingeAngle = null; hasHinge = false
         battery = null; caps = null
+        if (Build.VERSION.SDK_INT >= 35) recordingCallback?.let { c ->
+            runCatching { context.getSystemService(android.view.WindowManager::class.java)?.removeScreenRecordingCallback(c) }
+        }
+        recordingCallback = null; recording = null
     }
 
     private fun write() {
@@ -572,6 +590,7 @@ class AndroidStateWatcher(
             hdr = display?.isHdr == true,
             densityDpi = config.densityDpi,
             cutout = runCatching { display?.cutout != null }.getOrDefault(false),
+            recording = recording,
         ))
 
         context.getSystemService(AudioManager::class.java)?.let { am ->

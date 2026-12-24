@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <!-- Android's own prompt for fingerprint, face or screen lock before a root request is allowed, when turned on. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- Tells Linux apps when the desktop is in a screen recording (display/recording). Android 15 and later. -->
+    <uses-permission android:name="android.permission.DETECT_SCREEN_RECORDING" />
     <!-- An urgent alarm or incoming call from a Linux app may light the screen. Since Android 14 the person allows this under Special access. -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <!-- "Set as wallpaper" in a Linux app, for a container connected to Android. -->

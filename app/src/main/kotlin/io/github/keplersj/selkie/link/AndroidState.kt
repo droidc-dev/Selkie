@@ -129,7 +129,10 @@ object AndroidState {
         hdr: Boolean,
         densityDpi: Int,
         cutout: Boolean,
+        /** Whether Selkie's windows are in a screen recording; null where Android doesn't say (before 15). */
+        recording: Boolean? = null,
     ): Map<String, String> = mapOf(
+        "display/recording" to (recording?.let(::yesNo) ?: UNKNOWN),
         "display/brightness" to (brightness?.coerceIn(0, 255)?.toString() ?: UNKNOWN),
         "display/rotation" to ((rotation.coerceIn(0, 3)) * 90).toString(),
         "display/refresh_rate" to if (refreshRate > 0f) decimal(refreshRate.toDouble(), 0) else UNKNOWN,
@@ -452,7 +455,8 @@ object AndroidState {
         network/    state (connected, limited, portal, disconnected), type, metered, vpn, roaming
         wifi/       signal (dBm); ssid needs the Wi-Fi network name allowed
         telephony/  operator, signal (0-4), call_state (idle, ringing, offhook): need phone status allowed
-        display/    brightness (0-255), rotation (degrees), refresh_rate (Hz), hdr, density (dpi), cutout
+        display/    brightness (0-255), rotation (degrees), refresh_rate (Hz), hdr, density (dpi), cutout,
+                    recording (yes while the desktop is in a screen recording; Android 15 and later)
         audio/      volume (percent), output, ringer_mode
         haptics/    vibrate: write milliseconds (1-5000) to vibrate the phone
         sensors/    light (lux), proximity, pressure (hPa), accelerometer, gyroscope, compass (degrees);
