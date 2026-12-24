@@ -23,6 +23,7 @@ object StateAccess {
         Access.BodySensors -> listOf(Manifest.permission.ACTIVITY_RECOGNITION, Manifest.permission.BODY_SENSORS)
         Access.Contacts -> listOf(Manifest.permission.READ_CONTACTS)
         Access.Calendar -> listOf(Manifest.permission.READ_CALENDAR)
+        Access.Microphone -> listOf(Manifest.permission.RECORD_AUDIO)
         // Before Android 12 the list of paired devices needed only a permission Android grants silently.
         Access.Bluetooth -> if (android.os.Build.VERSION.SDK_INT >= 31) listOf(Manifest.permission.BLUETOOTH_CONNECT) else emptyList()
     }

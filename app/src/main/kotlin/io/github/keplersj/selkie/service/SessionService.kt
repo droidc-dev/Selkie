@@ -836,6 +836,8 @@ class SessionService : Service() {
     @Volatile private var desktop: Process? = null
     /** The desktop's sound on Android, while the desktop runs. */
     @Volatile private var audio: GuestAudio? = null
+    /** Android's microphone for the desktop, only while the person allows it. */
+    @Volatile private var mic: io.github.keplersj.selkie.audio.GuestMic? = null
     /** Follows Android's look while any container's host-link runs. */
     private var appearanceWatcher: AppearanceWatcher? = null
     /** Fills each running container's `/run/android`; see [AndroidState]. */
@@ -995,6 +997,8 @@ class SessionService : Service() {
                     pb.environment().apply { clear(); putAll(inv.env) }
                     pb.start().also {
                         if (allows(env.container, Bridge.Sound)) audio = GuestAudio(b.audioOut(), env.audioLog).apply { start() }
+                        if (allows(env.container, Bridge.Sound) && AndroidState.Access.Microphone in stateAccess())
+                            mic = io.github.keplersj.selkie.audio.GuestMic(b.audioIn(), env.audioLog).apply { start() }
                         if (allows(env.container, Bridge.MediaControls)) startMedia(b, env)
                     }
                 }
@@ -1242,6 +1246,8 @@ class SessionService : Service() {
     private fun stopAudio() {
         audio?.stop()
         audio = null
+        mic?.stop()
+        mic = null
         media?.stop()
         media = null
         mediaBridge?.release()
@@ -1339,10 +1345,16 @@ class SessionService : Service() {
     fun setStateAccess(a: AndroidState.Access, on: Boolean) {
         StateAccess.choose(prefs, a, on)
         androidStateWatcher?.accessChanged()
+        stopMicIfRefused()
+    }
+
+    /** Taking the microphone back takes effect at once; giving it waits for the next desktop. */
+    private fun stopMicIfRefused() {
+        if (AndroidState.Access.Microphone !in stateAccess()) { mic?.stop(); mic = null }
     }
 
     /** Android's answer to a permission changed: running containers see it now. */
-    fun stateAccessChanged() { androidStateWatcher?.accessChanged() }
+    fun stateAccessChanged() { androidStateWatcher?.accessChanged(); stopMicIfRefused() }
 
     /** Whether [container] is shown Android's state. Blocking: call on IO. */
     fun androidStateShared(container: String): Boolean {

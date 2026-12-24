@@ -40,6 +40,9 @@
     <!-- Contacts and the calendar as read-only files under /run/android, each only after the person turns it on. -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <!-- A microphone for Linux programs in a desktop, only after the person turns it on. Heard only while Selkie is on screen. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <!-- The list of paired devices as a read-only file, only after the person turns it on. No scanning or connecting. -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />

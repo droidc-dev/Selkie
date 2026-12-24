@@ -265,6 +265,8 @@ object AndroidState {
         Contacts("contacts", listOf(CONTACTS)),
         Calendar("calendar", listOf(CALENDAR)),
         Bluetooth("bluetooth", listOf(BLUETOOTH_STATE, BLUETOOTH_DEVICES)),
+        /** Not files: a microphone for the desktop's programs, through `droidc audio-in`. */
+        Microphone("microphone", emptyList()),
     }
 
     // ---------------- Bluetooth: what the phone is paired with, not a radio for Linux ----------------

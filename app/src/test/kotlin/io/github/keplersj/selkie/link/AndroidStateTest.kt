@@ -503,4 +503,13 @@ class AndroidStateTest {
         org.junit.Assert.assertEquals("off", AndroidState.bluetooth(false, emptyList())["bluetooth/state"])
         org.junit.Assert.assertTrue(AndroidState.refused(emptySet()).containsAll(m.keys))
     }
+
+    @org.junit.Test fun the_microphone_is_an_access_with_no_files() {
+        org.junit.Assert.assertEquals(emptyList<String>(), AndroidState.Access.Microphone.files)
+        org.junit.Assert.assertEquals(listOf(android.Manifest.permission.RECORD_AUDIO), StateAccess.permissions(AndroidState.Access.Microphone))
+        org.junit.Assert.assertEquals("A microphone for programs in a desktop", io.github.keplersj.selkie.ui.StateAccessText.files(AndroidState.Access.Microphone))
+        org.junit.Assert.assertEquals(0, io.github.keplersj.selkie.audio.GuestMic.wholeFrames(1, 2))
+        org.junit.Assert.assertEquals(4, io.github.keplersj.selkie.audio.GuestMic.wholeFrames(5, 2))
+        org.junit.Assert.assertEquals(0, io.github.keplersj.selkie.audio.GuestMic.wholeFrames(-3, 2))
+    }
 }

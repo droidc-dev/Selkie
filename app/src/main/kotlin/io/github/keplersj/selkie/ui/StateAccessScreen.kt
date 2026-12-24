@@ -44,10 +44,11 @@ internal object StateAccessText {
         Access.Contacts -> "Contacts"
         Access.Calendar -> "Calendar"
         Access.Bluetooth -> "Bluetooth devices"
+        Access.Microphone -> "Microphone"
     }
 
     /** `location/latitude, longitude, accuracy` */
-    fun files(a: Access): String = a.files.first().substringBefore('/') + "/" + a.files.joinToString(", ") { it.substringAfter('/') }
+    fun files(a: Access): String = if (a.files.isEmpty()) "A microphone for programs in a desktop" else a.files.first().substringBefore('/') + "/" + a.files.joinToString(", ") { it.substringAfter('/') }
 
     fun ask(a: Access): String = when (a) {
         Access.Location -> "Let Linux read where this phone is?"
@@ -57,6 +58,7 @@ internal object StateAccessText {
         Access.Contacts -> "Let Linux read your contacts?"
         Access.Calendar -> "Let Linux read your calendar?"
         Access.Bluetooth -> "Let Linux read which Bluetooth devices this phone is paired with?"
+        Access.Microphone -> "Let Linux programs use this phone's microphone?"
     }
 
     fun detail(a: Access): String = when (a) {
@@ -74,6 +76,9 @@ internal object StateAccessText {
             "next ${io.github.keplersj.selkie.link.AndroidState.CALENDAR_DAYS} days, as one iCalendar file. Linux can't change them."
         Access.Bluetooth -> "Linux gets whether Bluetooth is on, and the name, kind and address of each paired device. " +
             "It can't connect to them, pair or scan: headphones and speakers stay Android's."
+        Access.Microphone -> "While a desktop or Linux app is open and Selkie is on screen, every program in that " +
+            "container can listen. Android's microphone indicator stays on the whole time, whether or not a program " +
+            "is listening. Takes effect the next time a desktop starts."
     }
 
     /** What the row says under its title. [chosen] is Selkie's switch; [granted] is Android's answer. */
@@ -133,7 +138,8 @@ fun StateAccessContent(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(StateAccessText.detail(a))
-                    Text("Files: ${StateAccessText.files(a)}. Android asks next; you can turn this off here at any time.",
+                    Text((if (a.files.isEmpty()) "" else "Files: ${StateAccessText.files(a)}. ") +
+                        "Android asks next; you can turn this off here at any time.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },

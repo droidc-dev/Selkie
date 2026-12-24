@@ -133,6 +133,14 @@ class ProotCommandBuilder(
      * `XDG_RUNTIME_DIR` and bus), which makes a PipeWire sink the default output and prints what plays
      * there as raw 48 kHz stereo S16LE on stdout. [timeout] is how long it waits for the desktop's PipeWire.
      */
+    /**
+     * Android's microphone for the guest: `droidc audio-in` under the supervisor, which makes a
+     * PipeWire source the default input and plays into it the raw 48 kHz mono S16LE written to its stdin.
+     */
+    fun audioIn(timeout: Int = AUDIO_OUT_WAIT_SECONDS): Invocation =
+        command(listOf("/usr/bin/droidc", "supervise", "--", "/usr/bin/droidc", "audio-in", "--timeout", timeout.toString()))
+            .let { it.copy(env = it.env + sessionDefaults + joinUserServices) }
+
     fun audioOut(timeout: Int = AUDIO_OUT_WAIT_SECONDS): Invocation =
         command(listOf("/usr/bin/droidc", "supervise", "--", "/usr/bin/droidc", "audio-out", "--timeout", timeout.toString()))
             .let { it.copy(env = it.env + sessionDefaults + joinUserServices) }
