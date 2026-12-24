@@ -766,6 +766,22 @@ fun ImageDetailPreview() = PreviewFrame {
         enabled = true, onOpenContainer = {}, onNewContainer = noop, onPublishers = noop, onBack = noop)
 }
 
+@PhonePreviews @TabletPreview
+@Composable
+fun ContainerAccessPreview() = PreviewFrame {
+    ContainerAccessContent("default", io.github.keplersj.selkie.trust.TrustLevel.Trusted, lowering = emptyList(),
+        chosen = setOf(io.github.keplersj.selkie.link.AndroidState.Access.Location),
+        granted = setOf(io.github.keplersj.selkie.link.AndroidState.Access.Location),
+        onIntegrations = noop, onPermissions = noop, onStorage = noop, onBack = noop)
+}
+
+@PhonePreviews
+@Composable
+fun ContainerAccessUnsignedPreview() = PreviewFrame {
+    ContainerAccessContent("default", io.github.keplersj.selkie.trust.TrustLevel.Unsigned, lowering = listOf("work"),
+        chosen = emptySet(), granted = emptySet(), onIntegrations = noop, onPermissions = noop, onStorage = noop, onBack = noop)
+}
+
 @PhonePreviews
 @Composable
 fun OpenWithPreview() = PreviewFrame {

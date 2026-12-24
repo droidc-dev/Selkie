@@ -470,6 +470,14 @@ class MainActivity : ComponentActivity() {
                         onPublishers = { screen = "publishers" },
                         onBack = { screen = "auto" })
                 }
+                screen == "access" -> {
+                    BackHandler { screen = "auto" }
+                    ContainerAccessScreen(service, state.container,
+                        onIntegrations = { screen = "integrations" },
+                        onPermissions = { screen = "permissions" },
+                        onStorage = { screen = "storage" },
+                        onBack = { screen = "auto" })
+                }
                 screen == "publishers" -> {
                     BackHandler { screen = "auto" }
                     PublishersScreen(state, onIntegrations = { screen = "integrations" }, onBack = { screen = "auto" })
@@ -572,6 +580,7 @@ class MainActivity : ComponentActivity() {
                                 onStorage = { screen = "storage" },
                                 onAndroidState = { screen = "android-state" },
                                 onLogs = { logsOf = state.container; screen = "logs" },
+                                onAccess = { screen = "access" },
                                 onOpenApp = openApp,
                                 newInList = !rail,
                                 onDetailShown = { homeDetail = it },

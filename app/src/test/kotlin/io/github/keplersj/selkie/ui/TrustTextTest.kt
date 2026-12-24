@@ -40,4 +40,20 @@ class TrustTextTest {
         assertTrue(TrustText.unsignedEffect(listOf("default", "scratch"))!!.contains("default and scratch lose notifications"))
         assertTrue(TrustText.unsignedEffect(listOf("default"))!!.contains("default loses notifications"))
     }
+
+    @org.junit.Test fun a_containers_access_says_where_it_stands_and_what_would_turn_each_part_on() {
+        org.junit.Assert.assertEquals("work is unsigned, so nothing of Android's is shared with any container, default included.",
+            AccessText.standing("default", io.github.keplersj.selkie.trust.TrustLevel.Unsigned, listOf("work")))
+        org.junit.Assert.assertEquals("work's image is unsigned, so nothing of Android's is shared with any container.",
+            AccessText.standing("work", io.github.keplersj.selkie.trust.TrustLevel.Unsigned, listOf("work")))
+        org.junit.Assert.assertEquals("On", AccessText.bridgeState(io.github.keplersj.selkie.trust.Bridge.Sound, io.github.keplersj.selkie.trust.TrustLevel.Trusted))
+        org.junit.Assert.assertEquals("Off until Selkie is connected to Android", AccessText.bridgeState(io.github.keplersj.selkie.trust.Bridge.Clipboard, io.github.keplersj.selkie.trust.TrustLevel.Trusted))
+        org.junit.Assert.assertEquals("Off while an image is unsigned", AccessText.bridgeState(io.github.keplersj.selkie.trust.Bridge.Sound, io.github.keplersj.selkie.trust.TrustLevel.Unsigned))
+        org.junit.Assert.assertEquals("On", AccessText.bridgeState(io.github.keplersj.selkie.trust.Bridge.Clipboard, io.github.keplersj.selkie.trust.TrustLevel.Connected))
+        org.junit.Assert.assertEquals("Off", AccessText.accessState(false, true, io.github.keplersj.selkie.trust.TrustLevel.Connected))
+        org.junit.Assert.assertEquals("Android's permission is off", AccessText.accessState(true, false, io.github.keplersj.selkie.trust.TrustLevel.Connected))
+        org.junit.Assert.assertEquals("On, but not shown while an image is unsigned", AccessText.accessState(true, true, io.github.keplersj.selkie.trust.TrustLevel.Unsigned))
+        // Every bridge has its own words.
+        org.junit.Assert.assertEquals(io.github.keplersj.selkie.trust.Bridge.entries.size, io.github.keplersj.selkie.trust.Bridge.entries.map { AccessText.bridge(it).first }.toSet().size)
+    }
 }

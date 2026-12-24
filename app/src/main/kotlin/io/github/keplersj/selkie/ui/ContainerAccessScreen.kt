@@ -1,0 +1,162 @@
+package io.github.keplersj.selkie.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import io.github.keplersj.selkie.link.AndroidState.Access
+import io.github.keplersj.selkie.link.StateAccess
+import io.github.keplersj.selkie.service.SessionService
+import io.github.keplersj.selkie.trust.Bridge
+import io.github.keplersj.selkie.trust.Trust
+import io.github.keplersj.selkie.trust.TrustLevel
+
+/** What one container gets from Android, in words (canvas: Phone-AppPerms). */
+internal object AccessText {
+    /** What each bridge is called, and what it does. */
+    fun bridge(b: Bridge): Pair<String, String> = when (b) {
+        Bridge.Look -> "Dark theme, colours and text size" to "Linux apps follow Android's look"
+        Bridge.Power -> "Battery and power saving" to "The level, charging, and whether to save power"
+        Bridge.Network -> "Network state" to "Whether the phone is online, and metered"
+        Bridge.DeviceState -> "The device's shape" to "Folded, docked, rotated"
+        Bridge.Sensors -> "Light and motion sensors" to "The ones Android gives every app without asking"
+        Bridge.StateFiles -> "Android's state as files" to "Read-only files under /run/android"
+        Bridge.Sound -> "Sound output" to "Linux apps play through the phone"
+        Bridge.KeepAwake -> "Keeping the screen on" to "A video or a presentation can hold the screen awake"
+        Bridge.SharedFolders -> "Shared folders" to "The folders of your phone you chose"
+        Bridge.Devices -> "USB devices" to "Android asks for each device you plug in"
+        Bridge.Notifications -> "Notifications" to "Shown as Selkie's, with the container's name"
+        Bridge.MediaControls -> "Media controls" to "Play, pause and skip from Android"
+        Bridge.Clipboard -> "Clipboard" to "Copy and paste between Android and Linux apps"
+        Bridge.Links -> "Links open in Android" to "Web and mail links from Linux apps"
+        Bridge.Files -> "Android's file picker, Share and Open with" to "Files you pick go in as copies"
+        Bridge.DeviceControls -> "Volume, vibration and brightness" to "For programs that set them"
+        Bridge.HomeScreen -> "Home screen icons" to "Linux apps on a long press of Selkie's icon"
+    }
+
+    /** The sentence at the top: where this container stands and why. */
+    fun standing(container: String, level: TrustLevel, lowering: List<String>): String = when (level) {
+        TrustLevel.Unsigned ->
+            if (container in lowering) "$container's image is unsigned, so nothing of Android's is shared with any container."
+            else "${TrustText.names(lowering)} is unsigned, so nothing of Android's is shared with any container, $container included."
+        TrustLevel.Trusted -> "$container is from a trusted publisher. Selkie isn't connected to Android, so Linux apps stay inside Selkie."
+        TrustLevel.Connected -> "$container is from a trusted publisher, and Selkie is connected to Android."
+    }
+
+    /** `On`, or `Off` with the one thing that would turn it on. */
+    fun bridgeState(b: Bridge, level: TrustLevel): String = when {
+        level >= b.needs -> "On"
+        level == TrustLevel.Unsigned -> "Off while an image is unsigned"
+        else -> "Off until Selkie is connected to Android"
+    }
+
+    /** One of the permission-backed file groups: off, on, or on in Selkie but not shown to this container. */
+    fun accessState(chosen: Boolean, granted: Boolean, level: TrustLevel): String = when {
+        !chosen -> "Off"
+        !granted -> "Android's permission is off"
+        level == TrustLevel.Unsigned -> "On, but not shown while an image is unsigned"
+        else -> "On"
+    }
+}
+
+/**
+ * Everything one container gets from Android, and what turns each part on. Without root mode the
+ * answer is the same for every container; the screen is per container so it can say why.
+ */
+@Composable
+fun ContainerAccessContent(
+    container: String,
+    level: TrustLevel,
+    /** The containers whose unsigned image lowers everyone. */
+    lowering: List<String>,
+    chosen: Set<Access>,
+    granted: Set<Access>,
+    onIntegrations: () -> Unit,
+    onPermissions: () -> Unit,
+    onStorage: () -> Unit,
+    onBack: () -> Unit,
+) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Column(Modifier.widthIn(max = 840.dp).fillMaxWidth().align(Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Android access", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                TextButton(onClick = onBack) { Text("Done") }
+            }
+            SelkieCard(Modifier.fillMaxWidth(), tone = if (level == TrustLevel.Unsigned) CardTone.Error else CardTone.Default) {
+                Text(AccessText.standing(container, level, lowering))
+            }
+            Group {
+                GroupItem("Android integration", supporting = "Connect or disconnect Selkie, for every container",
+                    leading = { Icon(SelkieIcons.Shield, contentDescription = null) },
+                    trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) }, onClick = onIntegrations)
+            }
+
+            SectionTitle("Shared with a trusted container", Modifier.padding(top = 8.dp))
+            Group {
+                for (b in Bridge.entries.filter { it.needs == TrustLevel.Trusted }) {
+                    val (title, what) = AccessText.bridge(b)
+                    GroupItem(title, supporting = "$what · ${AccessText.bridgeState(b, level)}",
+                        trailing = if (b == Bridge.SharedFolders) ({ Icon(SelkieIcons.Chevron, contentDescription = null) }) else null,
+                        onClick = if (b == Bridge.SharedFolders) onStorage else null)
+                }
+            }
+
+            SectionTitle("Added when Selkie is connected", Modifier.padding(top = 8.dp))
+            Group {
+                for (b in Bridge.entries.filter { it.needs == TrustLevel.Connected }) {
+                    val (title, what) = AccessText.bridge(b)
+                    GroupItem(title, supporting = "$what · ${AccessText.bridgeState(b, level)}")
+                }
+            }
+
+            SectionTitle("Asks first", Modifier.padding(top = 8.dp))
+            Group {
+                for (a in Access.entries) GroupItem(StateAccessText.title(a),
+                    supporting = StateAccessText.files(a) + " · " + AccessText.accessState(a in chosen, a in granted, level),
+                    trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) }, onClick = onPermissions)
+            }
+            MutedText("Without root mode every container runs as the same Android app, so these answers are the same for " +
+                "all of them. The time zone and language are always shared.", Modifier.padding(horizontal = 4.dp))
+        }
+    }
+}
+
+@Composable
+fun ContainerAccessScreen(service: SessionService, container: String, onIntegrations: () -> Unit, onPermissions: () -> Unit,
+                          onStorage: () -> Unit, onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val state by service.state.collectAsState()
+    fun grantedNow() = Access.entries.filter { StateAccess.granted(ctx, it) }.toSet()
+    var granted by remember { mutableStateOf(grantedNow()) }
+    var chosen by remember { mutableStateOf(service.chosenStateAccess()) }
+    LifecycleResumeEffect(Unit) {
+        granted = grantedNow(); chosen = service.chosenStateAccess()
+        onPauseOrDispose {}
+    }
+    ContainerAccessContent(container,
+        level = Trust.level(container, state.trustMembers, state.trustChoices),
+        lowering = Trust.lowering(state.trustMembers).map { it.name },
+        chosen = chosen, granted = granted,
+        onIntegrations = onIntegrations, onPermissions = onPermissions, onStorage = onStorage, onBack = onBack)
+}
