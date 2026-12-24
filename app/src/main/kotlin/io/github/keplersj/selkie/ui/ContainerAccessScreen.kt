@@ -141,6 +141,7 @@ fun ContainerAccessContent(
     answered: Map<Access, String> = emptyMap(),
     /** Whether this build can give the container the device's GPU at all. */
     gpu: Boolean = false,
+    onSpecial: () -> Unit = {},
 ) {
     val cs = MaterialTheme.colorScheme
     @Composable
@@ -214,7 +215,26 @@ fun ContainerAccessContent(
                 for (a in Access.entries) GroupItem(StateAccessText.title(a),
                     supporting = StateAccessText.files(a) + " · " + AccessText.answer(a in chosen, a in granted, level, answered[a]),
                     trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) }, onClick = onPermissions)
-                GroupItem("Screen sharing and USB devices", supporting = "Ask every time")
+                GroupItem("Text messages and call log", muted = true,
+                    supporting = "Not in this build. Google Play allows them only for the default messaging or phone app")
+            }
+
+            SectionTitle("Asks every time", Modifier.padding(top = 8.dp))
+            Group {
+                GroupItem("Sharing the screen", supporting = "Android asks which screen or app")
+                GroupItem("A USB device", supporting = "Android asks for each device you plug in")
+                GroupItem("Photos and files", supporting = "You pick them in Android's picker, and they go in as copies")
+            }
+
+            SectionTitle("Granted in Android's settings", Modifier.padding(top = 8.dp))
+            Group {
+                GroupItem("Special access", supporting = "Brightness, Do Not Disturb, alarms, other apps' notifications",
+                    trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) }, onClick = onSpecial)
+            }
+            SelkieCard(Modifier.fillMaxWidth(), tone = CardTone.Low) {
+                Text("Never offered", style = MaterialTheme.typography.titleMedium)
+                MutedText("Location or sensors with Selkie closed, drawing over other apps, installing apps, reading the screen, " +
+                    "and anything Android keeps for itself.")
             }
             MutedText(if (sealed) "These answers are $container's alone. If its image is ever signed by someone else, Selkie " +
                     "disconnects it and asks again. The time zone and language are always shared."
@@ -226,7 +246,7 @@ fun ContainerAccessContent(
 
 @Composable
 fun ContainerAccessScreen(service: SessionService, container: String, onIntegrations: () -> Unit, onPermissions: () -> Unit,
-                          onStorage: () -> Unit, onBack: () -> Unit) {
+                          onStorage: () -> Unit, onBack: () -> Unit, onSpecial: () -> Unit = {}) {
     val ctx = LocalContext.current
     val state by service.state.collectAsState()
     fun grantedNow() = Access.entries.filter { StateAccess.granted(ctx, it) }.toSet()
@@ -246,7 +266,7 @@ fun ContainerAccessScreen(service: SessionService, container: String, onIntegrat
         level = level,
         lowering = Trust.lowering(state.trustMembers).map { it.name },
         chosen = chosen, granted = granted,
-        onIntegrations = onIntegrations, onPermissions = onPermissions, onStorage = onStorage, onBack = onBack, sealed = sealed,
+        onIntegrations = onIntegrations, onPermissions = onPermissions, onStorage = onStorage, onBack = onBack, onSpecial = onSpecial, sealed = sealed,
         off = member?.let { state.trustChoices.offFor(it) }.orEmpty(),
         onBridge = { b, on -> service.setBridge(container, b, on) },
         onConnect = if (member == null || level == TrustLevel.Unsigned) null

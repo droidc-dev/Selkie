@@ -105,7 +105,7 @@ class ShareActivity : ComponentActivity() {
                                                 runCatching {
                                                     contentResolver.openInputStream(items.single().uri!!)!!.buffered().use { input ->
                                                         io.github.keplersj.selkie.ui.restoreResult(note.container,
-                                                            io.github.keplersj.selkie.ui.restoreBackup(service!!, root, note, input, system = false))
+                                                            io.github.keplersj.selkie.transfer.restoreBackup(service!!, root, note, input, system = false))
                                                     }
                                                 }.getOrElse { "Couldn't restore the backup: ${it.message ?: it.javaClass.simpleName}" }
                                             }

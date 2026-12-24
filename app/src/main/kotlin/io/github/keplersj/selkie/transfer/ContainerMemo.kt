@@ -4,7 +4,7 @@ import io.github.keplersj.selkie.engine.EngineEnv
 
 /**
  * What Android's backup carries to a new phone: the list of containers, each with the image it was
- * made from. Not what is inside them: Android's backup holds 25 MB per app, and a container is
+ * made from and the sessions chosen for it. Not what is inside them: Android's backup holds 25 MB per app, and a container is
  * gigabytes. On the new phone the list offers each container to be created again.
  *
  * Kept in its own preferences file ([FILE]), the only thing the backup rules include. Nothing about
@@ -14,17 +14,18 @@ object ContainerMemo {
     const val FILE = "transfer"
     const val KEY = "containers"
 
-    data class Entry(val name: String, val imageRef: String)
+    data class Entry(val name: String, val imageRef: String, val choices: ContainerChoices? = null)
 
     private const val SEP = '\t'
 
-    fun encode(list: List<Entry>): String = list.joinToString("\n") { "${it.name}$SEP${it.imageRef}" }
+    fun encode(list: List<Entry>): String = list.joinToString("\n") { it.name + SEP + it.imageRef + (it.choices?.let { c -> SEP + c.encode() } ?: "") }
 
     /** Entries whose name or image no container could have are dropped: this file comes from a backup. */
     fun decode(s: String?): List<Entry> = s.orEmpty().lines().mapNotNull { line ->
         val f = line.split(SEP)
-        if (f.size != 2) return@mapNotNull null
-        Entry(f[0], f[1]).takeIf { EngineEnv.isValidContainerName(it.name) && isImageRef(it.imageRef) }
+        if (f.size !in 2..3) return@mapNotNull null
+        val choices = f.getOrNull(2)?.let { ContainerChoices.decode(it) ?: return@mapNotNull null }
+        Entry(f[0], f[1], choices).takeIf { EngineEnv.isValidContainerName(it.name) && isImageRef(it.imageRef) }
     }.distinctBy { it.name }
 
     /** A registry reference's characters only, so a restored value can't be anything else. */

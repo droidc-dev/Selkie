@@ -21,5 +21,8 @@ object NotificationIds {
     /** [UpdateCheckJob]'s "Update available". */
     const val IMAGE_UPDATES = 7
 
-    val ALL = listOf(SESSION, ROOT_PROMPT, ADB_PAIRING, MEDIA, USB_PROMPT, OPERATION, IMAGE_UPDATES)
+    /** A backup or a restore that ended while Selkie wasn't on screen. */
+    const val COPIED = 8
+
+    val ALL = listOf(SESSION, ROOT_PROMPT, ADB_PAIRING, MEDIA, USB_PROMPT, OPERATION, IMAGE_UPDATES, COPIED)
 }

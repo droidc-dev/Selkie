@@ -62,6 +62,17 @@ object SessionChoice {
             prefs.getString(chosenKey(container, formFactor.takeIf { byDevice }), null))
     }
 
+    fun byDevice(prefs: SharedPreferences, container: String): Boolean = prefs.getBoolean(byDeviceKey(container), true)
+
+    /** Every session chosen for [container], by device shape or `any`. */
+    fun all(prefs: SharedPreferences, container: String): Map<String, String> = prefs.all.mapNotNull { (k, v) ->
+        if (k.startsWith("session:$container:") && v is String) k.removePrefix("session:$container:") to v else null
+    }.toMap()
+
+    fun writeAll(prefs: SharedPreferences, container: String, sessions: Map<String, String>) {
+        prefs.edit().apply { sessions.forEach { (shape, id) -> putString("session:$container:$shape", id) } }.apply()
+    }
+
     /** Remembers [id] (null: let the device decide) for this shape, or for every device. */
     fun write(prefs: SharedPreferences, container: String, pick: SessionPick, id: String?) {
         val key = chosenKey(container, pick.formFactor.takeIf { pick.byDevice })

@@ -655,7 +655,10 @@ class SessionService : Service() {
                         c.fixOwnership(undo = false).collect { ev -> if (ev is DroidcEvent.Result) r = ev }
                     }
                 }
-                if (r?.ok == true) onSuccess()
+                if (r?.ok == true) {
+                    onSuccess()
+                    if (creating) fillNew(container)
+                }
                 _state.update {
                     it.copy(operation = if (r?.ok == true) Operation.Done(kind, "${kind.label} finished", container, creating)
                     else Operation.Failed(kind, ref, insecure,
@@ -2044,7 +2047,8 @@ class SessionService : Service() {
         prefs.edit().putString(ImageNews.KEY_INSTALLED, ImageNews.encodeInstalled(
             listed.mapNotNull { c -> c.current?.let { d -> d.imageRef?.let { Triple(c.name, it, d.id) } } })).apply()
         UpdateCheckJob.schedule(this, prefs)
-        val installed = listed.mapNotNull { c -> c.current?.imageRef?.let { ContainerMemo.Entry(c.name, it) } }
+        val installed = listed.mapNotNull { c -> c.current?.imageRef?.let {
+            ContainerMemo.Entry(c.name, it, io.github.keplersj.selkie.transfer.ContainerChoices.read(prefs, c.name)) } }
         val before = ContainerMemo.decode(memoPrefs.getString(ContainerMemo.KEY, null))
         val memo = ContainerMemo.remember(before, installed)
         if (memo != before) memoPrefs.edit().putString(ContainerMemo.KEY, ContainerMemo.encode(memo)).apply()
@@ -2058,6 +2062,85 @@ class SessionService : Service() {
         val memo = ContainerMemo.forget(ContainerMemo.decode(memoPrefs.getString(ContainerMemo.KEY, null)), name)
         memoPrefs.edit().putString(ContainerMemo.KEY, ContainerMemo.encode(memo)).apply()
         _state.update { it.copy(missingContainers = it.missingContainers.filter { m -> m.name != name }) }
+    }
+
+    // ---------------- backups ----------------
+
+    private var copyJob: Job? = null
+
+    /** Keeps [r]'s files for the container made next; null forgets them. */
+    fun restoreNext(r: io.github.keplersj.selkie.transfer.PendingRestore?) = _state.update { it.copy(restoreNext = r) }
+
+    /** What comes back for a container that was just made: its sessions, and the files of a backup waiting for it. */
+    private fun fillNew(container: String) {
+        val waiting = _state.value.restoreNext
+        val choices = waiting?.note?.choices
+            ?: ContainerMemo.decode(memoPrefs.getString(ContainerMemo.KEY, null)).firstOrNull { it.name == container }?.choices
+        choices?.let { io.github.keplersj.selkie.transfer.ContainerChoices.apply(prefs, container, it) }
+        if (waiting == null) return
+        restoreNext(null)
+        restore(waiting.copy(note = waiting.note.copy(container = container)))
+    }
+
+    /** Puts a backup's files into its container, which has to be stopped. */
+    fun restore(r: io.github.keplersj.selkie.transfer.PendingRestore) {
+        val total = runCatching { contentResolver.openAssetFileDescriptor(r.uri, "r")?.use { it.length } }.getOrNull()?.takeIf { it > 0 }
+        copy("Restoring ${r.note.container}", total) { count ->
+            contentResolver.openInputStream(r.uri)!!.use { raw ->
+                val input = io.github.keplersj.selkie.transfer.CountingInput(raw, count).buffered()
+                io.github.keplersj.selkie.ui.restoreResult(r.note.container,
+                    io.github.keplersj.selkie.transfer.restoreBackup(this, newEnv(r.note.container).droidcRoot, r.note, input, r.system))
+            }
+        }
+    }
+
+    /**
+     * Copies a backup's files in the foreground, so leaving Selkie doesn't end it. [work] reports the bytes
+     * done, which also stops it once it is cancelled, and says what it came to. One at a time.
+     */
+    fun copy(text: String, total: Long?, work: suspend ((Long) -> Unit) -> String) {
+        if (_state.value.copying != null) return
+        _state.update { it.copy(copying = io.github.keplersj.selkie.transfer.Copying(text, 0, total), copied = null) }
+        // Refused only from the background, where a running operation already keeps the service up.
+        runCatching { startForegroundService(Intent(this, SessionService::class.java)) }
+        updateForeground(force = true)
+        copyJob = scope.launch {
+            var shown = 0L
+            val job = coroutineContext[Job]!!
+            // Stopping goes through the count, so the file is closed and the screen told whatever happens.
+            withContext(kotlinx.coroutines.NonCancellable) {
+                val said = withContext(Dispatchers.IO) { runCatching {
+                    work { n ->
+                        if (!job.isActive) throw kotlinx.coroutines.CancellationException("stopped")
+                        if (n - shown >= COPY_STEP) {
+                            shown = n
+                            _state.update { it.copy(copying = it.copying?.copy(done = n)) }
+                            scope.launch { updateForeground() }
+                        }
+                    }
+                }.getOrElse {
+                    if (it is kotlinx.coroutines.CancellationException) "Stopped before it was done."
+                    else "$text didn't finish: ${it.message ?: it.javaClass.simpleName}"
+                } }
+                _state.update { it.copy(copying = null, copied = said) }
+                updateForeground(force = true)
+                if (!MainActivity.onScreen) tellCopied(text, said)
+            }
+        }
+    }
+
+    fun cancelCopy() { copyJob?.cancel() }
+
+    fun dismissCopied() = _state.update { it.copy(copied = null) }
+
+    private fun tellCopied(title: String, said: String) {
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val n = NotificationCompat.Builder(this, CHANNEL).setSmallIcon(io.github.keplersj.selkie.R.drawable.ic_tile)
+            .setContentTitle(title).setContentText(said).setStyle(NotificationCompat.BigTextStyle().bigText(said))
+            .setAutoCancel(true).setContentIntent(open).build()
+        getSystemService(android.app.NotificationManager::class.java).notify(NotificationIds.COPIED, n)
     }
 
     // ---------------- trust ----------------
@@ -2734,6 +2817,7 @@ class SessionService : Service() {
 
     private fun stopEverything() {
         opJob?.cancel()
+        copyJob?.cancel()
         stopDesktop()
         terminals.keys.toList().forEach { stopRoot(it) }
         terminals.values.forEach { it.session.finishIfRunning() }
@@ -2750,7 +2834,8 @@ class SessionService : Service() {
         recordRunning()
         val op = _state.value.operation
         if (op !is Operation.Running) operationNotifications?.update(op)
-        val active = op is Operation.Running || runningSessions() > 0 || desktopActive()
+        val copying = _state.value.copying
+        val active = op is Operation.Running || copying != null || runningSessions() > 0 || desktopActive()
         if (!active) {
             stopCpuGroupMonitor()
             if (foreground) { foreground = false; stopForeground(STOP_FOREGROUND_REMOVE) }
@@ -2806,7 +2891,7 @@ class SessionService : Service() {
         val stop = PendingIntent.getService(this, 1,
             Intent(this, SessionService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
         val b = NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setSmallIcon(io.github.keplersj.selkie.R.drawable.ic_tile)
             .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open)
             .addAction(0, "Stop", stop)
         val text = if (op is Operation.Running && (Build.VERSION.SDK_INT < 36 ||
@@ -2816,6 +2901,11 @@ class SessionService : Service() {
             if (total != null && total > 0) b.setProgress(100, (op.current * 100 / total).toInt().coerceIn(0, 100), false)
             else b.setProgress(0, 0, true)
             op.message ?: op.phase
+        } else if (_state.value.copying != null) {
+            val c = _state.value.copying!!
+            b.setContentTitle(c.text)
+            b.setProgress(100, c.percent ?: 0, c.percent == null)
+            io.github.keplersj.selkie.ui.copyingText(c)
         } else {
             val n = runningSessions()
             b.setContentTitle("Selkie")
@@ -2844,6 +2934,8 @@ class SessionService : Service() {
         /** What a Linux app's file dialog is told while its container isn't connected. */
         private const val NOT_CONNECTED = "Selkie isn't connected to Android. Turn that on in Selkie's settings."
         private const val CPU_GROUP_REFRESH_MS = 5_000L
+        /** Bytes between two updates of a backup's progress. */
+        private const val COPY_STEP = 8L * 1024 * 1024
         const val ACTION_STOP = "io.github.keplersj.selkie.STOP"
         const val ACTION_BOOT = "io.github.keplersj.selkie.BOOT"
         /** A Linux timer's alarm rang ([io.github.keplersj.selkie.platform.TimerAlarms]). */

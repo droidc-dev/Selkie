@@ -114,7 +114,7 @@ internal class OperationNotifications(private val context: Context) {
             else -> throw IllegalArgumentException("Operation has not finished")
         }
         return Notification.Builder(context, CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setSmallIcon(io.github.keplersj.selkie.R.drawable.ic_tile)
             .setContentTitle(title).setContentText(text).setContentIntent(open())
             .setAutoCancel(true).setTimeoutAfter(10 * 60 * 1000L).build()
     }

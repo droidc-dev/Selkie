@@ -72,6 +72,11 @@ private fun PreviewFrame(content: @Composable () -> Unit) {
 }
 
 object Fixtures {
+    /** Two containers on one image, and a version one of them could go back to. */
+    val keptVersions get() = listOf(
+        io.github.keplersj.selkie.storage.KeptVersion("default", true, bluefin, 2_147_483_648),
+        io.github.keplersj.selkie.storage.KeptVersion("work", true, bluefin, 2_147_483_648),
+        io.github.keplersj.selkie.storage.KeptVersion("default", false, bluefin.copy(id = "d1", manifestDigest = "sha256:00"), 2_147_483_648))
     val bluefin = Deployment(
         id = "d2",
         imageRef = Images.BLUEFIN,
@@ -437,12 +442,12 @@ fun ProgressCancelledPreview() = Progress(Fixtures.cancelled)
 
 @PhonePreviews
 @Composable
-fun PhantomRestrictedPreview() = PreviewFrame { PhantomScreen(stillRestricted = true, onRecheck = noop, onContinueAnyway = noop) }
+fun PhantomRestrictedPreview() = PreviewFrame { PhantomScreen(stillRestricted = true, onRecheck = noop, onContinueAnyway = noop, developer = true, manufacturer = "Google") }
 
 @PhonePreviews
 @Composable
 fun PhantomUnverifiedPreview() = PreviewFrame {
-    PhantomScreen(stillRestricted = true, unverified = true, onRecheck = noop, onContinueAnyway = noop)
+    PhantomScreen(stillRestricted = true, unverified = true, onRecheck = noop, onContinueAnyway = noop, developer = false, manufacturer = "samsung")
 }
 
 // --- About ---
@@ -650,7 +655,7 @@ fun SpacePreview() = PreviewFrame {
                 io.github.keplersj.selkie.storage.ContainerUse("work", yourFiles = 1_503_238_553, system = 5_046_586_572, versions = 1)),
             downloads = 1_288_490_188, linked = 912_680_550),
         freeBytes = 103_079_215_104, cleaning = false, cleanError = null,
-        onCleanUp = noop, onOpenContainer = {}, onBack = noop)
+        onCleanUp = noop, onOpenContainer = {}, onBack = noop, kept = Fixtures.keptVersions)
 }
 
 @PhonePreviews
@@ -800,7 +805,22 @@ fun TransferPreview() = PreviewFrame {
         onCreateAgain = {}, onForget = {}, onBack = noop,
         backups = listOf(BackupRow("default", "Your files: 6.2 GB", enabled = true),
             BackupRow("work", "Your files: 840 MB", enabled = true),
-            BackupRow("dev", "Running. Stop it first, so the files don't change while they are copied.", enabled = false)))
+            BackupRow("dev", "Your files: 1.1 GB · running", enabled = false)))
+}
+
+@PhonePreviews @TabletPreview
+@Composable
+fun ExportPreview() = PreviewFrame {
+    ExportContent("default", files = 6_657_199_308, free = 103_079_215_104, running = true, system = false,
+        onSystem = {}, onSave = {}, onBack = noop)
+}
+
+@PhonePreviews
+@Composable
+fun ExportCopyingPreview() = PreviewFrame {
+    ExportContent("default", files = 6_657_199_308, free = 103_079_215_104, running = false, system = true,
+        onSystem = {}, onSave = {}, onBack = noop,
+        copying = io.github.keplersj.selkie.transfer.Copying("Backing up default", 2_147_483_648, 6_657_199_308))
 }
 
 @PhonePreviews @TabletPreview

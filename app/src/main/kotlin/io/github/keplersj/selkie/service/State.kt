@@ -83,6 +83,11 @@ sealed interface DesktopState {
 data class ServiceState(
     /** Containers a backup brought the names of that aren't on this phone; see [ContainerMemo]. */
     val missingContainers: List<ContainerMemo.Entry> = emptyList(),
+    /** The backup or restore that is going on, and what the last one came to. */
+    val copying: io.github.keplersj.selkie.transfer.Copying? = null,
+    val copied: String? = null,
+    /** The backup whose files go into the container made next. */
+    val restoreNext: io.github.keplersj.selkie.transfer.PendingRestore? = null,
     /** Whether the engine can download an image ahead of use. False until it was asked. */
     val canPull: Boolean = false,
     /** The images downloaded ahead of use. */

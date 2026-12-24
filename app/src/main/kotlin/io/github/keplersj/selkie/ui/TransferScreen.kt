@@ -3,15 +3,17 @@ package io.github.keplersj.selkie.ui
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import io.github.keplersj.selkie.engine.rootModeEnabled
-import io.github.keplersj.selkie.files.HomeFiles
+import io.github.keplersj.selkie.transfer.saveBackup
 import io.github.keplersj.selkie.transfer.ContainerBackup
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
@@ -57,33 +59,6 @@ data class BackupRow(val name: String, val note: String, val enabled: Boolean)
 internal fun backupBlocked(running: Boolean): String? =
     if (running) "Running. Stop it first, so the files don't change while they are copied." else null
 
-/**
- * Saves [name]'s backup to [out]. A root-mode container's files belong to its own users, so root makes
- * that one, with the container's own tar ([RootBackup]).
- */
-internal suspend fun saveBackup(service: SessionService, root: java.io.File, name: String, note: ContainerBackup.Note,
-                                out: java.io.OutputStream, system: Boolean): ContainerBackup.Saved =
-    if (rootModeEnabled(service, name)) {
-        service.rootOneOff(name, io.github.keplersj.selkie.transfer.RootBackup.saveCommand(system)) { p ->
-            io.github.keplersj.selkie.transfer.RootBackup.save(note.copy(system = system), p, out)
-        }
-    } else ContainerBackup.save(HomeFiles.homeDir(root, name), note, out, system = if (system) HomeFiles.varDir(root, name) else null)
-
-/**
- * Restores the backup in [input] into [note]'s container, with `/var` when [system] asks and the backup
- * has it. In root mode the container's own tar unpacks it inside the container; system changes are
- * only restored there from a backup that kept the files' owners.
- */
-internal suspend fun restoreBackup(service: SessionService, root: java.io.File, note: ContainerBackup.Note,
-                                   input: java.io.InputStream, system: Boolean): ContainerBackup.Restored =
-    if (rootModeEnabled(service, note.container)) {
-        val sys = system && note.system && note.owners
-        service.rootOneOff(note.container, io.github.keplersj.selkie.transfer.RootBackup.restoreCommand(note.owners, sys)) { p ->
-            io.github.keplersj.selkie.transfer.RootBackup.restore(input, p, leftOut = if (note.system && !sys) 1 else 0)
-        }
-    } else ContainerBackup.restore(input, HomeFiles.homeDir(root, note.container),
-        system = if (system && note.system) HomeFiles.varDir(root, note.container) else null)
-
 /** `Saved work's files`, with what was left out. */
 internal fun backupResult(container: String, saved: ContainerBackup.Saved): String =
     (if (saved.files < 0) "Saved $container's files, as root" else "Saved ${saved.files} files from $container") + if (saved.skipped > 0) ". ${saved.skipped} couldn't be read and were left out." else ""
@@ -128,7 +103,7 @@ internal data class BackupAsk(val title: String, val body: String, val canRestor
 internal fun backupArrived(container: String, image: String, here: Boolean, blocked: String?): BackupAsk = when {
     !here -> BackupAsk("$container isn't on this device",
         "This is a Selkie backup of $container, made from $image. Create $container in Selkie first, then share the " +
-            "backup again or use Restore from a backup file. You can also keep it as a file in a container.", false)
+            "backup again. Restore from a backup file, in Selkie, does both at once. You can also keep it as a file in a container.", false)
     blocked != null -> BackupAsk("Can't restore into $container now", blocked, false)
     else -> BackupAsk("Restore $container's files?",
         "This is a Selkie backup of $container. Its files replace files with the same name in $container's home folder; " +
@@ -154,9 +129,10 @@ fun TransferContent(
     onForget: (ContainerMemo.Entry) -> Unit,
     onBack: () -> Unit,
     backups: List<BackupRow> = emptyList(),
-    /** What is being copied now, such as `Saving work…`, or null. */
-    busy: String? = null,
+    /** The backup or restore that is going on, or null. */
+    copying: io.github.keplersj.selkie.transfer.Copying? = null,
     result: String? = null,
+    onCancel: () -> Unit = {},
     onBackup: (String) -> Unit = {},
     onRestore: () -> Unit = {},
     /** Saves a backup of every container that can be backed up now, into a folder the person picks. */
@@ -178,38 +154,39 @@ fun TransferContent(
             if (missing.isNotEmpty()) {
                 SectionTitle("Not on this phone yet", Modifier.padding(top = 8.dp))
                 Group {
-                    for (m in missing) GroupItem(m.name, supporting = imageTitle(m.imageRef),
-                        leading = { ContainerMark(m.name, size = 40.dp) },
-                        trailing = {
-                            TextButton(onClick = { onForget(m) }) { Text("Forget") }
-                            TextButton(onClick = { onCreateAgain(m) }) { Text("Create again") }
-                        })
+                    for (m in missing) {
+                        GroupItem(m.name, supporting = imageTitle(m.imageRef),
+                            leading = { ContainerMark(m.name, size = 40.dp) },
+                            trailing = { androidx.compose.material3.IconButton(onClick = { onForget(m) }) {
+                                Icon(SelkieIcons.Close, contentDescription = "Forget ${m.name}") } })
+                        GroupItem("Restore from a backup file", leading = { Icon(SelkieIcons.Rollback, contentDescription = null) },
+                            onClick = onRestore.takeIf { copying == null })
+                        GroupItem("Create ${m.name} again", leading = { Icon(SelkieIcons.Plus, contentDescription = null) },
+                            onClick = { onCreateAgain(m) })
+                    }
                 }
-                MutedText("Create again downloads the same image, checks its signature, and starts with an empty home folder.",
+                MutedText("Restore reads a backup file. Create again downloads the same image, checks its signature, and starts with an " +
+                    "empty home folder.",
                     Modifier.padding(horizontal = 4.dp))
             }
 
             SectionTitle("Keep a container's files yourself", Modifier.padding(top = 8.dp))
-            if (busy != null) Row(Modifier.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
-                Text(busy)
-            }
-            if (result != null && busy == null) SelkieCard(Modifier.fillMaxWidth()) { Text(result) }
+            CopyStatus(copying, result, onCancel)
             Group {
                 for (b in backups) GroupItem(b.name, supporting = b.note,
                     leading = { ContainerMark(b.name, size = 40.dp) },
-                    trailing = { TextButton(onClick = { onBackup(b.name) }, enabled = b.enabled && busy == null) { Text("Save a backup") } })
+                    trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
+                    onClick = { onBackup(b.name) }, onClickLabel = "Move or back up ${b.name}")
                 if (backups.count { it.enabled } > 1) GroupItem(backupAllTitle(backups),
                     supporting = backupAllNote(backups),
                     leading = { Icon(SelkieIcons.Download, contentDescription = null) },
                     trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
-                    onClick = if (busy == null) onBackupAll else null)
+                    onClick = if (copying == null) onBackupAll else null)
                 GroupItem("Restore from a backup file",
-                    supporting = "Puts a backup's files into its container. Files with the same name are replaced.",
+                    supporting = "Puts a backup's files into its container, making it first if it isn't here",
                     leading = { Icon(SelkieIcons.Rollback, contentDescription = null) },
                     trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
-                    onClick = if (busy == null) onRestore else null)
+                    onClick = if (copying == null) onRestore else null)
             }
             if (backups.isNotEmpty()) SelkieCard(Modifier.fillMaxWidth(), tone = CardTone.Low) {
                 Text("Before Selkie is replaced", style = MaterialTheme.typography.titleMedium)
@@ -219,7 +196,7 @@ fun TransferContent(
                 GroupItem("Include system changes",
                     supporting = "Also saves /var: what was installed or changed outside the home folder. Bigger, and " +
                         "only safe to restore into the same image.",
-                    trailing = { androidx.compose.material3.Switch(checked = system, onCheckedChange = onSystem, enabled = busy == null) })
+                    trailing = { androidx.compose.material3.Switch(checked = system, onCheckedChange = onSystem, enabled = copying == null) })
             }
             MutedText("A backup is one file you keep outside Selkie: the container's home folder, and its name and image. " +
                 "Not the image, which is downloaded and checked again" +
@@ -228,7 +205,7 @@ fun TransferContent(
 
             SectionTitle("Comes with Android's backup", Modifier.padding(top = 8.dp))
             Group {
-                GroupItem("The list of containers", supporting = "Each one's name and the image it was made from",
+                GroupItem("The list of containers", supporting = "Names, images, and the session chosen for each kind of device",
                     leading = { Icon(SelkieIcons.Check, contentDescription = null) })
             }
 
@@ -243,11 +220,6 @@ fun TransferContent(
         }
     }
 }
-
-internal const val SEND_NOTE = "A folder can be internal storage, an SD card, a USB drive or a cloud folder. " +
-    "Another device goes through Android's share sheet, such as Quick Share to a device nearby: Selkie first makes " +
-    "the backup in its own space, so it needs that much room free, and removes it the next time you send one. " +
-    "On the other device, choosing Selkie offers to restore it."
 
 /** A backup written into Selkie's cache to be handed to Android's share sheet. */
 internal object BackupShare {
@@ -271,172 +243,300 @@ internal object BackupShare {
     }
 }
 
+/** `1.2 GB of about 6.2 GB` */
+internal fun copyingText(c: io.github.keplersj.selkie.transfer.Copying): String =
+    formatBytes(c.done) + (c.total?.let { " of about ${formatBytes(it)}" } ?: " so far")
+
+/** What a backup will take, against what is free here. [files] is the home folder and /var together. */
+internal fun needsText(files: Long?, system: Boolean, free: Long): String = when {
+    files == null -> "Its size isn't known until it is made. ${formatBytes(free)} free on this device"
+    system -> "Needs about ${formatBytes(files)}. ${formatBytes(free)} free on this device"
+    else -> "Needs up to ${formatBytes(files)}. ${formatBytes(free)} free on this device"
+}
+
+/** Who had signed the image a backup was made from, in the restore question. */
+internal fun signedThen(note: ContainerBackup.Note): String? =
+    signer(note.signer)?.let { "Its image was signed by $it when the backup was made. Selkie checks it again when it downloads." }
+
+/** Above New container while a backup waits for the container to exist. */
 @Composable
-fun TransferScreen(service: SessionService, onCreateAgain: (ContainerMemo.Entry) -> Unit, onBack: () -> Unit) {
+fun RestoreNextNote(r: io.github.keplersj.selkie.transfer.PendingRestore, onForget: () -> Unit) {
+    SelkieCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), tone = CardTone.Low) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("The backup of ${r.note.container} goes into this container once its image is installed.", Modifier.weight(1f))
+            TextButton(onClick = onForget) { Text("Leave it out") }
+        }
+    }
+}
+
+/** A backup or restore that is going on, or what the last one came to. */
+@Composable
+private fun CopyStatus(copying: io.github.keplersj.selkie.transfer.Copying?, result: String?, onCancel: () -> Unit) {
+    if (copying != null) SelkieCard(Modifier.fillMaxWidth()) {
+        Text(copying.text, style = MaterialTheme.typography.titleMedium)
+        MutedText(copyingText(copying))
+        val m = Modifier.fillMaxWidth().padding(top = 12.dp)
+        val p = copying.percent
+        if (p != null) androidx.compose.material3.LinearProgressIndicator(progress = { p / 100f }, modifier = m)
+        else androidx.compose.material3.LinearProgressIndicator(modifier = m)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { TextButton(onClick = onCancel) { Text("Cancel") } }
+    } else if (result != null) SelkieCard(Modifier.fillMaxWidth()) { Text(result) }
+}
+
+/** Where a backup goes. */
+enum class BackupTo { Folder, Device }
+
+/** One container's backup: what goes in it, where to, and what it needs (canvas: Phone-Export). */
+@Composable
+fun ExportContent(
+    name: String,
+    /** The size of its home folder and /var; null while measured or in root mode. */
+    files: Long?,
+    free: Long,
+    running: Boolean,
+    system: Boolean,
+    onSystem: (Boolean) -> Unit,
+    onSave: (BackupTo) -> Unit,
+    onBack: () -> Unit,
+    copying: io.github.keplersj.selkie.transfer.Copying? = null,
+    result: String? = null,
+    onCancel: () -> Unit = {},
+) {
+    var to by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(BackupTo.Folder) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Column(Modifier.widthIn(max = 840.dp).fillMaxWidth().align(Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Move or back up $name", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                TextButton(onClick = onBack) { Text("Done") }
+            }
+            MutedText("A backup is one file you keep outside Selkie. Use it to move $name to another device, or to keep it " +
+                "when Selkie itself has to be reinstalled.", Modifier.padding(horizontal = 4.dp))
+            CopyStatus(copying, result, onCancel)
+
+            SectionTitle("What goes in the file", Modifier.padding(top = 8.dp))
+            Group {
+                GroupItem("Your files", supporting = "The home folder, with your apps' settings",
+                    leading = { Icon(SelkieIcons.Check, contentDescription = null) })
+                GroupItem("System changes",
+                    supporting = "Also /var: what was installed or changed outside the home folder. Only safe to restore into the same image",
+                    leading = { Icon(SelkieIcons.Storage, contentDescription = null) },
+                    trailing = { androidx.compose.material3.Switch(checked = system, onCheckedChange = onSystem, enabled = copying == null,
+                        modifier = Modifier.semantics { contentDescription = "Include system changes" }) })
+                GroupItem("The image's name and who signed it",
+                    supporting = "Not the image itself. It is downloaded again and checked on restore",
+                    leading = { Icon(SelkieIcons.Shield, contentDescription = null) })
+                GroupItem("The session chosen for each kind of device",
+                    supporting = "Android access and root answers aren't included. The new device asks again",
+                    leading = { Icon(SelkieIcons.Desktop, contentDescription = null) })
+            }
+
+            SectionTitle("Save to", Modifier.padding(top = 8.dp))
+            Group {
+                @Composable
+                fun Choice(value: BackupTo, title: String, body: String) = GroupItem(title, supporting = body,
+                    modifier = Modifier.semantics { selected = to == value; role = androidx.compose.ui.semantics.Role.RadioButton },
+                    leading = { androidx.compose.material3.RadioButton(selected = to == value, onClick = null) },
+                    onClick = { to = value })
+                Choice(BackupTo.Folder, "A folder you choose", "Android's file picker: internal storage, an SD card, a USB drive or a cloud folder")
+                Choice(BackupTo.Device, "Another device", "Android's share sheet, such as Quick Share. Choosing Selkie there offers to restore it")
+            }
+            val full = to == BackupTo.Device && files != null && files > free
+            MutedText(needsText(files, system, free) + if (to == BackupTo.Device)
+                ". Selkie makes the file in its own space first, and removes it the next time you send one." else ".",
+                Modifier.padding(horizontal = 4.dp))
+            if (full) Text("There isn't enough room here to make the file first. Save it to a folder elsewhere.",
+                Modifier.padding(horizontal = 4.dp), color = MaterialTheme.colorScheme.error)
+            if (running) MutedText("$name is stopped while the backup is made, so its files don't change under it. Selkie asks first.",
+                Modifier.padding(horizontal = 4.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                androidx.compose.material3.Button(onClick = { onSave(to) }, enabled = copying == null && !full) { Text("Save a backup") }
+            }
+        }
+    }
+}
+
+/** [only] shows one container's backup, and Done leaves; without it the list, from which each one's opens. */
+@Composable
+fun TransferScreen(service: SessionService, onCreateAgain: (ContainerMemo.Entry) -> Unit, onBack: () -> Unit, only: String? = null) {
     val ctx = LocalContext.current
     val state by service.state.collectAsState()
-    val scope = rememberCoroutineScope()
     val root = remember { engineEnvFrom(ctx, dns = emptyList()).droidcRoot }
-    var busy by remember { mutableStateOf<String?>(null) }
-    var result by remember { mutableStateOf<String?>(null) }
-    var saving by remember { mutableStateOf<String?>(null) }
-    /** The container whose backup is waiting for "where to". */
-    var saveTo by remember { mutableStateOf<String?>(null) }
-    var system by remember { mutableStateOf(false) }
+    var one by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(only) }
+    /** What this screen has to say that isn't about a copy, such as a file that isn't a backup. */
+    var said by remember { mutableStateOf<String?>(null) }
+    var saving by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    /** Asked to stop the container before its backup goes there. */
+    var stopFor by remember { mutableStateOf<BackupTo?>(null) }
+    var stopping by remember { mutableStateOf<BackupTo?>(null) }
+    var system by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     /** Asked for at restore, for a backup that holds the system's changes. Off each time. */
     var restoreSystem by remember { mutableStateOf(false) }
     /** A backup that was chosen and read, waiting for the person's answer. */
     var chosen by remember { mutableStateOf<Pair<Uri, ContainerBackup.Note>?>(null) }
-    val use by produceState<List<ContainerUse>?>(null, busy) {
+    val scope = rememberCoroutineScope()
+    val copying = state.copying
+    val use by produceState<List<ContainerUse>?>(null, copying == null) {
         value = withContext(Dispatchers.IO) { StorageUsage.measure(root, null).containers }
     }
+    val free by produceState(0L, copying == null) {
+        value = withContext(Dispatchers.IO) { runCatching { android.os.StatFs(ctx.filesDir.path).availableBytes }.getOrDefault(0L) }
+    }
     val installed = summaries(state)
-    fun blocked(name: String): String? = backupBlocked(
-        running = installed.firstOrNull { it.name == name }?.running == true || state.desktopContainer == name)
+    fun running(name: String) = installed.firstOrNull { it.name == name }?.running == true || state.desktopContainer == name
+    fun blocked(name: String): String? = backupBlocked(running(name))
+    fun noteOf(name: String) = ContainerBackup.Note(container = name,
+        image = installed.firstOrNull { it.name == name }?.imageRef.orEmpty(), created = java.time.Instant.now().toString(),
+        signer = state.trustMembers.firstOrNull { it.name == name && it.trusted == true }?.signer,
+        choices = io.github.keplersj.selkie.transfer.ContainerChoices.read(
+            ctx.getSharedPreferences(SessionService.PREFS, android.content.Context.MODE_PRIVATE), name))
+    fun sizeOf(name: String) = use?.firstOrNull { it.name == name }?.yourFiles?.takeIf { !rootModeEnabled(ctx, name) }
+    /** Runs [write] on the file at [uri], and removes a file that wasn't finished: it would look like a backup. */
+    suspend fun intoDocument(uri: Uri, write: suspend (java.io.OutputStream) -> ContainerBackup.Saved): ContainerBackup.Saved =
+        try { ctx.contentResolver.openOutputStream(uri, "wt")!!.use { raw -> raw.buffered().let { out -> write(out).also { out.flush() } } } }
+        catch (e: Throwable) {
+            runCatching { android.provider.DocumentsContract.deleteDocument(ctx.contentResolver, uri) }
+            throw e
+        }
 
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/x-tar")) { uri ->
         val name = saving
         saving = null
         if (uri == null || name == null) return@rememberLauncherForActivityResult
-        val image = installed.firstOrNull { it.name == name }?.imageRef.orEmpty()
-        busy = "Saving $name…"
-        scope.launch {
-            result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val note = ContainerBackup.Note(container = name, image = image, created = java.time.Instant.now().toString())
-                    ctx.contentResolver.openOutputStream(uri, "wt")!!.buffered().use { out ->
-                        backupResult(name, saveBackup(service, root, name, note, out, system))
-                    }
-                }.getOrElse { "Couldn't save the backup: ${it.message ?: it.javaClass.simpleName}" }
-            }
-            busy = null
+        val note = noteOf(name)
+        val also = system
+        service.copy("Backing up $name", sizeOf(name)) { count ->
+            backupResult(name, intoDocument(uri) { out ->
+                saveBackup(service, root, name, note, io.github.keplersj.selkie.transfer.CountingOutput(out, count), also) })
         }
     }
     val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
         if (tree == null) return@rememberLauncherForActivityResult
         val names = installed.map { it.name }.filter { blocked(it) == null }
-        val images = installed.associate { it.name to it.imageRef.orEmpty() }
-        scope.launch {
+        val notes = names.associateWith(::noteOf)
+        val also = system
+        service.copy("Backing up ${names.size} containers", names.map(::sizeOf).takeIf { null !in it }?.sumOf { it!! }) { count ->
             val done = LinkedHashMap<String, ContainerBackup.Saved>()
             val failed = ArrayList<String>()
             val dir = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, android.provider.DocumentsContract.getTreeDocumentId(tree))
+            var before = 0L
             for (name in names) {
-                busy = "Saving $name…"
-                val saved = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val file = android.provider.DocumentsContract.createDocument(ctx.contentResolver, dir, "application/x-tar",
-                            ContainerBackup.fileName(name))!!
-                        val note = ContainerBackup.Note(container = name, image = images[name].orEmpty(), created = java.time.Instant.now().toString())
-                        ctx.contentResolver.openOutputStream(file, "wt")!!.buffered().use { out ->
-                            saveBackup(service, root, name, note, out, system)
-                        }
-                    }.getOrNull()
-                }
-                if (saved == null) failed.add(name) else done[name] = saved
+                var here = 0L
+                try {
+                    val file = android.provider.DocumentsContract.createDocument(ctx.contentResolver, dir, "application/x-tar",
+                        ContainerBackup.fileName(name))!!
+                    done[name] = intoDocument(file) { out ->
+                        saveBackup(service, root, name, notes.getValue(name),
+                            io.github.keplersj.selkie.transfer.CountingOutput(out) { here = it; count(before + it) }, also)
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (_: Exception) { failed.add(name) }
+                before += here
             }
-            result = backupAllResult(done, failed)
-            busy = null
+            backupAllResult(done, failed)
         }
     }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             val note = withContext(Dispatchers.IO) {
+                // Kept past this screen: the container it belongs to may have to be made first.
+                runCatching { ctx.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
                 runCatching { ctx.contentResolver.openInputStream(uri)?.buffered()?.use(ContainerBackup::readNote) }.getOrNull()
             }
             restoreSystem = false
-            if (note == null) result = "That file isn't a Selkie backup." else chosen = uri to note
+            if (note == null) said = "That file isn't a Selkie backup." else chosen = uri to note
+        }
+    }
+    fun send(name: String) {
+        val note = noteOf(name)
+        val also = system
+        service.copy("Backing up $name", sizeOf(name)) { count ->
+            val f = java.io.File(BackupShare.freshDir(ctx.cacheDir), ContainerBackup.fileName(name))
+            try {
+                f.outputStream().buffered().use { out ->
+                    saveBackup(service, root, name, note, io.github.keplersj.selkie.transfer.CountingOutput(out, count), also) }
+            } catch (e: Throwable) { BackupShare.freshDir(ctx.cacheDir); throw e }
+            withContext(Dispatchers.Main) {
+                runCatching { ctx.startActivity(BackupShare.intent(ctx, f)) }.fold(
+                    onSuccess = { "$name's backup is ready to send. On the other device, choose Selkie to restore it, or save the " +
+                        "file and use Restore from a backup file." },
+                    onFailure = { "No app on this device can send the backup." })
+            }
+        }
+    }
+    fun go(name: String, to: BackupTo) {
+        service.dismissCopied()
+        when (to) {
+            BackupTo.Folder -> { saving = name; save.launch(ContainerBackup.fileName(name)) }
+            BackupTo.Device -> send(name)
         }
     }
 
-    TransferContent(state.missingContainers, use, onCreateAgain = onCreateAgain,
+    val shown = one?.takeIf { n -> installed.any { it.name == n } }
+    if (shown != null) {
+        val back = { if (only != null) onBack() else { one = null; service.dismissCopied() } }
+        androidx.activity.compose.BackHandler(onBack = back)
+        ExportContent(shown, sizeOf(shown), free, running(shown), system, { system = it },
+            onSave = { to -> if (running(shown)) stopFor = to else go(shown, to) },
+            onBack = back, copying = copying, result = state.copied, onCancel = { service.cancelCopy() })
+        stopFor?.let { to ->
+            AlertDialog(onDismissRequest = { stopFor = null },
+                title = { Text("Stop $shown to back it up?") },
+                text = { Text("Its terminals and desktop close, and anything not saved in them is lost. Its files could change " +
+                    "while they are copied otherwise.") },
+                confirmButton = { TextButton(onClick = { stopFor = null; stopping = to; service.stopContainer(shown) }) { Text("Stop and back up") } },
+                dismissButton = { TextButton(onClick = { stopFor = null }) { Text("Cancel") } })
+        }
+        val stopped = !running(shown)
+        androidx.compose.runtime.LaunchedEffect(stopping, stopped) {
+            val to = stopping
+            if (to != null && stopped) { stopping = null; go(shown, to) }
+        }
+    } else TransferContent(state.missingContainers, use, onCreateAgain = onCreateAgain,
         onForget = { service.forgetRemembered(it.name) }, onBack = onBack,
         backups = installed.map { c ->
-            val why = blocked(c.name)
-            BackupRow(c.name, why ?: use?.firstOrNull { it.name == c.name }?.let { "Your files: ${formatBytes(it.yourFiles)}" } ?: "Measuring…",
-                enabled = why == null)
+            BackupRow(c.name, listOfNotNull(sizeOf(c.name)?.let { "Your files: ${formatBytes(it)}" } ?: if (use == null) "Measuring…" else null,
+                if (running(c.name)) "running" else null).joinToString(" · ").replaceFirstChar { it.uppercase() }.ifEmpty { "Backed up as root" },
+                enabled = blocked(c.name) == null)
         },
-        busy = busy, result = result,
-        onBackup = { name -> result = null; saveTo = name },
-        onRestore = { result = null; open.launch(arrayOf("*/*")) },
-        onBackupAll = { result = null; folder.launch(null) },
+        copying = copying, result = said ?: state.copied, onCancel = { service.cancelCopy() },
+        onBackup = { name -> said = null; service.dismissCopied(); one = name },
+        onRestore = { said = null; service.dismissCopied(); open.launch(arrayOf("*/*")) },
+        onBackupAll = { said = null; service.dismissCopied(); folder.launch(null) },
         system = system, onSystem = { system = it })
-
-    saveTo?.let { name ->
-        AlertDialog(
-            onDismissRequest = { saveTo = null },
-            title = { Text("Save $name's backup to") },
-            text = { Text(SEND_NOTE) },
-            confirmButton = { TextButton(onClick = { saveTo = null; saving = name; save.launch(ContainerBackup.fileName(name)) }) {
-                Text("A folder you choose") } },
-            dismissButton = { TextButton(onClick = {
-                saveTo = null
-                val image = installed.firstOrNull { it.name == name }?.imageRef.orEmpty()
-                busy = "Saving $name…"
-                scope.launch {
-                    val file = withContext(Dispatchers.IO) {
-                        runCatching {
-                            val dir = BackupShare.freshDir(ctx.cacheDir)
-                            val f = java.io.File(dir, ContainerBackup.fileName(name))
-                            val note = ContainerBackup.Note(container = name, image = image, created = java.time.Instant.now().toString())
-                            f.outputStream().buffered().use { out ->
-                                saveBackup(service, root, name, note, out, system)
-                            }
-                            f
-                        }.onFailure { BackupShare.freshDir(ctx.cacheDir) }
-                    }
-                    busy = null
-                    file.fold(
-                        onSuccess = { f ->
-                            result = "$name's backup is ready to send. On the other device, choose Selkie to restore it, or save the file and use Restore from a backup file."
-                            runCatching { ctx.startActivity(BackupShare.intent(ctx, f)) }
-                                .onFailure { result = "No app on this phone can send the backup." }
-                        },
-                        onFailure = { result = "Couldn't make the backup: ${it.message ?: it.javaClass.simpleName}" })
-                }
-            }) { Text("Another device") } },
-        )
-    }
 
     chosen?.let { (uri, note) ->
         val here = installed.any { it.name == note.container }
         val why = if (here) blocked(note.container) else null
         AlertDialog(
             onDismissRequest = { chosen = null },
-            title = { Text(if (here) "Restore ${note.container}'s files?" else "${note.container} isn't on this phone") },
+            title = { Text(if (here) "Restore ${note.container}'s files?" else "Make ${note.container} again?") },
             text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(when {
-                    !here -> "This backup is of ${note.container}, made from ${imageTitle(note.image)}. Create ${note.container} " +
-                        "first, then restore the backup into it."
+                    !here -> "${note.container} isn't on this device. Selkie makes it from ${imageTitle(note.image)}, downloading the " +
+                        "image and checking its signature like any new container, and then puts the backup's files in."
                     why != null -> why
                     else -> "Files in the backup replace files with the same name in ${note.container}'s home folder. " +
                         "Files that are only in the container stay."
                 })
-                if (here && why == null && note.system) Row(verticalAlignment = Alignment.CenterVertically) {
+                if (!here) signedThen(note)?.let { MutedText(it) }
+                if (why == null && note.system) Row(verticalAlignment = Alignment.CenterVertically) {
                     androidx.compose.material3.Checkbox(checked = restoreSystem, onCheckedChange = { restoreSystem = it })
-                    Text(systemRestoreWarning(note.image, installed.firstOrNull { it.name == note.container }?.imageRef))
+                    Text(if (here) systemRestoreWarning(note.image, installed.firstOrNull { it.name == note.container }?.imageRef)
+                        else "Also restore system changes (/var). Only safe while you keep the same image.")
                 }
             } },
             confirmButton = {
+                val pending = io.github.keplersj.selkie.transfer.PendingRestore(uri, note, restoreSystem)
                 when {
-                    !here -> TextButton(onClick = { chosen = null; onCreateAgain(ContainerMemo.Entry(note.container, note.image)) }) {
-                        Text("Create ${note.container}")
-                    }
-                    why != null -> TextButton(onClick = { chosen = null }) { Text("OK") }
-                    else -> TextButton(onClick = {
+                    !here -> TextButton(onClick = {
                         chosen = null
-                        busy = "Restoring ${note.container}…"
-                        scope.launch {
-                            result = withContext(Dispatchers.IO) {
-                                runCatching {
-                                    ctx.contentResolver.openInputStream(uri)!!.buffered().use { input ->
-                                        restoreResult(note.container, restoreBackup(service, root, note, input, restoreSystem))
-                                    }
-                                }.getOrElse { "Couldn't restore the backup: ${it.message ?: it.javaClass.simpleName}" }
-                            }
-                            busy = null
-                        }
-                    }) { Text("Restore") }
+                        service.restoreNext(pending)
+                        onCreateAgain(ContainerMemo.Entry(note.container, note.image))
+                    }) { Text("Continue") }
+                    why != null -> TextButton(onClick = { chosen = null }) { Text("OK") }
+                    else -> TextButton(onClick = { chosen = null; service.restore(pending) }) { Text("Restore") }
                 }
             },
             dismissButton = { if (!here || why == null) TextButton(onClick = { chosen = null }) { Text("Cancel") } },

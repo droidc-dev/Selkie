@@ -39,6 +39,18 @@ internal fun containerUseText(c: ContainerUse): String =
     "${formatBytes(c.total)} · your files ${formatBytes(c.yourFiles)}, system ${formatBytes(c.system)}" +
         if (c.versions > 1) " in ${c.versions} versions" else ""
 
+/** `3 images, 2 older versions kept` */
+internal fun keptText(kept: List<io.github.keplersj.selkie.storage.KeptVersion>): String {
+    val images = kept.mapNotNull { it.deployment.imageRef }.distinct().size
+    val now = kept.filter { it.current }.map { it.deployment.manifestDigest }.toSet()
+    val older = kept.map { it.deployment.manifestDigest }.filter { it !in now }.distinct().size
+    return (if (images == 1) "1 image" else "$images images") + when (older) {
+        0 -> ""
+        1 -> ", 1 older version kept"
+        else -> ", $older older versions kept"
+    }
+}
+
 /**
  * Where Selkie's storage goes. Android opens this in place of "Clear storage", which would delete
  * every container at once; nothing here removes one. [use] is null while it is measured.
@@ -54,6 +66,10 @@ fun SpaceContent(
     onCleanUp: () -> Unit,
     onOpenContainer: (String) -> Unit,
     onBack: () -> Unit,
+    /** Every version each container keeps; null while it is read. */
+    kept: List<io.github.keplersj.selkie.storage.KeptVersion>? = null,
+    onImages: () -> Unit = {},
+    onBackup: () -> Unit = {},
 ) {
     var confirm by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -81,6 +97,9 @@ fun SpaceContent(
 
             SectionTitle("Images and downloads", Modifier.padding(top = 8.dp))
             Group {
+                if (kept?.isNotEmpty() == true) GroupItem("Images", supporting = keptText(kept),
+                    leading = { Icon(SelkieIcons.Images, contentDescription = null) },
+                    trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) }, onClick = onImages)
                 GroupItem("Downloaded image layers",
                     supporting = (use?.let { formatBytes(it.downloads) } ?: "Measuring…") +
                         " · cleaning up removes the ones no container uses, and versions you can't go back to",
@@ -92,6 +111,12 @@ fun SpaceContent(
                     leading = { Icon(SelkieIcons.Images, contentDescription = null) })
                 if (cleanError != null) GroupItem("Clean-up didn't finish", supporting = cleanError,
                     leading = { Icon(SelkieIcons.Warn, contentDescription = null, tint = MaterialTheme.colorScheme.error) })
+            }
+
+            if (use?.containers?.isNotEmpty() == true) Group {
+                GroupItem("Move or back up a container", supporting = "Before you free space by removing one",
+                    leading = { Icon(SelkieIcons.Open, contentDescription = null) },
+                    trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) }, onClick = onBackup)
             }
 
             MutedText("Android's \"Clear storage\" would delete every container at once, so Selkie shows this screen " +
@@ -111,7 +136,8 @@ fun SpaceContent(
 
 /** [SpaceContent] for this device, measured again after a clean-up. */
 @Composable
-fun SpaceScreen(service: SessionService, onOpenContainer: (String) -> Unit, onBack: () -> Unit) {
+fun SpaceScreen(service: SessionService, onOpenContainer: (String) -> Unit, onBack: () -> Unit,
+                onImages: () -> Unit = {}, onBackup: () -> Unit = {}) {
     val ctx = LocalContext.current
     var round by remember { mutableIntStateOf(0) }
     var cleaning by remember { mutableStateOf(false) }
@@ -126,7 +152,11 @@ fun SpaceScreen(service: SessionService, onOpenContainer: (String) -> Unit, onBa
     val free by produceState(0L, round) {
         value = withContext(Dispatchers.IO) { runCatching { StatFs(ctx.filesDir.path).availableBytes }.getOrDefault(0L) }
     }
-    SpaceContent(use, free, cleaning, cleanError,
+    val kept by produceState<List<io.github.keplersj.selkie.storage.KeptVersion>?>(null, round) {
+        value = withContext(Dispatchers.IO) {
+            io.github.keplersj.selkie.storage.ImageRecords.read(engineEnvFrom(ctx, dns = emptyList()).droidcRoot) }
+    }
+    SpaceContent(use, free, cleaning, cleanError, kept = kept, onImages = onImages, onBackup = onBackup,
         onCleanUp = {
             cleaning = true
             cleanError = null

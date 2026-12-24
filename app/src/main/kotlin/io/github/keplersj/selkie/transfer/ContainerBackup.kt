@@ -34,7 +34,11 @@ object ContainerBackup {
                     /** Whether the file also holds `/var`. */
                     val system: Boolean = false,
                     /** Whether the files carry their owners: a root-mode container's backup ([RootBackup]). */
-                    val owners: Boolean = false)
+                    val owners: Boolean = false,
+                    /** Who had signed the image, for the person to compare. The image is checked again regardless. */
+                    val signer: String? = null,
+                    /** The sessions chosen for the container; given back only where nothing was chosen. */
+                    val choices: ContainerChoices? = null)
 
     data class Saved(val files: Int, val skipped: Int)
     /** [leftOut] counts the system's files in a backup that were not asked for at restore. */
@@ -48,6 +52,8 @@ object ContainerBackup {
     /** The note, if it names a container and an image Selkie could make: it came from outside. */
     fun parseNote(text: String): Note? = runCatching { json.decodeFromString<Note>(text) }.getOrNull()
         ?.takeIf { it.version == VERSION && EngineEnv.isValidContainerName(it.container) && ContainerMemo.isImageRef(it.image) }
+        // Extras that Selkie couldn't have written are dropped, not the backup.
+        ?.let { n -> n.copy(signer = n.signer?.filter { !it.isISOControl() }?.take(120), choices = n.choices?.takeIf { it.valid() }) }
 
     /**
      * Writes [note] and everything under [home] to [out], and under [system] (the container's `/var`)

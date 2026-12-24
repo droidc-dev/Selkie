@@ -12,7 +12,7 @@ class SmokeTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
 
     @Test fun launches() {
-        val entry = hasText("New container") or hasText("One-time Android setup") or hasText("Selkie")
+        val entry = hasText("New container") or hasText("One setting to change first") or hasText("Selkie")
         rule.waitUntil(timeoutMillis = 30_000) { rule.onAllNodes(entry).fetchSemanticsNodes().isNotEmpty() }
         rule.onAllNodes(entry).onFirst().assertIsDisplayed()
     }

@@ -167,7 +167,13 @@ class MainActivity : ComponentActivity() {
         }))
     }
 
+    override fun onStart() { super.onStart(); onScreen = true }
+    override fun onStop() { super.onStop(); onScreen = false }
+
     companion object {
+        /** Whether Selkie itself is showing, so what it says on screen needn't be a notification too. */
+        @Volatile var onScreen = false
+            private set
         /** Opens the Storage screen: what [ManageSpaceActivity] sends. */
         const val ACTION_STORAGE = "io.github.keplersj.selkie.action.STORAGE"
         /** The Quick Settings tile's taps ([ContainerTileService]), with [EXTRA_CONTAINER]. */
@@ -532,15 +538,16 @@ class MainActivity : ComponentActivity() {
                         // A sealed-off container is asked on its own; the rest share the group's answers.
                         onPermissions = { permissionsFor = service.sealedName(state.container); screen = "permissions" },
                         onStorage = { screen = "storage" },
+                        onSpecial = { screen = "special" },
                         onBack = { screen = "auto" })
                 }
                 screen == "publishers" -> {
                     BackHandler { screen = "auto" }
                     PublishersScreen(state, onIntegrations = { screen = "integrations" }, onBack = { screen = "auto" })
                 }
-                screen == "transfer" -> {
+                screen == "transfer" || screen == "export" -> {
                     BackHandler { screen = "auto" }
-                    TransferScreen(service,
+                    TransferScreen(service, only = state.container.takeIf { screen == "export" },
                         onCreateAgain = { m -> retryName = m.name; newRef = m.imageRef; screen = "new" },
                         onBack = { screen = "auto" })
                 }
@@ -559,12 +566,14 @@ class MainActivity : ComponentActivity() {
                             screen = "auto"
                             detailRequest++
                         },
+                        onImages = { section = Section.Images; screen = "auto" },
+                        onBackup = { screen = "transfer" },
                         onBack = { screen = "auto" })
                 }
                 screen == "android-state" -> { BackHandler { screen = "auto" }; AndroidStateScreen(service, state.container) { screen = "auto" } }
                 screen == "phantom" -> {
                     BackHandler { screen = "auto" }
-                    PhantomScreen(phantom == PhantomProcessCheck.State.RESTRICTED,
+                    PhantomScreen(phantom == PhantomProcessCheck.State.RESTRICTED || phantom == PhantomProcessCheck.State.UNVERIFIED,
                         phantom == PhantomProcessCheck.State.UNVERIFIED,
                         onRecheck = { phantom = check.check() },
                         onContinueAnyway = { screen = "auto" },
@@ -579,6 +588,8 @@ class MainActivity : ComponentActivity() {
                         screen = "auto"; retryName = null; newRef = null; section = Section.Containers
                         service.createContainer(name, ref, insecure, wait)
                     }
+                    Column(Modifier.fillMaxSize()) {
+                    state.restoreNext?.let { r -> io.github.keplersj.selkie.ui.RestoreNextNote(r) { service.restoreNext(null) } }
                     if (tv) TvNewContainerScreen(existing, { n, r, i -> create(n, r, i, false) }, initialName = retryName, initialRef = newRef,
                         inputs = inputs, variants = tunedVariants, unsignedLowers = unsignedLowers)
                     else NewContainerScreen(
@@ -592,6 +603,7 @@ class MainActivity : ComponentActivity() {
                         connected = state.trustMembers.filter { !it.root }.takeIf { it.isNotEmpty() }
                             ?.let { l -> l.any { Trust.level(it.name, state.trustMembers, state.trustChoices) == TrustLevel.Connected } },
                         metered = onMetered, sizes = sizes, onMore = { moreImages = true })
+                    }
                 }
                 screen == "change" -> {
                     BackHandler { screen = "auto" }
@@ -656,7 +668,7 @@ class MainActivity : ComponentActivity() {
                                 onLogs = { logsOf = state.container; screen = "logs" },
                                 onAccess = { screen = "access" },
                                 onStopContainer = { service.stopContainer(it) },
-                                onBackup = { screen = "transfer" },
+                                onBackup = { screen = "export" },
                                 onBrowse = { name -> io.github.keplersj.selkie.files.ContainerDocuments.open(this@MainActivity, name) },
                                 use = { name -> service.containerUse(name) },
                                 pinned = { name -> io.github.keplersj.selkie.platform.AppShortcuts.pinned(this@MainActivity, name).size },
