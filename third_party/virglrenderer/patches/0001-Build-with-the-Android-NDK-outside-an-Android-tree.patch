@@ -1,0 +1,81 @@
+From f8feef4cfc957d3ca53eb4e44728b198d545ee83 Mon Sep 17 00:00:00 2001
+From: selkie <selkie@invalid>
+Date: Thu, 17 Dec 2026 05:07:09 +0000
+Subject: [PATCH] Build with the Android NDK, outside an Android tree
+
+os_misc.c includes the platform's log/log.h and cutils/properties.h, which
+the NDK does not have; use android/log.h and sys/system_properties.h and
+link liblog. The render server logs with syslog and LOG_PERROR, which
+bionic ignores, so on Android it also writes to stderr.
+---
+ server/render_common.c  |  8 ++++++++
+ src/mesa/meson.build    |  4 ++++
+ src/mesa/util/os_misc.c | 21 +++++++++++++++++++--
+ 3 files changed, 31 insertions(+), 2 deletions(-)
+
+diff --git a/server/render_common.c b/server/render_common.c
+index e51bb88..4bcccfc 100644
+--- a/server/render_common.c
++++ b/server/render_common.c
+@@ -21,6 +21,14 @@ render_log(const char *fmt, ...)
+    va_list va;
+ 
+    va_start(va, fmt);
++#ifdef __ANDROID__
++   /* bionic's syslog has no LOG_PERROR; stderr is whoever started the server's */
++   va_list copy;
++   va_copy(copy, va);
++   vfprintf(stderr, fmt, copy);
++   fputc('\n', stderr);
++   va_end(copy);
++#endif
+    vsyslog(LOG_DEBUG, fmt, va);
+    va_end(va);
+ }
+diff --git a/src/mesa/meson.build b/src/mesa/meson.build
+index cab8553..4f07b2f 100644
+--- a/src/mesa/meson.build
++++ b/src/mesa/meson.build
+@@ -22,6 +22,10 @@ deps_mesa = [
+   m_dep,
+   thread_dep,
+ ]
++if host_machine.system() == 'android'
++  # os_log_message() also writes to the Android log.
++  deps_mesa += cc.find_library('log')
++endif
+ 
+ libmesa = static_library(
+   'mesa',
+diff --git a/src/mesa/util/os_misc.c b/src/mesa/util/os_misc.c
+index ca9bf7d..3cd15d2 100644
+--- a/src/mesa/util/os_misc.c
++++ b/src/mesa/util/os_misc.c
+@@ -55,8 +55,25 @@
+ #if DETECT_OS_ANDROID
+ #  define LOG_TAG "MESA"
+ #  include <unistd.h>
+-#  include <log/log.h>
+-#  include <cutils/properties.h>
++/* NDK headers, not the platform's: this builds outside an Android tree. */
++#  include <android/log.h>
++#  include <sys/system_properties.h>
++#  define LOG_PRI(priority, tag, ...) __android_log_print(priority, tag, __VA_ARGS__)
++#  define PROPERTY_VALUE_MAX PROP_VALUE_MAX
++#  define PROPERTY_KEY_MAX PROP_NAME_MAX
++static int
++property_get(const char *key, char *value, const char *default_value)
++{
++   int len = __system_property_get(key, value);
++   if (len <= 0 && default_value) {
++      len = (int)strlen(default_value);
++      if (len >= PROPERTY_VALUE_MAX)
++         len = PROPERTY_VALUE_MAX - 1;
++      memcpy(value, default_value, len);
++      value[len] = '\0';
++   }
++   return len;
++}
+ #elif DETECT_OS_LINUX || DETECT_OS_CYGWIN || DETECT_OS_SOLARIS || DETECT_OS_HURD
+ #  include <unistd.h>
+ #elif DETECT_OS_OPENBSD || DETECT_OS_FREEBSD

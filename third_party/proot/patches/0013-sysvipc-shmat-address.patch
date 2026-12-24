@@ -1,0 +1,112 @@
+Attach System V shared memory where shmat asked for it.
+
+The emulation (--sysvipc) mapped every segment wherever the kernel
+chose and ignored shmat's address and flags. FEX, which runs 32-bit x86
+programs in a 64-bit process, attaches their segments at an address
+below 4 GiB that it picked and then uses that address, so Steam's
+32-bit client and its 64-bit web helper could not talk through shared
+memory ("IPC call ... returned failure code 12" on a Galaxy Tab S11).
+
+shmat now maps at the given address (rounded down to a page with
+SHM_RND, EINVAL when it is not on a page boundary otherwise), refuses
+an address in use unless SHM_REMAP is given (EINVAL, as the kernel),
+maps read-only with SHM_RDONLY, and reports a failed mmap as shmat's
+error instead of as an address.
+
+License: GPL-2.0-or-later, like the proot sources it modifies.
+---
+diff --git a/src/extension/sysvipc/sysvipc_internal.h b/src/extension/sysvipc/sysvipc_internal.h
+index 0673008..f2d2363 100644
+--- a/src/extension/sysvipc/sysvipc_internal.h
++++ b/src/extension/sysvipc/sysvipc_internal.h
+@@ -198,6 +198,9 @@ struct SysVIpcConfig {
+ 	word_t shmat_guest_buf;
+ 	int shmat_socket_fd;
+ 	int shmat_mem_fd;
++	/* shmat(2)'s address and flags, kept for the mmap(2) that ends the chain.  */
++	word_t shmat_addr;
++	int shmat_flags;
+ };
+ 
+ /**
+diff --git a/src/extension/sysvipc/sysvipc_shm.c b/src/extension/sysvipc/sysvipc_shm.c
+index 232d4b2..fe436a2 100644
+--- a/src/extension/sysvipc/sysvipc_shm.c
++++ b/src/extension/sysvipc/sysvipc_shm.c
+@@ -20,6 +20,14 @@
+ #include <string.h> /* memset */
+ #include <time.h> /* time */
+ #include <fcntl.h> /* open, fcntl */
++#include <sys/shm.h> /* SHM_RND, SHM_REMAP, SHM_RDONLY */
++
++#ifndef MAP_FIXED_NOREPLACE
++#define MAP_FIXED_NOREPLACE 0x100000
++#endif
++#ifndef SHM_EXEC
++#define SHM_EXEC 0100000
++#endif
+ 
+ #ifdef __ANDROID__
+ #include <linux/ashmem.h> /* ASHMEM_* */
+@@ -294,6 +302,23 @@ int sysvipc_shmat(Tracee *tracee, struct SysVIpcConfig *config)
+ 
+ 	config->waiting_object_index = shm_index;
+ 
++	/* Where the caller wants the segment, as shmat(2) has it: an
++	 * address that isn't on a page boundary is rounded down with
++	 * SHM_RND and refused without.  A program that runs 32-bit code
++	 * in a 64-bit process (FEX) depends on getting the address it
++	 * asked for.  */
++	config->shmat_addr = peek_reg(tracee, CURRENT, SYSARG_2);
++	config->shmat_flags = (int) peek_reg(tracee, CURRENT, SYSARG_3);
++	if (config->shmat_addr != 0) {
++		word_t page_mask = (word_t) sysconf(_SC_PAGESIZE) - 1;
++
++		if ((config->shmat_addr & page_mask) != 0) {
++			if ((config->shmat_flags & SHM_RND) == 0)
++				return -EINVAL;
++			config->shmat_addr &= ~page_mask;
++		}
++	}
++
+ 	// Register mapping for process (to prevent IPC_RMID concurrent to shmat)
+ 	struct SysVIpcSharedMemMap *mapping = talloc_zero(config->process, struct SysVIpcSharedMemMap);
+ 	talloc_set_destructor(mapping, sysvipc_shm_memmap_destructor);
+@@ -411,7 +436,15 @@ int sysvipc_shmat_chain(Tracee *tracee, struct SysVIpcConfig *config)
+ 		word_t mmap_sysnum = detranslate_sysnum(get_abi(tracee), PR_mmap2) != SYSCALL_AVOIDER
+ 			? PR_mmap2
+ 			: PR_mmap;
+-		register_chained_syscall(tracee, mmap_sysnum, 0, map_size, PROT_READ|PROT_WRITE, MAP_SHARED, fd, 0);
++		int prot = PROT_READ
++			| ((config->shmat_flags & SHM_RDONLY) != 0 ? 0 : PROT_WRITE)
++			| ((config->shmat_flags & SHM_EXEC) != 0 ? PROT_EXEC : 0);
++		int map_flags = MAP_SHARED;
++		if (config->shmat_addr != 0) {
++			/* Over what is mapped there only with SHM_REMAP.  */
++			map_flags |= (config->shmat_flags & SHM_REMAP) != 0 ? MAP_FIXED : MAP_FIXED_NOREPLACE;
++		}
++		register_chained_syscall(tracee, mmap_sysnum, config->shmat_addr, map_size, prot, map_flags, fd, 0);
+ 		config->chain_state = CSTATE_SHMAT_MMAP;
+ 
+ 		return 1;
+@@ -421,6 +454,20 @@ int sysvipc_shmat_chain(Tracee *tracee, struct SysVIpcConfig *config)
+ 		word_t addr = peek_reg(tracee, CURRENT, SYSARG_RESULT);
+ 
+ 		struct SysVIpcSharedMemMap *mapping = sysvipc_shm_find_pending_mapping(config->process, config->ipc_namespace, config->waiting_object_index);
++		/* mmap(2) failed, or a kernel that doesn't know
++		 * MAP_FIXED_NOREPLACE put the segment elsewhere: the
++		 * attach fails, as shmat(2) does on an address in use.  */
++		if ((long) addr < 0 && (long) addr > -4096) {
++			long error = (long) addr;
++
++			register_chained_syscall(tracee, PR_close, config->shmat_mem_fd, 0, 0, 0, 0, 0);
++			register_chained_syscall(tracee, PR_close, config->shmat_socket_fd, 0, 0, 0, 0, 0);
++			force_chain_final_result(tracee, error == -EEXIST ? -EINVAL : error);
++			config->chain_state = CSTATE_NOT_CHAINED;
++			talloc_free(mapping);
++			sysvipc_shm_wake_pending_shmat();
++			return 1;
++		}
+ 		mapping->addr = addr;
+ 		mapping->size = peek_reg(tracee, CURRENT, SYSARG_2);
+ 

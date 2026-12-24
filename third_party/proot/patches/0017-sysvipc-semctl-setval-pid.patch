@@ -1,0 +1,31 @@
+semctl SETVAL and SETALL in the System V IPC emulation: GETPID names the caller.
+
+Only semop recorded who last touched a set, so a set that had been given
+its value and nothing more answered 0 to GETPID. Steam's web helper takes
+that for a set left by a client that died: it removes the set and makes a
+new one, and the client, still holding the old id, gets EINVAL from every
+call and the two never talk. The kernel records the caller on SETVAL and
+SETALL as well.
+
+diff --git a/src/extension/sysvipc/sysvipc_sem.c b/src/extension/sysvipc/sysvipc_sem.c
+index c22771e..c4a18eb 100644
+--- a/src/extension/sysvipc/sysvipc_sem.c
++++ b/src/extension/sysvipc/sysvipc_sem.c
+@@ -311,6 +311,9 @@ int sysvipc_semctl(Tracee *tracee, struct SysVIpcConfig *config) {
+ 		if (cmdarg > SYSVIPC_MAX_SEMVAL) return -ERANGE;
+ 		if (semnum < 0 || semnum >= semaphore->nsems) return -EINVAL;
+ 		semaphore->sems[semnum] = cmdarg;
++		/* Linux records the caller here too; a program that
++		 * finds 0 takes the set for a dead owner's.  */
++		semaphore->pid = config->process->pgid;
+ 		semaphore->ctime = time(NULL);
+ 		sysvipc_sem_wake_waiters(config->ipc_namespace, semaphore_index, NULL, NULL);
+ 		return 0;
+@@ -323,6 +326,7 @@ int sysvipc_semctl(Tracee *tracee, struct SysVIpcConfig *config) {
+ 		for (int i = 0; i < semaphore->nsems; i++)
+ 			if (values[i] > SYSVIPC_MAX_SEMVAL) return -ERANGE;
+ 		memcpy(semaphore->sems, values, semaphore->nsems * sizeof(uint16_t));
++		semaphore->pid = config->process->pgid;
+ 		semaphore->ctime = time(NULL);
+ 		sysvipc_sem_wake_waiters(config->ipc_namespace, semaphore_index, NULL, NULL);
+ 		return 0;

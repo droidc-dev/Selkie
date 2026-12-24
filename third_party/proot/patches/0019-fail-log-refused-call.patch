@@ -1,0 +1,91 @@
+The log of failing calls names the call that was refused.
+
+A call the seccomp policy refuses with SIGSYS never stops at its entry,
+so the registers PRoot keeps from a call's entry still held the last
+call it had stopped at, and a PROOT_FAIL_LOG line tagged [seccomp] named
+that earlier call with the refused call's error: a readlinkat(2) that
+had worked was logged as ENOSYS when the io_setup(2) after it was
+refused. The line is now made from the registers read when the SIGSYS
+arrived, and every line carries the call's number after its name, for
+the calls PRoot has no name for.
+
+diff --git a/src/tracee/seccomp.c b/src/tracee/seccomp.c
+index da413cc..b8c347b 100644
+--- a/src/tracee/seccomp.c
++++ b/src/tracee/seccomp.c
+@@ -70,6 +70,11 @@ void restart_syscall_after_seccomp(Tracee* tracee) {
+  */
+ static bool fail_log_all;
+ 
++/* Which copy of the registers holds the failing call.  A call refused with
++ * SIGSYS never stopped at its entry, so ORIGINAL still holds an earlier
++ * call there and CURRENT the refused one.  */
++static RegVersion fail_log_regs = ORIGINAL;
++
+ static int fail_log_fd(void)
+ {
+ 	static int fd = -2;
+@@ -116,7 +121,7 @@ static void failed_call_path(Tracee *tracee, char *path, size_t size)
+ 	Reg reg;
+ 
+ 	path[0] = '\0';
+-	switch (get_sysnum(tracee, ORIGINAL)) {
++	switch (get_sysnum(tracee, fail_log_regs)) {
+ 	case PR_open: case PR_access: case PR_stat: case PR_lstat: case PR_execve:
+ 	case PR_chdir: case PR_mkdir: case PR_unlink: case PR_rmdir: case PR_readlink:
+ 	case PR_statfs: case PR_truncate: case PR_chmod: case PR_inotify_add_watch + 0x10000:
+@@ -130,12 +135,12 @@ static void failed_call_path(Tracee *tracee, char *path, size_t size)
+ 		break;
+ 	case PR_bind: case PR_connect: {
+ 		char address[112];
+-		word_t length = peek_reg(tracee, ORIGINAL, SYSARG_3);
++		word_t length = peek_reg(tracee, fail_log_regs, SYSARG_3);
+ 
+ 		if (length <= 2 || length > 110)
+ 			return;
+ 		memset(address, 0, sizeof(address));
+-		if (read_data(tracee, address, peek_reg(tracee, ORIGINAL, SYSARG_2), length) < 0)
++		if (read_data(tracee, address, peek_reg(tracee, fail_log_regs, SYSARG_2), length) < 0)
+ 			return;
+ 		if (*(unsigned short *) address != 1 /* AF_UNIX */)
+ 			return;
+@@ -152,7 +157,7 @@ static void failed_call_path(Tracee *tracee, char *path, size_t size)
+ 		return;
+ 	path[0] = ' ';
+ 	path[1] = '"';
+-	if (read_string(tracee, path + 2, peek_reg(tracee, ORIGINAL, reg), size - 4) < 0) {
++	if (read_string(tracee, path + 2, peek_reg(tracee, fail_log_regs, reg), size - 4) < 0) {
+ 		path[0] = '\0';
+ 		return;
+ 	}
+@@ -174,13 +179,14 @@ void log_failed_syscall(Tracee *tracee, const char *where, word_t result)
+ 		return;
+ 
+ 	failed_call_path(tracee, path, sizeof(path));
+-	dprintf(fd, "%ld %d %s %s(0x%lx, 0x%lx, 0x%lx, 0x%lx)%s = -%ld %s [%s]\n",
++	dprintf(fd, "%ld %d %s %s#%ld(0x%lx, 0x%lx, 0x%lx, 0x%lx)%s = -%ld %s [%s]\n",
+ 		(long) time(NULL), tracee->pid, tracee->exe ?: "?",
+-		stringify_sysnum(get_sysnum(tracee, ORIGINAL)),
+-		(unsigned long) peek_reg(tracee, ORIGINAL, SYSARG_1),
+-		(unsigned long) peek_reg(tracee, ORIGINAL, SYSARG_2),
+-		(unsigned long) peek_reg(tracee, ORIGINAL, SYSARG_3),
+-		(unsigned long) peek_reg(tracee, ORIGINAL, SYSARG_4),
++		stringify_sysnum(get_sysnum(tracee, fail_log_regs)),
++		(long) peek_reg(tracee, fail_log_regs, SYSARG_NUM),
++		(unsigned long) peek_reg(tracee, fail_log_regs, SYSARG_1),
++		(unsigned long) peek_reg(tracee, fail_log_regs, SYSARG_2),
++		(unsigned long) peek_reg(tracee, fail_log_regs, SYSARG_3),
++		(unsigned long) peek_reg(tracee, fail_log_regs, SYSARG_4),
+ 		path, error, strerror(error), where);
+ }
+ 
+@@ -189,7 +195,9 @@ void log_failed_syscall(Tracee *tracee, const char *where, word_t result)
+  */
+ void set_result_after_seccomp(Tracee *tracee, word_t result) {
+ 	VERBOSE(tracee, 3, "Setting result after SIGSYS to 0x%lx", result);
++	fail_log_regs = CURRENT;
+ 	log_failed_syscall(tracee, "seccomp", result);
++	fail_log_regs = ORIGINAL;
+ 	poke_reg(tracee, SYSARG_RESULT, result);
+ 	push_specific_regs(tracee, false);
+ }

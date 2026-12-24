@@ -6,6 +6,8 @@
  * --statx-enosys also makes statx return ENOSYS to exercise its fallback.
  * --statx-trap makes statx raise SIGSYS too, as the app policy does on some
  * Android versions (Selkie #340), so proot's handler for it is tested.
+ * --io-setup-trap raises SIGSYS for io_setup(2) instead, a call proot has no
+ * answer for, so what it logs for one (PROOT_FAIL_LOG) is tested.
  */
 #include <linux/audit.h>
 #include <linux/filter.h>
@@ -40,6 +42,13 @@ int main(int argc, char **argv)
 		argv++;
 	} else if (argc > 1 && strcmp(argv[1], "--statx-trap") == 0) {
 		filter[2].k = SECCOMP_RET_TRAP;
+		argc--;
+		argv++;
+	} else if (argc > 1 && strcmp(argv[1], "--io-setup-trap") == 0) {
+		filter[1].k = __NR_io_setup;
+		filter[1].jt = 3;
+		filter[1].jf = 0;
+		filter[2].k = SECCOMP_RET_ALLOW;
 		argc--;
 		argv++;
 	} else {

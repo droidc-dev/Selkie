@@ -1,0 +1,70 @@
+The log of failing calls can cover every call.
+
+With seccomp filtering PRoot only stops the guest at the calls it
+translates, so a failing mmap(2) or futex(2) never reached
+PROOT_FAIL_LOG. A file "<log>.every" beside the log, there when PRoot
+starts, makes it stop at every call, as PROOT_NO_SECCOMP=1 does, for the
+one slow run in which those are wanted.
+
+diff --git a/src/tracee/event.c b/src/tracee/event.c
+index 0acf2dd..89b19e2 100644
+--- a/src/tracee/event.c
++++ b/src/tracee/event.c
+@@ -95,7 +95,7 @@ int launch_process(Tracee *tracee, char *const argv[])
+ 
+ 		/* Improve performance by using seccomp mode 2, unless
+ 		 * this support is explicitly disabled.  */
+-		if (getenv("PROOT_NO_SECCOMP") == NULL)
++		if (getenv("PROOT_NO_SECCOMP") == NULL && !fail_log_every())
+ 			(void) enable_syscall_filtering(tracee);
+ 
+ 
+diff --git a/src/tracee/seccomp.c b/src/tracee/seccomp.c
+index b8c347b..1d59f0a 100644
+--- a/src/tracee/seccomp.c
++++ b/src/tracee/seccomp.c
+@@ -94,6 +94,27 @@ static int fail_log_fd(void)
+ 	return fd;
+ }
+ 
++/**
++ * A file "<log>.every" beside the log, there when PRoot starts, makes it
++ * stop the guest at every system call, as PROOT_NO_SECCOMP does, so that
++ * the log also gets the failing calls PRoot otherwise never sees
++ * (mmap(2), futex(2), ...).  Slow; for one run of a diagnosis.
++ */
++bool fail_log_every(void)
++{
++	static int every = -1;
++
++	if (every < 0) {
++		const char *path = getenv("PROOT_FAIL_LOG");
++		char name[PATH_MAX];
++
++		every = path != NULL && access(path, F_OK) == 0
++			&& snprintf(name, sizeof(name), "%s.every", path) < (int) sizeof(name)
++			&& access(name, F_OK) == 0;
++	}
++	return every > 0;
++}
++
+ /**
+  * Add a line of an extension's own to the log, in the same form.
+  */
+diff --git a/src/tracee/seccomp.h b/src/tracee/seccomp.h
+index 618dd27..063af52 100644
+--- a/src/tracee/seccomp.h
++++ b/src/tracee/seccomp.h
+@@ -1,3 +1,4 @@
++#include <stdbool.h>
+ #include <signal.h>
+ #include "tracee/tracee.h"
+ #include "sys/vfs.h"
+@@ -20,6 +21,7 @@ struct compat_statfs {
+ void restart_syscall_after_seccomp(Tracee* tracee);
+ void set_result_after_seccomp(Tracee *tracee, word_t result);
+ void log_failed_syscall(Tracee *tracee, const char *where, word_t result);
++bool fail_log_every(void);
+ void fail_log_note(Tracee *tracee, const char *format, ...);
+ int handle_seccomp_event(Tracee* tracee, const siginfo_t *siginfo);
+ void fix_and_restart_enosys_syscall(Tracee* tracee);

@@ -15,10 +15,36 @@ import io.github.keplersj.selkie.engine.PipeWireServices
 /** One filled-in example of the `containers.droidc.session.*` keys, as editable text. */
 private data class Example(val label: String, val name: String, val renderer: String, val exec: String, val services: String)
 
+/**
+ * `sh -c` because the Vulkan driver files are named for the machine (`lvp_icd.aarch64.json`) and the socket
+ * comes from the environment.
+ *
+ * Steam's client is an x86 program. On arm64 it starts under FEX, as in Pinniped Leopard's own session script
+ * (`FEXBash -c "steam ..."`), and then loads the x86 Vulkan drivers of FEX's root file system. FEX mounts
+ * that file system through FUSE, which an Android app doesn't have, so the first start unpacks it into the
+ * home directory (a few gigabytes) and points FEX at the copy. The empty `etc/ld.so.preload` in it keeps the
+ * x86 loader from reading the guest's list of arm64 shims.
+ */
+internal val GAME_MODE_EXEC = "[\"sh\",\"-c\",\"" +
+    "m=\$(uname -m); d=/usr/share/vulkan/icd.d; v=\$d/virtio_icd.\$m.json; set -- steam -gamepadui -steamos3; " +
+    "if [ \$m = aarch64 ]; then f=\$HOME/.fex-emu; r=\$f/RootFS/Fedora; " +
+    "[ -e \$f/Config.json ] || { mkdir -p \$f/RootFS && " +
+    "fsck.erofs --extract=\$r /usr/share/fex-emu/RootFS/default.erofs && : > \$r/etc/ld.so.preload && " +
+    "echo '{\\\"Config\\\":{\\\"RootFS\\\":\\\"Fedora\\\"}}' > \$f/Config.json; }; " +
+    "v=\$d/virtio_icd.x86_64.json:\$d/virtio_icd.i686.json; set -- FEXBash -c 'steam -gamepadui -steamos3'; fi; " +
+    "VK_DRIVER_FILES=\$d/lvp_icd.\$m.json exec gamescope --backend wayland -W {width} -H {height} -f --steam -- " +
+    "env DISABLE_GAMESCOPE_WSI=1 MESA_VK_WSI_DEBUG=sw VN_DEBUG=vtest VTEST_SOCKET_NAME=\$SELKIE_VENUS_SOCKET " +
+    "VK_DRIVER_FILES=\$v \\\"\$@\\\"" +
+    "\"]"
+
 private val EXAMPLES = listOf(
     Example("GNOME (headless)", "GNOME", "screencast",
         """["gnome-shell","--headless"]""", PipeWireServices.JSON),
     Example("Nested compositor", "", "wayland", """["weston","--backend=wayland","--fullscreen"]""", ""),
+    // gamescope draws its own output on software Vulkan (Venus has no way to hand it frames); what it runs
+    // draws on the device's GPU through Selkie's render server and presents to gamescope's Xwayland as pixels.
+    // See "GPU" in docs/architecture.md.
+    Example("Game mode (GPU)", "gamescope", "wayland", GAME_MODE_EXEC, ""),
 )
 
 /**
@@ -49,7 +75,7 @@ fun SessionConfigScreen(
             "override" -> "Using your settings below."
             else -> "This image doesn't declare a graphical session. Describe how to start it."
         }, style = MaterialTheme.typography.bodyMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (e in EXAMPLES) AssistChip(onClick = {
                 name = e.name; renderer = e.renderer; exec = e.exec; services = e.services
             }, label = { Text(e.label) })

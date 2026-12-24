@@ -1,0 +1,1086 @@
+Give the tracees the game controllers the host describes, as evdev devices.
+
+An Android app can neither open /dev/input/event* nor create devices with
+uinput, so a controller connected to the phone or television is invisible
+to the guest. With PROOT_EVDEV=<host directory>, a file eventN in that
+directory (bound at /dev/input) that describes a controller is opened as a
+connection to the abstract Unix socket it names: the tracee reads
+input_events from it and writes force-feedback events to it. The evdev
+ioctls are answered from the description, uploading and erasing a rumble
+effect become private events written to the socket, and stat says the file
+and the socket are the character device 13:(64+N). ioctl requests of type
+'E' join the ones seccomp traces. See src/extension/evdev/evdev.c.
+
+diff --git a/src/GNUmakefile b/src/GNUmakefile
+index 3f83ed6..2dbf6fb 100644
+--- a/src/GNUmakefile
++++ b/src/GNUmakefile
+@@ -76,6 +76,7 @@ OBJECTS += \
+         extension/fake_id0/helper_functions.o \
+ 	extension/fake_id0/fake_id0.o \
+ 	extension/hidden_files/hidden_files.o \
++	extension/evdev/evdev.o \
+ 	extension/mountinfo/mountinfo.o \
+ 	extension/netlink/netlink.o \
+ 	extension/netlink/rtnl.o \
+diff --git a/src/cli/cli.c b/src/cli/cli.c
+index 5f814be..9c878ba 100644
+--- a/src/cli/cli.c
++++ b/src/cli/cli.c
+@@ -487,6 +487,10 @@ int main(int argc, char *const argv[])
+ 	/* Answer interface dumps where the host denies netlink.  */
+ 	initialize_extension(tracee, netlink_callback, getenv("PROOT_NETLINK"));
+ 
++	/* Give the tracees the game controllers the host describes.  */
++	if (getenv("PROOT_EVDEV") != NULL)
++		initialize_extension(tracee, evdev_callback, getenv("PROOT_EVDEV"));
++
+ 	/* Start the first tracee.  */
+ 	status = launch_process(tracee, &argv[status]);
+ 	if (status < 0) {
+diff --git a/src/extension/evdev/evdev.c b/src/extension/evdev/evdev.c
+new file mode 100644
+index 0000000..90118d5
+--- /dev/null
++++ b/src/extension/evdev/evdev.c
+@@ -0,0 +1,984 @@
++/* -*- c-set-style: "K&R"; c-basic-offset: 8 -*-
++ *
++ * This file is part of PRoot.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License as
++ * published by the Free Software Foundation; either version 2 of the
++ * License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA
++ * 02110-1301 USA.
++ */
++
++/* Emulation of evdev devices (/dev/input/eventN) for hosts where the
++ * tracees can have none: an Android app can neither open the
++ * kernel's event devices nor create its own with uinput, so a game
++ * controller connected to the phone or the television is invisible
++ * to the guest.
++ *
++ * The host program (Selkie) describes each controller in a small text
++ * file named eventN, in one directory that it binds at /dev/input,
++ * and listens on the abstract Unix socket the file names.  Here:
++ *
++ * - open(2) of such a file becomes socket(2) and connect(2) to that
++ *   socket.  The tracee read(2)s `struct input_event`s from it,
++ *   poll(2)s it and write(2)s force-feedback events to it, all
++ *   without PRoot;
++ *
++ * - the evdev ioctl(2)s on it are answered from the description
++ *   (EVIOCGNAME, EVIOCGID, EVIOCGBIT, EVIOCGABS...).  Uploading and
++ *   erasing a rumble effect (EVIOCSFF, EVIOCRMFF) become a write(2)
++ *   of private events to the socket (see EVDEV_UPLOAD below);
++ *
++ * - stat(2) and its relatives say the file and the socket are the
++ *   character device 13:(64+N), which is how programs tell event
++ *   devices apart.
++ *
++ * A socket is known by its inode, so it survives dup(2), fork(2) and
++ * execve(2).  This works for any 64-bit tracee, whatever its libc,
++ * and so also for programs run by an emulator such as FEX.
++ *
++ * Not emulated: 32-bit tracees, the key, LED and switch state
++ * (EVIOCGKEY... answer "nothing pressed"; the host sends the current
++ * state as events after each connection), force-feedback effects
++ * other than FF_RUMBLE, and the multitouch ioctls.
++ *
++ * PROOT_EVDEV=<host directory> turns this on.
++ *
++ * The description, one item per line:
++ *
++ *   selkie-evdev 1
++ *   socket <name of the abstract socket>
++ *   name <device name>
++ *   uniq <unique id>                      (optional)
++ *   id <bustype> <vendor> <product> <version>          (hexadecimal)
++ *   key <code>...
++ *   abs <code> <min> <max> <fuzz> <flat> <resolution> <value at rest>
++ *   ff <code>...
++ *   prop <number>...
++ */
++
++#include <ctype.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <limits.h>
++#include <stddef.h>
++#include <stdio.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++#include <sys/socket.h>
++#include <sys/stat.h>
++#include <sys/sysmacros.h>
++#include <sys/un.h>
++#include <linux/input.h>
++#include <linux/stat.h>
++#include <talloc.h>
++
++#include "extension/extension.h"
++#include "path/path.h"
++#include "syscall/chain.h"
++#include "syscall/syscall.h"
++#include "syscall/sysnum.h"
++#include "tracee/tracee.h"
++#include "tracee/reg.h"
++#include "tracee/mem.h"
++#include "tracee/abi.h"
++#include "tracee/statx.h"
++#include "cli/note.h"
++
++#define MAX_DEVICES 256
++#define MAX_EFFECTS 16
++#define MAX_DESCRIPTION (16 * 1024)
++
++/* Private event types PRoot writes to the socket, as `struct
++ * input_event`s, when the tracee uploads or erases an effect:
++ *
++ *   EVDEV_UPLOAD  code = effect id, value = strong << 16 | weak
++ *   EVDEV_LENGTH  code = effect id, value = replay length (ms)
++ *   EVDEV_ERASE   code = effect id
++ *
++ * The tracee then plays the effect itself with EV_FF events.  */
++#define EVDEV_UPLOAD 0x7f01
++#define EVDEV_LENGTH 0x7f02
++#define EVDEV_ERASE  0x7f03
++
++#define BYTES(max) ((((max) + 1) + 63) / 64 * 8)
++
++typedef struct {
++	char socket[92];
++	char name[80];
++	char uniq[64];
++	struct input_id id;
++	uint8_t key[BYTES(KEY_MAX)];
++	uint8_t abs[BYTES(ABS_MAX)];
++	uint8_t ff[BYTES(FF_MAX)];
++	uint8_t prop[BYTES(INPUT_PROP_MAX)];
++	struct input_absinfo absinfo[ABS_CNT];
++} Description;
++
++/* An open event device, known by the inode of its socket.  */
++typedef struct {
++	uint64_t inode;
++	uint64_t used;
++	unsigned int number;
++	uint16_t effects;
++	Description description;
++} Device;
++
++static Device *devices = NULL;
++static size_t nb_devices = 0;
++static uint64_t clock_ = 0;
++
++/* The host directory of the descriptions, canonicalized, without a
++ * trailing slash.  */
++static char directory[PATH_MAX];
++static size_t directory_length = 0;
++
++typedef enum {
++	NONE = 0,
++	OPEN,		/* open(2) rewritten as socket(2): connect the result.  */
++	CONNECT,	/* connect(2) chained: check its result.  */
++	RESULT,		/* Syscall avoided: set the result and copy @data out.  */
++	WRITTEN,	/* ioctl(2) rewritten as write(2): fix the result.  */
++} Action;
++
++typedef struct {
++	Action action;
++	word_t result;
++	int fd;
++
++	/* OPEN.  */
++	unsigned int number;
++	word_t address;
++	Description description;
++
++	/* RESULT, WRITTEN.  */
++	word_t out_address;
++	size_t out_size;
++	uint8_t out[sizeof(struct input_absinfo) > BYTES(KEY_MAX)
++		? sizeof(struct input_absinfo) : BYTES(KEY_MAX)];
++
++	/* The event device a stat(2) names, or -1.  */
++	int stat_number;
++} Config;
++
++static void reset(Config *config)
++{
++	config->action = NONE;
++	config->out_size = 0;
++	config->stat_number = -1;
++}
++
++static Device *find_device(uint64_t inode)
++{
++	size_t i;
++
++	if (inode == 0)
++		return NULL;
++
++	for (i = 0; i < nb_devices; i++) {
++		if (devices[i].inode == inode) {
++			devices[i].used = ++clock_;
++			return &devices[i];
++		}
++	}
++	return NULL;
++}
++
++static Device *add_device(uint64_t inode)
++{
++	Device *device = find_device(inode);
++	size_t i;
++
++	if (device == NULL && nb_devices < MAX_DEVICES) {
++		Device *new = realloc(devices, (nb_devices + 1) * sizeof(Device));
++		if (new == NULL)
++			return NULL;
++		devices = new;
++		device = &devices[nb_devices++];
++	}
++	else if (device == NULL) {
++		/* Forget the least recently used one; it was likely
++		 * closed long ago.  */
++		device = &devices[0];
++		for (i = 1; i < nb_devices; i++) {
++			if (devices[i].used < device->used)
++				device = &devices[i];
++		}
++	}
++
++	memset(device, 0, sizeof(*device));
++	device->inode = inode;
++	device->used = ++clock_;
++	return device;
++}
++
++static void remove_device(uint64_t inode)
++{
++	Device *device = find_device(inode);
++	if (device != NULL)
++		*device = devices[--nb_devices];
++}
++
++static uint64_t fd_inode(const Tracee *tracee, int fd)
++{
++	char path[PATH_MAX];
++	unsigned long long inode;
++	char end;
++
++	if (fd < 0 || readlink_proc_pid_fd(tracee->pid, fd, path) < 0)
++		return 0;
++	if (sscanf(path, "socket:[%llu%c", &inode, &end) != 2 || end != ']')
++		return 0;
++	return inode;
++}
++
++static Device *fd_device(const Tracee *tracee, int fd)
++{
++	if (nb_devices == 0)
++		return NULL;
++	return find_device(fd_inode(tracee, fd));
++}
++
++static void set_bit(uint8_t *bits, size_t size, unsigned long bit)
++{
++	if (bit / 8 < size)
++		bits[bit / 8] |= (uint8_t) (1u << (bit % 8));
++}
++
++static bool any_bit(const uint8_t *bits, size_t size)
++{
++	size_t i;
++
++	for (i = 0; i < size; i++) {
++		if (bits[i] != 0)
++			return true;
++	}
++	return false;
++}
++
++static void copy_text(char *destination, size_t size, const char *source)
++{
++	size_t length = strcspn(source, "\r\n");
++	if (length >= size)
++		length = size - 1;
++	memcpy(destination, source, length);
++	destination[length] = '\0';
++}
++
++static void set_bits(uint8_t *bits, size_t size, const char *list)
++{
++	char *end;
++
++	for (;;) {
++		unsigned long bit;
++
++		while (*list == ' ')
++			list++;
++		if (!isdigit((unsigned char) *list))
++			return;
++		bit = strtoul(list, &end, 10);
++		set_bit(bits, size, bit);
++		list = end;
++	}
++}
++
++/* Parse the description in @text.  */
++static int parse_description(Description *description, char *text)
++{
++	char *line, *save = NULL;
++	bool first = true;
++
++	memset(description, 0, sizeof(*description));
++
++	for (line = strtok_r(text, "\n", &save); line != NULL; line = strtok_r(NULL, "\n", &save)) {
++		unsigned int a, b, c, d;
++		int abs[7];
++
++		if (first) {
++			if (strcmp(line, "selkie-evdev 1") != 0)
++				return -ENODEV;
++			first = false;
++		}
++		else if (strncmp(line, "socket ", 7) == 0)
++			copy_text(description->socket, sizeof(description->socket), line + 7);
++		else if (strncmp(line, "name ", 5) == 0)
++			copy_text(description->name, sizeof(description->name), line + 5);
++		else if (strncmp(line, "uniq ", 5) == 0)
++			copy_text(description->uniq, sizeof(description->uniq), line + 5);
++		else if (sscanf(line, "id %x %x %x %x", &a, &b, &c, &d) == 4) {
++			description->id.bustype = (uint16_t) a;
++			description->id.vendor = (uint16_t) b;
++			description->id.product = (uint16_t) c;
++			description->id.version = (uint16_t) d;
++		}
++		else if (strncmp(line, "key ", 4) == 0)
++			set_bits(description->key, sizeof(description->key), line + 4);
++		else if (strncmp(line, "ff ", 3) == 0)
++			set_bits(description->ff, sizeof(description->ff), line + 3);
++		else if (strncmp(line, "prop ", 5) == 0)
++			set_bits(description->prop, sizeof(description->prop), line + 5);
++		else if (sscanf(line, "abs %d %d %d %d %d %d %d", &abs[0], &abs[1], &abs[2],
++				&abs[3], &abs[4], &abs[5], &abs[6]) == 7) {
++			if (abs[0] < 0 || abs[0] > ABS_MAX)
++				continue;
++			set_bit(description->abs, sizeof(description->abs), (unsigned long) abs[0]);
++			description->absinfo[abs[0]].minimum = abs[1];
++			description->absinfo[abs[0]].maximum = abs[2];
++			description->absinfo[abs[0]].fuzz = abs[3];
++			description->absinfo[abs[0]].flat = abs[4];
++			description->absinfo[abs[0]].resolution = abs[5];
++			description->absinfo[abs[0]].value = abs[6];
++		}
++		/* Anything else is from a newer host: ignore it.  */
++	}
++
++	if (first || description->socket[0] == '\0')
++		return -ENODEV;
++	return 0;
++}
++
++/* The number N if the host path @path is <directory>/eventN, a
++ * regular file; otherwise -1.  */
++static int event_number(const char *path)
++{
++	const char *name;
++	struct stat statl;
++	unsigned long number;
++	char *end;
++
++	if (directory_length == 0
++	    || strncmp(path, directory, directory_length) != 0
++	    || strncmp(path + directory_length, "/event", 6) != 0)
++		return -1;
++
++	name = path + directory_length + 6;
++	if (!isdigit((unsigned char) name[0]))
++		return -1;
++	number = strtoul(name, &end, 10);
++	if (*end != '\0' || number >= 1024)
++		return -1;
++
++	if (lstat(path, &statl) < 0 || !S_ISREG(statl.st_mode))
++		return -1;
++	return (int) number;
++}
++
++static int read_description(Description *description, const char *path)
++{
++	char *text;
++	ssize_t size;
++	int status;
++	int fd;
++
++	fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
++	if (fd < 0)
++		return -errno;
++
++	text = malloc(MAX_DESCRIPTION + 1);
++	if (text == NULL) {
++		close(fd);
++		return -ENOMEM;
++	}
++
++	size = read(fd, text, MAX_DESCRIPTION);
++	close(fd);
++	if (size < 0) {
++		free(text);
++		return -EIO;
++	}
++	text[size] = '\0';
++
++	status = parse_description(description, text);
++	free(text);
++	return status;
++}
++
++/* The path argument of the current syscall, already translated to
++ * the host, names an event device: return its number, or -1.  */
++static int sysarg_event_number(const Tracee *tracee, Reg reg, char path[PATH_MAX])
++{
++	if (read_string(tracee, path, peek_reg(tracee, CURRENT, reg), PATH_MAX) <= 0)
++		return -1;
++	path[PATH_MAX - 1] = '\0';
++	return event_number(path);
++}
++
++/* open(2) of an event device: make it a socket(2), connected at exit.  */
++static int handle_open(Tracee *tracee, Config *config, Reg path_reg, Reg flags_reg)
++{
++	word_t flags = peek_reg(tracee, CURRENT, flags_reg);
++	char path[PATH_MAX];
++	word_t type = SOCK_STREAM;
++	int number;
++	int status;
++
++	number = sysarg_event_number(tracee, path_reg, path);
++	if (number < 0)
++		return 0;
++
++	/* The file itself: for the host program, and for O_PATH.  */
++	if ((flags & (O_PATH | O_DIRECTORY | O_CREAT | O_TRUNC)) != 0)
++		return 0;
++
++	status = read_description(&config->description, path);
++	if (status < 0) {
++		VERBOSE(tracee, 1, "evdev: can't use %s: %s", path, strerror(-status));
++		return -ENODEV;
++	}
++
++	config->address = alloc_mem(tracee, sizeof(struct sockaddr_un));
++	if (config->address == 0)
++		return -ENOMEM;
++
++	if ((flags & O_CLOEXEC) != 0)
++		type |= SOCK_CLOEXEC;
++	if ((flags & O_NONBLOCK) != 0)
++		type |= SOCK_NONBLOCK;
++
++	set_sysnum(tracee, PR_socket);
++	poke_reg(tracee, SYSARG_1, AF_UNIX);
++	poke_reg(tracee, SYSARG_2, type);
++	poke_reg(tracee, SYSARG_3, 0);
++
++	config->action = OPEN;
++	config->number = (unsigned int) number;
++	tracee->restart_how = PTRACE_SYSCALL;
++	return 0;
++}
++
++/* socket(2) done: remember the device and connect it.  */
++static void connect_device(Tracee *tracee, Config *config, word_t result)
++{
++	struct sockaddr_un address;
++	size_t length;
++	Device *device;
++	uint64_t inode;
++
++	if ((int) result < 0)
++		goto error;
++
++	inode = fd_inode(tracee, (int) result);
++	if (inode == 0)
++		goto close;
++
++	memset(&address, 0, sizeof(address));
++	address.sun_family = AF_UNIX;
++	length = strlen(config->description.socket);
++	if (length > sizeof(address.sun_path) - 1)
++		goto close;
++	memcpy(address.sun_path + 1, config->description.socket, length);
++	if (write_data(tracee, config->address, &address, sizeof(address)) < 0)
++		goto close;
++
++	device = add_device(inode);
++	if (device == NULL)
++		goto close;
++	device->number = config->number;
++	device->description = config->description;
++
++	if (register_chained_syscall(tracee, PR_connect, result, config->address,
++			offsetof(struct sockaddr_un, sun_path) + 1 + length, 0, 0, 0) < 0) {
++		remove_device(inode);
++		goto close;
++	}
++	force_chain_final_result(tracee, result);
++
++	config->action = CONNECT;
++	config->fd = (int) result;
++	return;
++
++close:
++	(void) register_chained_syscall(tracee, PR_close, result, 0, 0, 0, 0, 0);
++	force_chain_final_result(tracee, (word_t) -ENODEV);
++error:
++	reset(config);
++}
++
++/* The chained connect(2) is done.  Nobody listening means the
++ * controller is gone: the device can't be opened.  */
++static void check_connect(Tracee *tracee, Config *config)
++{
++	word_t result = peek_reg(tracee, CURRENT, SYSARG_RESULT);
++
++	if (get_sysnum(tracee, CURRENT) != PR_connect)
++		return;
++
++	if ((int) result < 0) {
++		VERBOSE(tracee, 1, "evdev: can't connect event%u: %s", config->number,
++			strerror(-(int) result));
++		remove_device(fd_inode(tracee, config->fd));
++		(void) register_chained_syscall(tracee, PR_close, (word_t) config->fd, 0, 0, 0, 0, 0);
++		force_chain_final_result(tracee, (word_t) -ENODEV);
++	}
++	reset(config);
++}
++
++/* Answer with @size bytes of @data, at most what the request has
++ * room for, as the kernel's bits_to_user() and str_to_user() do.  */
++static int answer(Config *config, word_t request, const void *data, size_t size)
++{
++	size_t room = _IOC_SIZE(request);
++
++	if (size > room)
++		size = room;
++	if (size > sizeof(config->out))
++		size = sizeof(config->out);
++	memcpy(config->out, data, size);
++	config->out_size = size;
++	return (int) size;
++}
++
++static int answer_string(Config *config, word_t request, const char *string)
++{
++	if (string[0] == '\0')
++		return -ENOENT;
++	return answer(config, request, string, strlen(string) + 1);
++}
++
++static int answer_bits(Config *config, word_t request, const Description *description, unsigned int type)
++{
++	uint8_t types[BYTES(EV_MAX)];
++	static const uint8_t none[BYTES(KEY_MAX)];
++
++	switch (type) {
++	case 0:
++		memset(types, 0, sizeof(types));
++		set_bit(types, sizeof(types), EV_SYN);
++		if (any_bit(description->key, sizeof(description->key)))
++			set_bit(types, sizeof(types), EV_KEY);
++		if (any_bit(description->abs, sizeof(description->abs)))
++			set_bit(types, sizeof(types), EV_ABS);
++		if (any_bit(description->ff, sizeof(description->ff)))
++			set_bit(types, sizeof(types), EV_FF);
++		return answer(config, request, types, sizeof(types));
++	case EV_KEY:
++		return answer(config, request, description->key, sizeof(description->key));
++	case EV_ABS:
++		return answer(config, request, description->abs, sizeof(description->abs));
++	case EV_FF:
++		return answer(config, request, description->ff, sizeof(description->ff));
++	case EV_REL:
++		return answer(config, request, none, BYTES(REL_MAX));
++	case EV_MSC:
++		return answer(config, request, none, BYTES(MSC_MAX));
++	case EV_SW:
++		return answer(config, request, none, BYTES(SW_MAX));
++	case EV_LED:
++		return answer(config, request, none, BYTES(LED_MAX));
++	case EV_SND:
++		return answer(config, request, none, BYTES(SND_MAX));
++	default:
++		return -EINVAL;
++	}
++}
++
++/* Make the current ioctl(2) a write(2) of @count private events.  */
++static int write_events(Tracee *tracee, Config *config, const struct input_event *events, size_t count)
++{
++	word_t address;
++
++	address = alloc_mem(tracee, (ssize_t) (count * sizeof(*events)));
++	if (address == 0)
++		return -ENOMEM;
++	if (write_data(tracee, address, events, count * sizeof(*events)) < 0)
++		return -EFAULT;
++
++	set_sysnum(tracee, PR_write);
++	poke_reg(tracee, SYSARG_2, address);
++	poke_reg(tracee, SYSARG_3, count * sizeof(*events));
++
++	config->action = WRITTEN;
++	return 1;
++}
++
++static int upload_effect(Tracee *tracee, Config *config, Device *device, word_t address)
++{
++	struct input_event events[2];
++	struct ff_effect effect;
++	int id;
++
++	if (read_data(tracee, &effect, address, sizeof(effect)) < 0)
++		return -EFAULT;
++	if (effect.type != FF_RUMBLE)
++		return -EINVAL;
++
++	id = effect.id;
++	if (id == -1) {
++		for (id = 0; id < MAX_EFFECTS; id++) {
++			if ((device->effects & (1u << id)) == 0)
++				break;
++		}
++		if (id == MAX_EFFECTS)
++			return -ENOSPC;
++	}
++	else if (id < 0 || id >= MAX_EFFECTS || (device->effects & (1u << id)) == 0)
++		return -EINVAL;
++	device->effects |= (uint16_t) (1u << id);
++
++	/* The tracee reads the id back from its structure.  */
++	effect.id = (int16_t) id;
++	memcpy(config->out, &effect.id, sizeof(effect.id));
++	config->out_address = address + offsetof(struct ff_effect, id);
++	config->out_size = sizeof(effect.id);
++
++	memset(events, 0, sizeof(events));
++	events[0].type = EVDEV_UPLOAD;
++	events[0].code = (uint16_t) id;
++	events[0].value = (int32_t) ((uint32_t) effect.u.rumble.strong_magnitude << 16
++				| effect.u.rumble.weak_magnitude);
++	events[1].type = EVDEV_LENGTH;
++	events[1].code = (uint16_t) id;
++	events[1].value = effect.replay.length;
++	return write_events(tracee, config, events, 2);
++}
++
++static int erase_effect(Tracee *tracee, Config *config, Device *device, word_t id)
++{
++	struct input_event event;
++
++	if (id >= MAX_EFFECTS || (device->effects & (1u << id)) == 0)
++		return -EINVAL;
++	device->effects &= (uint16_t) ~(1u << id);
++
++	memset(&event, 0, sizeof(event));
++	event.type = EVDEV_ERASE;
++	event.code = (uint16_t) id;
++	return write_events(tracee, config, &event, 1);
++}
++
++/* ioctl(2) on an event device.  Returns 1 if it became a write(2),
++ * otherwise the result of the ioctl.  */
++static int handle_ioctl(Tracee *tracee, Config *config, Device *device)
++{
++	const Description *description = &device->description;
++	word_t request = peek_reg(tracee, CURRENT, SYSARG_2) & 0xffffffff;
++	word_t argument = peek_reg(tracee, CURRENT, SYSARG_3);
++	unsigned int number = _IOC_NR(request);
++	static const uint8_t none[BYTES(KEY_MAX)];
++	int value;
++
++	config->out_address = argument;
++
++	switch (request) {
++	case EVIOCGVERSION:
++		value = EV_VERSION;
++		return answer(config, request, &value, sizeof(value)) < 0 ? -EINVAL : 0;
++	case EVIOCGID:
++		return answer(config, request, &description->id, sizeof(description->id)) < 0 ? -EINVAL : 0;
++	case EVIOCGEFFECTS:
++		value = any_bit(description->ff, sizeof(description->ff)) ? MAX_EFFECTS : 0;
++		return answer(config, request, &value, sizeof(value)) < 0 ? -EINVAL : 0;
++	case EVIOCGRAB:
++	case EVIOCREVOKE:
++	case EVIOCSCLOCKID:
++		return 0;
++	case EVIOCSFF:
++		if (!any_bit(description->ff, sizeof(description->ff)))
++			return -ENOSYS;
++		return upload_effect(tracee, config, device, argument);
++	case EVIOCRMFF:
++		if (!any_bit(description->ff, sizeof(description->ff)))
++			return -ENOSYS;
++		return erase_effect(tracee, config, device, argument);
++	case EVIOCGREP:
++	case EVIOCSREP:
++		return -ENOSYS;
++	default:
++		break;
++	}
++
++	if (_IOC_DIR(request) != _IOC_READ)
++		return -EINVAL;
++
++	if (number == _IOC_NR(EVIOCGNAME(0)))
++		return answer_string(config, request, description->name);
++	if (number == _IOC_NR(EVIOCGPHYS(0)))
++		return -ENOENT;
++	if (number == _IOC_NR(EVIOCGUNIQ(0)))
++		return answer_string(config, request, description->uniq);
++	if (number == _IOC_NR(EVIOCGPROP(0)))
++		return answer(config, request, description->prop, sizeof(description->prop));
++	if (number == _IOC_NR(EVIOCGKEY(0)))
++		return answer(config, request, none, BYTES(KEY_MAX));
++	if (number == _IOC_NR(EVIOCGLED(0)))
++		return answer(config, request, none, BYTES(LED_MAX));
++	if (number == _IOC_NR(EVIOCGSND(0)))
++		return answer(config, request, none, BYTES(SND_MAX));
++	if (number == _IOC_NR(EVIOCGSW(0)))
++		return answer(config, request, none, BYTES(SW_MAX));
++	if (number >= 0x20 && number < 0x20 + EV_CNT)
++		return answer_bits(config, request, description, number - 0x20);
++	if (number >= 0x40 && number < 0x40 + ABS_CNT) {
++		unsigned int axis = number - 0x40;
++		if ((description->abs[axis / 8] & (1u << (axis % 8))) == 0)
++			return -EINVAL;
++		return answer(config, request, &description->absinfo[axis],
++			sizeof(description->absinfo[axis])) < 0 ? -EINVAL : 0;
++	}
++	return -EINVAL;
++}
++
++static int enter_start(Extension *extension, Tracee *tracee)
++{
++	Config *config = talloc_get_type_abort(extension->config, Config);
++	Device *device;
++	word_t request;
++	int status;
++
++	reset(config);
++
++	if (is_32on64_mode(tracee) || get_sysnum(tracee, ORIGINAL) != PR_ioctl)
++		return 0;
++
++	request = peek_reg(tracee, CURRENT, SYSARG_2) & 0xffffffff;
++	if (_IOC_TYPE(request) != 'E')
++		return 0;
++
++	device = fd_device(tracee, (int) peek_reg(tracee, CURRENT, SYSARG_1));
++	if (device == NULL)
++		return 0;
++
++	status = handle_ioctl(tracee, config, device);
++	if (status == 1 && config->action == WRITTEN) {
++		tracee->restart_how = PTRACE_SYSCALL;
++		return 1;
++	}
++
++	if (status < 0)
++		config->out_size = 0;
++
++	set_sysnum(tracee, PR_void);
++	config->action = RESULT;
++	config->result = (word_t) status;
++	tracee->restart_how = PTRACE_SYSCALL;
++	return 1;
++}
++
++/* After PRoot translated the paths.  */
++static int enter_end(Extension *extension, Tracee *tracee, int status)
++{
++	Config *config = talloc_get_type_abort(extension->config, Config);
++	char path[PATH_MAX];
++
++	if (status < 0 || config->action != NONE || is_32on64_mode(tracee))
++		return 0;
++
++	switch (get_sysnum(tracee, CURRENT)) {
++	case PR_open:
++		return handle_open(tracee, config, SYSARG_1, SYSARG_2);
++	case PR_openat:
++		return handle_open(tracee, config, SYSARG_2, SYSARG_3);
++	case PR_stat:
++	case PR_lstat:
++		config->stat_number = sysarg_event_number(tracee, SYSARG_1, path);
++		return 0;
++	case PR_newfstatat:
++		config->stat_number = sysarg_event_number(tracee, SYSARG_2, path);
++		return 0;
++	default:
++		return 0;
++	}
++}
++
++/* Say the file or the socket is the character device 13:(64+N).  */
++static void fake_stat(Tracee *tracee, Sysnum sysnum, unsigned int number)
++{
++	struct stat stat_;
++	word_t address;
++
++	address = peek_reg(tracee, ORIGINAL, sysnum == PR_newfstatat ? SYSARG_3 : SYSARG_2);
++	if (read_data(tracee, &stat_, address, sizeof(stat_)) < 0)
++		return;
++	stat_.st_mode = S_IFCHR | 0660;
++	stat_.st_rdev = makedev(13, 64 + number);
++	stat_.st_size = 0;
++	(void) write_data(tracee, address, &stat_, sizeof(stat_));
++}
++
++/* The same for statx(2), which PRoot answers in one place whether
++ * the kernel ran it or a seccomp filter refused it (tracee/statx.c).
++ * The path is the host's, or "socket:[inode]" for a descriptor.  */
++static int fake_statx(struct statx_syscall_state *state)
++{
++	int number = event_number(state->host_path);
++	unsigned long long inode;
++	char end;
++
++	if (number < 0 && nb_devices != 0
++	    && sscanf(state->host_path, "socket:[%llu%c", &inode, &end) == 2 && end == ']') {
++		Device *device = find_device(inode);
++		if (device != NULL)
++			number = (int) device->number;
++	}
++	if (number < 0)
++		return 0;
++
++	state->statx_buf.stx_mode = (uint16_t) (S_IFCHR | 0660);
++	state->statx_buf.stx_rdev_major = 13;
++	state->statx_buf.stx_rdev_minor = 64 + (unsigned int) number;
++	state->statx_buf.stx_size = 0;
++	state->updated_stats = true;
++	return 0;
++}
++
++static int exit_start(Extension *extension, Tracee *tracee)
++{
++	Config *config = talloc_get_type_abort(extension->config, Config);
++	word_t result = peek_reg(tracee, CURRENT, SYSARG_RESULT);
++
++	switch (config->action) {
++	case OPEN:
++		connect_device(tracee, config, result);
++		return 1;
++
++	case RESULT:
++		result = config->result;
++		break;
++
++	case WRITTEN:
++		/* A full socket means the host stopped reading; the
++		 * effect is lost but the tracee need not know.  */
++		result = 0;
++		break;
++
++	default:
++		return 0;
++	}
++
++	if (config->out_size != 0 && (int) result >= 0
++	    && write_data(tracee, config->out_address, config->out, config->out_size) < 0)
++		result = (word_t) -EFAULT;
++
++	poke_reg(tracee, SYSARG_RESULT, result);
++	reset(config);
++	return 1;
++}
++
++/* After PRoot (and the other extensions) handled the result.  */
++static int exit_end(Extension *extension, Tracee *tracee)
++{
++	Config *config = talloc_get_type_abort(extension->config, Config);
++	Sysnum sysnum = get_sysnum(tracee, ORIGINAL);
++	word_t result = peek_reg(tracee, CURRENT, SYSARG_RESULT);
++	int number = config->stat_number;
++	Device *device;
++
++	config->stat_number = -1;
++
++	if ((int) result != 0 || is_32on64_mode(tracee))
++		return 0;
++
++	switch (sysnum) {
++	case PR_stat:
++	case PR_lstat:
++		break;
++
++	case PR_fstat:
++		device = fd_device(tracee, (int) peek_reg(tracee, ORIGINAL, SYSARG_1));
++		number = device != NULL ? (int) device->number : -1;
++		break;
++
++	case PR_newfstatat:
++		if (number < 0 && (peek_reg(tracee, ORIGINAL, SYSARG_4) & AT_EMPTY_PATH) != 0) {
++			device = fd_device(tracee, (int) peek_reg(tracee, ORIGINAL, SYSARG_1));
++			number = device != NULL ? (int) device->number : -1;
++		}
++		break;
++
++	default:
++		return 0;
++	}
++
++	if (number >= 0)
++		fake_stat(tracee, sysnum, (unsigned int) number);
++	return 0;
++}
++
++static FilteredSysnum filtered_sysnums[] = {
++	{ PR_fstat,		FILTER_SYSEXIT },
++	{ PR_ioctl,		FILTER_SYSEXIT },
++	{ PR_lstat,		FILTER_SYSEXIT },
++	{ PR_newfstatat,	FILTER_SYSEXIT },
++	{ PR_open,		FILTER_SYSEXIT },
++	{ PR_openat,		FILTER_SYSEXIT },
++	{ PR_stat,		FILTER_SYSEXIT },
++	/* So that PRoot answers it (see fake_statx).  */
++	{ PR_statx,		FILTER_SYSEXIT },
++	FILTERED_SYSNUM_END,
++};
++
++static Config *new_config(Extension *extension)
++{
++	Config *config = talloc_zero(extension, Config);
++	if (config != NULL)
++		reset(config);
++	return config;
++}
++
++int evdev_callback(Extension *extension, ExtensionEvent event, intptr_t data1, intptr_t data2 UNUSED)
++{
++	switch (event) {
++	case INITIALIZATION: {
++		const char *path = (const char *) data1;
++
++		if (path == NULL || path[0] != '/' || realpath(path, directory) == NULL)
++			return -1;
++		directory_length = strlen(directory);
++		while (directory_length > 1 && directory[directory_length - 1] == '/')
++			directory[--directory_length] = '\0';
++
++		extension->config = new_config(extension);
++		if (extension->config == NULL)
++			return -1;
++
++		extension->filtered_sysnums = filtered_sysnums;
++		return 0;
++	}
++
++	case INHERIT_PARENT:
++		return 1;
++
++	case INHERIT_CHILD:
++		extension->config = new_config(extension);
++		if (extension->config == NULL)
++			return -1;
++		extension->filtered_sysnums = filtered_sysnums;
++		return 0;
++
++	case SYSCALL_ENTER_START:
++		return enter_start(extension, TRACEE(extension));
++
++	case SYSCALL_ENTER_END:
++		return enter_end(extension, TRACEE(extension), (int) data1);
++
++	case SYSCALL_EXIT_START:
++		return exit_start(extension, TRACEE(extension));
++
++	case SYSCALL_EXIT_END:
++		return exit_end(extension, TRACEE(extension));
++
++	case STATX_SYSCALL:
++		return fake_statx((struct statx_syscall_state *) data1);
++
++	case SYSCALL_CHAINED_EXIT: {
++		Config *config = talloc_get_type_abort(extension->config, Config);
++		if (config->action == CONNECT)
++			check_connect(TRACEE(extension), config);
++		return 0;
++	}
++
++	default:
++		return 0;
++	}
++}
+diff --git a/src/extension/extension.h b/src/extension/extension.h
+index fbe228f..49e41d3 100644
+--- a/src/extension/extension.h
++++ b/src/extension/extension.h
+@@ -208,5 +208,6 @@ extern int fix_symlink_size_callback(Extension *extension, ExtensionEvent event,
+ extern int ashmem_memfd_callback(Extension *extension, ExtensionEvent event, intptr_t d1, intptr_t d2);
+ extern int mountinfo_callback(Extension *extension, ExtensionEvent event, intptr_t d1, intptr_t d2);
+ extern int netlink_callback(Extension *extension, ExtensionEvent event, intptr_t d1, intptr_t d2);
++extern int evdev_callback(Extension *extension, ExtensionEvent event, intptr_t d1, intptr_t d2);
+ 
+ #endif /* EXTENSION_H */
+diff --git a/src/syscall/seccomp.c b/src/syscall/seccomp.c
+index fdc927f..f7ded28 100644
+--- a/src/syscall/seccomp.c
++++ b/src/syscall/seccomp.c
+@@ -273,27 +273,31 @@ static int add_trace_ioctl_requests(struct sock_fprog *program, word_t syscall,
+ {
+ 	const size_t request_offset = offsetof(struct seccomp_data, args[1]);
+ 
+-	#define LENGTH_TRACE_IOCTL 10
++	#define LENGTH_TRACE_IOCTL 12
+ 	struct sock_filter statements[LENGTH_TRACE_IOCTL] = {
+ 
+ 
+-		BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, syscall, 0, 9),
++		BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, syscall, 0, 11),
+ 
+ 
+ 		BPF_STMT(BPF_LD + BPF_W + BPF_ABS, request_offset),
+ 
+-		BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, TCSETSF,  5, 0),
+-		BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, TCGETS2,  4, 0),
+-		BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, TCSETS2,  3, 0),
+-		BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, TCSETSW2, 2, 0),
+-		BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, TCSETSF2, 1, 0),
+-		BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, (uint32_t) FICLONE, 0, 1),
++		BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, TCSETSF,  7, 0),
++		BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, TCGETS2,  6, 0),
++		BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, TCSETS2,  5, 0),
++		BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, TCSETSW2, 4, 0),
++		BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, TCSETSF2, 3, 0),
++		BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, (uint32_t) FICLONE, 2, 0),
++
++		/* The evdev requests, _IOC_TYPE 'E' (extension/evdev).  */
++		BPF_STMT(BPF_ALU + BPF_AND + BPF_K, 0xff00),
++		BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, 'E' << 8, 0, 1),
+ 
+ 		BPF_STMT(BPF_RET + BPF_K, SECCOMP_RET_TRACE + flag),
+ 		BPF_STMT(BPF_RET + BPF_K, SECCOMP_RET_ALLOW)
+ 	};
+ 
+-	DEBUG_FILTER("FILTER:     trace if syscall == %ld and a termios2/TCSETSF/FICLONE request\n",
++	DEBUG_FILTER("FILTER:     trace if syscall == %ld and a termios2/TCSETSF/FICLONE/evdev request\n",
+ 		syscall);
+ 
+ 	return add_statements(program, LENGTH_TRACE_IOCTL, statements);
