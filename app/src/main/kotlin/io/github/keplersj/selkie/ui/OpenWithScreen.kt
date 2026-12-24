@@ -80,8 +80,9 @@ fun OpenWithContent(
                         }
                     }
                     MutedText("Selkie copies this one file into the container's Downloads and opens the copy. Everything " +
-                        "in that container can read it. What the app saves stays in the container: the original " +
-                        "isn't changed.", Modifier.padding(horizontal = 4.dp))
+                        "in that container can read it. The original changes only if you say so: when the app closes " +
+                        "and the copy has changed, Selkie asks whether to save it back, where Android allows that.",
+                        Modifier.padding(horizontal = 4.dp))
                 }
             }
         }

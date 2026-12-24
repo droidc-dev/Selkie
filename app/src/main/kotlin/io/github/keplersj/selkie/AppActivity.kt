@@ -1,5 +1,12 @@
 package io.github.keplersj.selkie
 
+import androidx.compose.runtime.rememberCoroutineScope
+import io.github.keplersj.selkie.engine.engineEnvFrom
+import io.github.keplersj.selkie.files.HomeFiles
+import io.github.keplersj.selkie.files.OpenWith
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import android.app.ActivityManager
 import android.content.ComponentName
 import android.content.Context
@@ -79,6 +86,12 @@ class AppActivity : ComponentActivity() {
     internal companion object {
         /** A file for the app to open, as a path in the container: set only by [OpenWithActivity]. */
         const val EXTRA_FILE = "file"
+        /** The Android file the copy was made from, when Android let Selkie write to it. */
+        const val EXTRA_SOURCE = "source"
+        const val EXTRA_SOURCE_NAME = "source-name"
+        /** The copy on disk, and what it held when it was made. */
+        const val EXTRA_COPY = "copy"
+        const val EXTRA_FINGERPRINT = "fingerprint"
 
         fun taskDescription(target: AppShortcuts.Target): ActivityManager.TaskDescription =
             GuestBranding(target.container).taskDescription(target.name)
@@ -100,6 +113,12 @@ class AppActivity : ComponentActivity() {
         var problem by remember { mutableStateOf<String?>(null) }
         var gone by remember { mutableStateOf(false) }
         var wasRunning by remember { mutableStateOf(false) }
+        /** The copy the app changed, once the app has closed: asked about before this window goes. */
+        var changed by remember { mutableStateOf<java.io.File?>(null) }
+        var sendProblem by remember { mutableStateOf<String?>(null) }
+        val scope = rememberCoroutineScope()
+        val source = remember { intent?.getStringExtra(EXTRA_SOURCE)?.let(android.net.Uri::parse)?.takeIf { it.scheme == "content" } }
+        val sourceName = remember { intent?.getStringExtra(EXTRA_SOURCE_NAME) ?: "the file" }
 
         LaunchedEffect(Unit) { service.selectContainer(target.container) }
 
@@ -159,7 +178,32 @@ class AppActivity : ComponentActivity() {
         LaunchedEffect(opened, desktop, mine) {
             if (!opened) return@LaunchedEffect
             if (desktop is DesktopState.Running && mine) wasRunning = true
-            if (wasRunning && (desktop is DesktopState.Stopped || !mine)) finishAndRemoveTask()
+            if (wasRunning && (desktop is DesktopState.Stopped || !mine)) {
+                val copy = if (source == null) null else withContext(Dispatchers.IO) {
+                    val root = engineEnvFrom(this@AppActivity, dns = emptyList()).droidcRoot
+                    OpenWith.changedCopy(HomeFiles.homeDir(root, target.container), intent?.getStringExtra(EXTRA_COPY),
+                        intent?.getStringExtra(EXTRA_FINGERPRINT))
+                }
+                if (copy == null) finishAndRemoveTask() else changed = copy
+            }
+        }
+
+        changed?.let { copy ->
+            BackHandler { finishAndRemoveTask() }
+            SendBack(sourceName, target.container, sendProblem,
+                onSave = {
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) {
+                            runCatching {
+                                contentResolver.openOutputStream(source!!, "wt")!!.use { OpenWith.sendBack(copy, it) }
+                            }.isSuccess
+                        }
+                        if (ok) finishAndRemoveTask()
+                        else sendProblem = "Android didn't let Selkie write to $sourceName. The changed copy is still in ${target.container}'s Downloads."
+                    }
+                },
+                onKeep = { finishAndRemoveTask() })
+            return
         }
 
         when {
@@ -179,6 +223,22 @@ class AppActivity : ComponentActivity() {
             else -> DesktopScreen(service,
                 onTerminal = { openSelkie() },
                 onBack = { if (state.desktop is DesktopState.Stopped) finishAndRemoveTask() else moveTaskToBack(true) })
+        }
+    }
+}
+
+/** Asked when the app has closed and the copy it was given has changed (canvas: Phone-OpenWith). */
+@Composable
+internal fun SendBack(name: String, container: String, problem: String?, onSave: () -> Unit, onKeep: () -> Unit) {
+    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp), Alignment.Center) {
+        SelkieCard(Modifier.widthIn(max = 480.dp).fillMaxWidth(), tone = CardTone.Low) {
+            Text("Save the changes to $name?", style = MaterialTheme.typography.titleLarge)
+            MutedText(problem ?: ("The app worked on a copy in $container's Downloads, and the copy has changed. Saving " +
+                "replaces the Android file with it. Either way, the copy stays in $container."))
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp, Alignment.End)) {
+                TextButton(onKeep) { Text(if (problem == null) "Not now" else "Done") }
+                if (problem == null) Button(onSave) { Text("Save") }
+            }
         }
     }
 }

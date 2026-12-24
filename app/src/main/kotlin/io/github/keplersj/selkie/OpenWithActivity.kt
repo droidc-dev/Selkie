@@ -86,12 +86,22 @@ class OpenWithActivity : ComponentActivity() {
                         onOpen = { t ->
                             busy = true
                             scope.launch {
-                                val path = withContext(Dispatchers.IO) { copyIn(root, t.container, uri!!, name) }
+                                val copy = withContext(Dispatchers.IO) { copyIn(root, t.container, uri!!, name) }
                                 busy = false
-                                if (path == null) problem = "Selkie couldn't copy $name into ${t.container}."
+                                if (copy == null) problem = "Selkie couldn't copy $name into ${t.container}."
                                 else {
-                                    startActivity(AppShortcuts.intent(this@OpenWithActivity, t.container, t.app)
-                                        .putExtra(AppActivity.EXTRA_FILE, path))
+                                    val open = AppShortcuts.intent(this@OpenWithActivity, t.container, t.app)
+                                        .putExtra(AppActivity.EXTRA_FILE, copy.guestPath)
+                                    // Only when Android let Selkie write to the file can a changed copy go back.
+                                    if (intent.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION != 0 && copy.fingerprint != null) {
+                                        open.putExtra(AppActivity.EXTRA_SOURCE, uri.toString())
+                                            .putExtra(AppActivity.EXTRA_SOURCE_NAME, name)
+                                            .putExtra(AppActivity.EXTRA_COPY, copy.file.path)
+                                            .putExtra(AppActivity.EXTRA_FINGERPRINT, copy.fingerprint)
+                                        open.clipData = android.content.ClipData.newRawUri(name, uri)
+                                        open.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                                    }
+                                    startActivity(open)
                                     finish()
                                 }
                             }
@@ -106,13 +116,16 @@ class OpenWithActivity : ComponentActivity() {
         }
     }
 
-    /** Copies the file into [container]'s Downloads and returns the copy's path as the container sees it. */
-    private fun copyIn(root: java.io.File, container: String, uri: Uri, name: String): String? = runCatching {
+    /** The copy on disk, its path as the container sees it, and what it held when it was made. */
+    private class Copy(val file: java.io.File, val guestPath: String, val fingerprint: String?)
+
+    /** Copies the file into [container]'s Downloads. */
+    private fun copyIn(root: java.io.File, container: String, uri: Uri, name: String): Copy? = runCatching {
         val home = HomeFiles.homeDir(root, container)
         val top = HomeFiles.top(home) ?: return null
         val guestHome = OpenWith.guestHome(home, top) ?: return null
         val saved = contentResolver.openInputStream(uri)?.use { ShareIn.save(top, OpenWith.FOLDER, name, it) } ?: return null
-        OpenWith.guestPath(guestHome, saved)
+        Copy(saved, OpenWith.guestPath(guestHome, saved), OpenWith.fingerprint(saved))
     }.getOrNull()
 
     private fun displayName(uri: Uri): String? = runCatching {

@@ -792,6 +792,12 @@ fun ContainerAccessUnsignedPreview() = PreviewFrame {
 
 @PhonePreviews
 @Composable
+fun OpenWithSendBackPreview() = PreviewFrame {
+    io.github.keplersj.selkie.SendBack("notes.md", "default", problem = null, onSave = noop, onKeep = noop)
+}
+
+@PhonePreviews
+@Composable
 fun OpenWithPreview() = PreviewFrame {
     OpenWithContent(name = "meeting-notes.md", kind = "text/markdown",
         targets = listOf(

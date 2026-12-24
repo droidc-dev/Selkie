@@ -34,4 +34,38 @@ class OpenWithTest {
         assertEquals("this kind of file", OpenWith.kind("application/octet-stream"))
         assertEquals("text/markdown", OpenWith.kind("text/markdown"))
     }
+
+    @org.junit.Rule @JvmField val tmp = org.junit.rules.TemporaryFolder()
+
+    @org.junit.Test fun a_copy_goes_back_only_when_it_changed_and_is_still_a_plain_file_in_the_home() {
+        val home = tmp.newFolder("home")
+        val downloads = java.io.File(home, "kepler/Downloads").apply { mkdirs() }
+        val copy = java.io.File(downloads, "notes.md").apply { writeText("one") }
+        val before = OpenWith.fingerprint(copy)!!
+        org.junit.Assert.assertEquals(64, before.length)
+        org.junit.Assert.assertNull("unchanged", OpenWith.changedCopy(home, copy.path, before))
+        copy.writeText("two")
+        org.junit.Assert.assertEquals(copy.canonicalFile, OpenWith.changedCopy(home, copy.path, before))
+        val out = java.io.ByteArrayOutputStream()
+        org.junit.Assert.assertEquals(3L, OpenWith.sendBack(copy, out))
+        org.junit.Assert.assertEquals("two", out.toString())
+
+        // Nothing to compare with, or nothing there.
+        org.junit.Assert.assertNull(OpenWith.changedCopy(home, copy.path, null))
+        org.junit.Assert.assertNull(OpenWith.changedCopy(home, null, before))
+        org.junit.Assert.assertNull(OpenWith.changedCopy(home, java.io.File(downloads, "gone.md").path, before))
+        // Outside the home, by name or by dots.
+        val secret = tmp.newFile("secret").apply { writeText("key") }
+        org.junit.Assert.assertNull(OpenWith.changedCopy(home, secret.path, before))
+        org.junit.Assert.assertNull(OpenWith.changedCopy(home, java.io.File(downloads, "../../../secret").path, before))
+        // The copy swapped for a link, and a folder on the way swapped for one.
+        copy.delete()
+        java.nio.file.Files.createSymbolicLink(copy.toPath(), secret.toPath())
+        org.junit.Assert.assertNull(OpenWith.changedCopy(home, copy.path, before))
+        val inside = java.io.File(home, "kepler/real.md").apply { writeText("x") }
+        val link = java.io.File(home, "kepler/Linked")
+        java.nio.file.Files.createSymbolicLink(link.toPath(), inside.parentFile.toPath())
+        org.junit.Assert.assertNull(OpenWith.changedCopy(home, java.io.File(link, "real.md").path, before))
+        org.junit.Assert.assertNotNull(OpenWith.changedCopy(home, inside.path, before))
+    }
 }
