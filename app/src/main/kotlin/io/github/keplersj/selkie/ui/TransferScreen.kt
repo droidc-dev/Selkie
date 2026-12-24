@@ -96,6 +96,20 @@ internal fun backupAllResult(done: Map<String, ContainerBackup.Saved>, failed: L
     ).joinToString(". ").ifEmpty { "Nothing to back up" }
 }
 
+/** What Selkie asks when a backup file is shared to it. */
+internal data class BackupAsk(val title: String, val body: String, val canRestore: Boolean)
+
+internal fun backupArrived(container: String, image: String, here: Boolean, blocked: String?): BackupAsk = when {
+    !here -> BackupAsk("$container isn't on this device",
+        "This is a Selkie backup of $container, made from $image. Create $container in Selkie first, then share the " +
+            "backup again or use Restore from a backup file. You can also keep it as a file in a container.", false)
+    blocked != null -> BackupAsk("Can't restore into $container now", blocked, false)
+    else -> BackupAsk("Restore $container's files?",
+        "This is a Selkie backup of $container. Its files replace files with the same name in $container's home folder; " +
+            "files that are only in the container stay. System changes in the backup are left out here: restore from " +
+            "Selkie's Moving to a new phone screen to choose them.", true)
+}
+
 internal fun restoreResult(container: String, r: ContainerBackup.Restored): String =
     listOfNotNull("Restored ${r.files} files into $container",
         if (r.refused > 0) "${r.refused} entries were refused" else null,
@@ -206,7 +220,8 @@ fun TransferContent(
 
 internal const val SEND_NOTE = "A folder can be internal storage, an SD card, a USB drive or a cloud folder. " +
     "Another device goes through Android's share sheet, such as Quick Share to a device nearby: Selkie first makes " +
-    "the backup in its own space, so it needs that much room free, and removes it the next time you send one."
+    "the backup in its own space, so it needs that much room free, and removes it the next time you send one. " +
+    "On the other device, choosing Selkie offers to restore it."
 
 /** A backup written into Selkie's cache to be handed to Android's share sheet. */
 internal object BackupShare {
@@ -351,7 +366,7 @@ fun TransferScreen(service: SessionService, onCreateAgain: (ContainerMemo.Entry)
                     busy = null
                     file.fold(
                         onSuccess = { f ->
-                            result = "$name's backup is ready to send. On the other device, save it, then use Restore from a backup file."
+                            result = "$name's backup is ready to send. On the other device, choose Selkie to restore it, or save the file and use Restore from a backup file."
                             runCatching { ctx.startActivity(BackupShare.intent(ctx, f)) }
                                 .onFailure { result = "No app on this phone can send the backup." }
                         },

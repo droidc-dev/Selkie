@@ -68,6 +68,56 @@ class ShareActivity : ComponentActivity() {
                     else state.containers.map { it.name }
                         .filter { service.allows(it, Bridge.Files) && !rootModeEnabled(this, it) }
                         .mapNotNull { name -> HomeFiles.top(HomeFiles.homeDir(root, name))?.let { ShareTarget(name, folder) } }
+                    // One shared file that is a Selkie backup: offer to restore it, as its sender meant.
+                    val backup by androidx.compose.runtime.produceState<io.github.keplersj.selkie.transfer.ContainerBackup.Note?>(null) {
+                        value = items.singleOrNull()?.uri?.let { u ->
+                            withContext(Dispatchers.IO) {
+                                runCatching { contentResolver.openInputStream(u)?.buffered()
+                                    ?.use(io.github.keplersj.selkie.transfer.ContainerBackup::readNote) }.getOrNull()
+                            }
+                        }
+                    }
+                    var asFile by remember { mutableStateOf(false) }
+                    val note = backup
+                    if (note != null && !asFile && result == null && state != null) {
+                        val summary = io.github.keplersj.selkie.ui.summaries(state).firstOrNull { it.name == note.container }
+                        val ask = io.github.keplersj.selkie.ui.backupArrived(note.container,
+                            io.github.keplersj.selkie.ui.imageTitle(note.image), here = summary != null,
+                            blocked = if (summary == null) null else io.github.keplersj.selkie.ui.backupBlocked(
+                                running = summary.running || state.desktopContainer == note.container,
+                                rootMode = rootModeEnabled(this, note.container)))
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = { finish() },
+                            title = { androidx.compose.material3.Text(ask.title) },
+                            text = { androidx.compose.material3.Text(ask.body) },
+                            confirmButton = {
+                                androidx.compose.material3.TextButton(enabled = !busy, onClick = {
+                                    if (!ask.canRestore) {
+                                        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                        finish()
+                                    } else {
+                                        busy = true
+                                        scope.launch {
+                                            result = withContext(Dispatchers.IO) {
+                                                runCatching {
+                                                    contentResolver.openInputStream(items.single().uri!!)!!.buffered().use { input ->
+                                                        io.github.keplersj.selkie.ui.restoreResult(note.container,
+                                                            io.github.keplersj.selkie.transfer.ContainerBackup.restore(input,
+                                                                HomeFiles.homeDir(root, note.container)))
+                                                    }
+                                                }.getOrElse { "Couldn't restore the backup: ${it.message ?: it.javaClass.simpleName}" }
+                                            }
+                                            busy = false
+                                        }
+                                    }
+                                }) { androidx.compose.material3.Text(if (ask.canRestore) "Restore" else "Open Selkie") }
+                            },
+                            dismissButton = {
+                                androidx.compose.material3.TextButton(enabled = !busy, onClick = { asFile = true }) {
+                                    androidx.compose.material3.Text("Keep as a file")
+                                }
+                            })
+                    }
                     ShareContent(
                         what = if (items.isEmpty()) null else ShareIn.count(items.map { it.mime }),
                         targets = targets,

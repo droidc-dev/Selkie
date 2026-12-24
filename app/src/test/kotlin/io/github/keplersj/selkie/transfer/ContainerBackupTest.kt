@@ -197,4 +197,13 @@ class ContainerBackupTest {
         assertEquals(dir, again)
         assertEquals(0, again.list()!!.size)
     }
+
+    @Test fun a_shared_backup_is_restored_only_into_a_container_that_is_here_and_stopped() {
+        val ok = io.github.keplersj.selkie.ui.backupArrived("work", "Fedora", here = true, blocked = null)
+        assertTrue(ok.canRestore)
+        assertFalse(io.github.keplersj.selkie.ui.backupArrived("work", "Fedora", here = false, blocked = null).canRestore)
+        val running = io.github.keplersj.selkie.ui.backupArrived("work", "Fedora", here = true, blocked = "Running.")
+        assertFalse(running.canRestore)
+        assertEquals("Running.", running.body)
+    }
 }
