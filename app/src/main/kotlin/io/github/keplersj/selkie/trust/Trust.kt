@@ -42,6 +42,8 @@ enum class Bridge(val needs: TrustLevel) {
     SharedFolders(TrustLevel.Trusted),
     /** USB devices and wireless debugging. Android asks for each device itself. */
     Devices(TrustLevel.Trusted),
+    /** The device's own graphics chip. What an image sends it goes to the phone's GPU driver. */
+    Gpu(TrustLevel.Trusted),
 
     Notifications(TrustLevel.Connected),
     /** Playback controls in the shade, on the lock screen and on a headset. */

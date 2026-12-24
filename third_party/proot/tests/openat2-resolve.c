@@ -5,8 +5,8 @@
  * Builds a small tree in <scratch-dir> and checks what openat2 answers
  * for each case.  Run natively first: the host kernel is the reference
  * for every case.  Run under proot with --proot, where the cases proot
- * deliberately refuses (RESOLVE_IN_ROOT, RESOLVE_NO_XDEV: ENOSYS;
- * RESOLVE_CACHED: EAGAIN) must answer exactly that.  Exits 1 when a
+ * deliberately refuses (RESOLVE_NO_XDEV: ENOSYS; RESOLVE_CACHED: EAGAIN)
+ * must answer exactly that.  Exits 1 when a
  * case fails.  The raw syscall is used: glibc < 2.43 has no wrapper.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -101,6 +101,8 @@ int main(int argc, char **argv)
 	must(symlink("loop", "d/loop"), "symlink loop");
 	must(symlink("../nope", "d/esc"), "symlink esc");
 	must(symlink("sub/../../d/f", "d/deep"), "symlink deep");
+	must(symlink("/f", "d/rootf"), "symlink rootf");
+	must(symlink("/sub/../../f", "d/rootup"), "symlink rootup");
 	/* Absolute paths and links name the scratch dir as the caller sees it
 	 * (the guest path under proot), so they only resolve when proot
 	 * translates them. */
@@ -181,8 +183,45 @@ int main(int argc, char **argv)
 	check("BENEATH magic link from /proc/self", procself, big, O_RDONLY, 0, R_BENEATH, 0, NULL, EXDEV, 0, NULL);
 	check("BENEATH /proc/self status", procself, "status", O_RDONLY, 0, R_BENEATH, 0, NULL, 0, 0, NULL);
 
+	/* RESOLVE_IN_ROOT: d/ is the root of the walk (what FEX does with
+	 * its x86 root file system) */
+	check("IN_ROOT f", d, "f", O_RDONLY, 0, R_IN_ROOT, 0, NULL, 0, 0, "d/f");
+	check("IN_ROOT /f", d, "/f", O_RDONLY, 0, R_IN_ROOT, 0, NULL, 0, 0, "d/f");
+	check("IN_ROOT / (directory)", d, "/", O_RDONLY | O_DIRECTORY, 0, R_IN_ROOT, 0, NULL, 0, 0, "d");
+	check("IN_ROOT ../f", d, "../f", O_RDONLY, 0, R_IN_ROOT, 0, NULL, 0, 0, "d/f");
+	check("IN_ROOT ../../outside", d, "../../outside", O_RDONLY, 0, R_IN_ROOT, 0, NULL, ENOENT, 0, NULL);
+	check("IN_ROOT /sub/../../sub", d, "/sub/../../sub", O_RDONLY | O_DIRECTORY, 0, R_IN_ROOT, 0, NULL, 0, 0, "d/sub");
+	check("IN_ROOT symlink to ../outside", d, "up", O_RDONLY, 0, R_IN_ROOT, 0, NULL, ENOENT, 0, NULL);
+	check("IN_ROOT symlink to /", d, "abs", O_RDONLY | O_DIRECTORY, 0, R_IN_ROOT, 0, NULL, 0, 0, "d");
+	check("IN_ROOT abs/f", d, "abs/f", O_RDONLY, 0, R_IN_ROOT, 0, NULL, 0, 0, "d/f");
+	check("IN_ROOT abs/sub/", d, "abs/sub/", O_RDONLY | O_DIRECTORY, 0, R_IN_ROOT, 0, NULL, 0, 0, "d/sub");
+	check("IN_ROOT symlink to /f", d, "rootf", O_RDONLY, 0, R_IN_ROOT, 0, NULL, 0, 0, "d/f");
+	check("IN_ROOT symlink to /sub/../../f", d, "rootup", O_RDONLY, 0, R_IN_ROOT, 0, NULL, 0, 0, "d/f");
+	check("IN_ROOT symlink to the caller's path", d, "gabs", O_RDONLY, 0, R_IN_ROOT, 0, NULL, ENOENT, 0, NULL);
+	check("IN_ROOT symlink through ../", d, "deep", O_RDONLY, 0, R_IN_ROOT, 0, NULL, ENOENT, 0, NULL);
+	check("IN_ROOT inner symlink rel/", d, "rel/", O_RDONLY | O_DIRECTORY, 0, R_IN_ROOT, 0, NULL, 0, 0, "d/sub");
+	check("IN_ROOT subup/f", d, "subup/f", O_RDONLY, 0, R_IN_ROOT, 0, NULL, 0, 0, "d/f");
+	check("IN_ROOT symlink loop", d, "loop", O_RDONLY, 0, R_IN_ROOT, 0, NULL, ELOOP, 0, NULL);
+	check("IN_ROOT abs, O_PATH|NOFOLLOW", d, "abs", O_PATH | O_NOFOLLOW, 0, R_IN_ROOT, 0, NULL, 0, 0, NULL);
+	check("IN_ROOT rootf, O_NOFOLLOW", d, "rootf", O_RDONLY | O_NOFOLLOW, 0, R_IN_ROOT, 0, NULL, ELOOP, 0, NULL);
+	check("IN_ROOT|NO_SYMLINKS rootf", d, "rootf", O_RDONLY, 0, R_IN_ROOT | R_NO_SYM, 0, NULL, ELOOP, 0, NULL);
+	check("IN_ROOT f/ ", d, "f/", O_RDONLY, 0, R_IN_ROOT, 0, NULL, ENOTDIR, 0, NULL);
+	check("IN_ROOT f/x", d, "f/x", O_RDONLY, 0, R_IN_ROOT, 0, NULL, ENOTDIR, 0, NULL);
+	check("IN_ROOT missing/../f", d, "missing/../f", O_RDONLY, 0, R_IN_ROOT, 0, NULL, ENOENT, 0, NULL);
+	check("IN_ROOT /missing", d, "/missing", O_RDONLY, 0, R_IN_ROOT, 0, NULL, ENOENT, 0, NULL);
+	check("IN_ROOT hard link", d, "hard", O_RDONLY, 0, R_IN_ROOT, 0, NULL, 0, 0, "d/f");
+	check("IN_ROOT hard link to a file outside", d, "/hard2", O_RDONLY, 0, R_IN_ROOT, 0, NULL, 0, 0, "outside");
+	check("IN_ROOT O_CREAT /sub/new4", d, "/sub/new4", O_CREAT | O_WRONLY, 0644, R_IN_ROOT, 0, NULL, 0, 0, "d/sub/new4");
+	check("IN_ROOT O_CREAT through ../nope link", d, "esc", O_CREAT | O_WRONLY, 0644, R_IN_ROOT, 0, NULL, 0, 0, "d/nope");
+	check("IN_ROOT O_CREAT|O_EXCL on a link", d, "rootf", O_CREAT | O_EXCL | O_WRONLY, 0644, R_IN_ROOT, 0, NULL, EEXIST, 0, NULL);
+	check("IN_ROOT magic link from /proc/self", procself, big, O_RDONLY, 0, R_IN_ROOT, 0, NULL, EXDEV, 0, NULL);
+	must(chdir("d"), "chdir d");
+	check("IN_ROOT AT_FDCWD /f", AT_FDCWD, "/f", O_RDONLY, 0, R_IN_ROOT, 0, NULL, 0, 0, "f");
+	check("IN_ROOT AT_FDCWD ../sub", AT_FDCWD, "../sub", O_RDONLY | O_DIRECTORY, 0, R_IN_ROOT, 0, NULL, 0, 0, "sub");
+	must(chdir(".."), "chdir ..");
+
 	/* refused by proot */
-	check("IN_ROOT f", d, "f", O_RDONLY, 0, R_IN_ROOT, 0, NULL, 0, ENOSYS, "d/f");
+	check("NO_XDEV|IN_ROOT f", d, "f", O_RDONLY, 0, R_NO_XDEV | R_IN_ROOT, 0, NULL, 0, ENOSYS, "d/f");
 	check("NO_XDEV f", d, "f", O_RDONLY, 0, R_NO_XDEV, 0, NULL, 0, ENOSYS, "d/f");
 	check("CACHED f", d, "f", O_RDONLY, 0, R_CACHED, 0, NULL, 0, EAGAIN, "d/f");
 	check("CACHED|O_CREAT", d, "new3", O_CREAT | O_WRONLY, 0644, R_CACHED, 0, NULL, EAGAIN, EAGAIN, NULL);

@@ -1,0 +1,37 @@
+From 4d3cf93145365c308bd56ed2015cc9375c5d5c45 Mon Sep 17 00:00:00 2001
+From: selkie <selkie@invalid>
+Date: Thu, 17 Dec 2026 05:07:10 +0000
+Subject: [PATCH] venus: destroy a device's object mutex after its objects
+
+vkr_device_destroy() destroyed object_mutex and then destroyed the
+objects the client left behind, each of which locks it in
+vkr_device_remove_object(). glibc lets that pass; bionic aborts the render
+worker ("pthread_mutex_lock called on a destroyed mutex") whenever a
+client exits without destroying everything, which vulkaninfo does.
+---
+ src/venus/vkr_device.c | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/src/venus/vkr_device.c b/src/venus/vkr_device.c
+index 9144180..6569c10 100644
+--- a/src/venus/vkr_device.c
++++ b/src/venus/vkr_device.c
+@@ -324,13 +324,16 @@ vkr_device_destroy(struct vkr_context *ctx, struct vkr_device *dev, bool destroy
+          vkr_log("vkDeviceWaitIdle(%p) failed(%d)", dev, (int32_t)result);
+    }
+ 
+-   mtx_destroy(&dev->object_mutex);
+-
+    if (!list_is_empty(&dev->objects)) {
+       list_for_each_entry_safe (struct vkr_object, obj, &dev->objects, track_head)
+          vkr_device_object_destroy(ctx, dev, obj);
+    }
+ 
++   /* after the objects: removing one takes the mutex, and bionic aborts on a
++    * lock of a destroyed mutex where glibc lets it pass
++    */
++   mtx_destroy(&dev->object_mutex);
++
+    list_for_each_entry_safe (struct vkr_queue, queue, &dev->queues, base.track_head)
+       vkr_queue_destroy(ctx, queue);
+ 

@@ -43,13 +43,20 @@ class ProotCommandBuilder(
     /** Android's shared storage, where the container's settings put it ([io.github.keplersj.selkie.storage.SharedStorage]). */
     private val storage: List<Bind> = emptyList(),
     private val hostUsbDir: File = File("/dev/bus/usb"),
+    /** Whether the container may reach the device's GPU, which its image has to be trusted for. */
+    gpu: Boolean = true,
     /** Root mode: every command goes through `su` and `droidc enter` instead of proot. */
     private val root: RootLauncher? = null,
 ) {
+    private val gpu = gpu && env.hasVenus
+
     fun prootArgs(rootMode: Boolean = false): List<String> = buildList {
         add(env.prootBin.path)
         add("--kill-on-exit")
         add("--link2symlink")
+        // Android's kernel has no System V IPC (semget, shmget, msgget give ENOSYS); proot plays it for the
+        // processes of one proot. Steam's client stops on an assertion without it.
+        add("--sysvipc")
         if (rootMode) add("-0") else { add("-i"); add("${env.uid}:${env.gid}") }
         add("-r"); add(spec.rootfs)
         add("-w"); add(spec.cwd)
@@ -62,8 +69,8 @@ class ProotCommandBuilder(
         bind(env.cgshimLib.path, CGSHIM_GUEST_PATH)
         bind(env.ifshimLib.path, IFSHIM_GUEST_PATH)
         bind(env.usbshimLib.path, USBSHIM_GUEST_PATH)
-        if (env.padshimLib.isFile) bind(env.padshimLib.path, PADSHIM_GUEST_PATH)
         if (env.xrshimLib.isFile) bind(env.xrshimLib.path, XRSHIM_GUEST_PATH)
+        if (env.bufshimLib.isFile) bind(env.bufshimLib.path, BUFSHIM_GUEST_PATH)
         bind(env.guestCgroup.path, "/sys/fs/cgroup")
         bind(env.guestTmp.path, "/tmp")
         bind(env.guestRun.path, "/run")
@@ -79,6 +86,12 @@ class ProotCommandBuilder(
             bind(env.usbDevDir.path, "/dev/bus/usb")
             bind(env.usbSysDir.path, "/sys/bus/usb/devices")
         }
+        // The game controllers Android has (GamepadBridge); proot plays the devices, see PROOT_EVDEV.
+        bind(env.gamepadDir.path, "/dev/input")
+        // No PCI devices rather than a directory that can't be listed, which libpci takes for a fatal error.
+        bind(env.pciSysDir.path, "/sys/bus/pci/devices")
+        // The GPU, for sessions that ask for it (VenusServer); only in builds that have the render server.
+        if (gpu) bind(env.gpuDir.path, EngineEnv.VENUS_GUEST_DIR)
         for ((guest, host) in (fakeProc + overlays).toSortedMap()) {
             bind(host.path, if (guest in listOf("/etc/ld.so.preload", "/etc/hosts", "/etc/hostname")) "$guest!" else guest)
         }
@@ -97,7 +110,6 @@ class ProotCommandBuilder(
         if (env.debug) put("DROIDC_LOGCAT", "auto")
         if (spec.shims.isNotEmpty()) put("DROIDC_SPAWNER", env.spawnerSocket)
         put("DROIDC_USB_SOCKET", env.usbSocket)
-        if (env.padshimLib.isFile) put("DROIDC_PAD_SOCKET", env.padSocket)
         // The runtime refuses a listener of any other user: the socket's name alone could be taken.
         if (env.xrshimLib.isFile) { put("DROIDC_XR_SOCKET", env.xrSocket); put("DROIDC_XR_UID", env.uid.toString()) }
         // The guest's adb talks to its server on a socket in /run, never TCP 5037 on the localhost every app
@@ -107,6 +119,11 @@ class ProotCommandBuilder(
         put("PROOT_TMP_DIR", env.prootTmp.path)
         put("PROOT_L2S_DIR", env.prootL2s.path)
         put("PROOT_HOSTNAME", env.hostname)
+        put("PROOT_EVDEV", env.gamepadDir.path)
+        put("PROOT_FAIL_LOG", env.prootFailLog.path)
+        // Never VN_DEBUG or a driver choice here: Venus over vtest cannot present to a Wayland compositor by
+        // itself, so making it everyone's Vulkan would break what works on software. A session opts in.
+        if (gpu) put("SELKIE_VENUS_SOCKET", EngineEnv.VENUS_GUEST_SOCKET)
     }
 
     /** Whether the guest's sudo/su/pkexec need [spawnServer] (droidc lists shims only under proot). */
@@ -277,6 +294,8 @@ class ProotCommandBuilder(
             // The launcher it starts is proot, which needs these as every other proot does.
             "PROOT_LOADER" to env.prootLoader.path, "PROOT_TMP_DIR" to env.prootTmp.path,
             "PROOT_L2S_DIR" to env.prootL2s.path, "PROOT_HOSTNAME" to env.hostname,
+            "PROOT_EVDEV" to env.gamepadDir.path,
+            "PROOT_FAIL_LOG" to env.prootFailLog.path,
         ).apply {
             putAll(env.droidcLaunchEnv)
             if (ask) put(SPAWNER_ASK_ENV, "1")
@@ -358,9 +377,9 @@ class ProotCommandBuilder(
         const val IFSHIM_GUEST_PATH = "/usr/lib/droidc/ifshim.so"
         /** Where `droidc supervise` looks for the USB shim (DROIDC_USBSHIM's default). */
         const val USBSHIM_GUEST_PATH = "/usr/lib/droidc/usbshim.so"
-        /** Where `droidc supervise` looks for the game-controller shim (DROIDC_PADSHIM's default). */
-        const val PADSHIM_GUEST_PATH = "/usr/lib/droidc/padshim.so"
         const val XRSHIM_GUEST_PATH = "/usr/lib/droidc/xrshim.so"
+        /** Where `droidc supervise` looks for the udmabuf shim (DROIDC_BUFSHIM's default). */
+        const val BUFSHIM_GUEST_PATH = "/usr/lib/droidc/bufshim.so"
         /** Makes `droidc spawn-server` ask the host before each root command (droidc's `spawn::ASK_ENV`). */
         const val SPAWNER_ASK_ENV = "DROIDC_SPAWNER_ASK"
     }

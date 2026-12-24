@@ -16,9 +16,24 @@ hardware keyboard layout by `keymap::build` and `Command::Keymap`, touch), `xdg_
 selection shared with the platform through `ClipboardSink` and `Command::Clipboard`; drag and drop
 is cancelled), `zwp_text_input_manager_v3` (the focused field's state goes to `TextInputSink`, the
 platform's input method answers with `Command::TextInput`).
-One toplevel is shown at a time: the most recently mapped. Buffers are copied on commit and released
-at once; frame callbacks complete after the frame is on screen, so clients pause while the app has no
-surface.
+One toplevel is shown at a time: the most recently mapped. Buffers are copied on commit; frame
+callbacks complete after the frame is on screen, so clients pause while the app has no surface.
+
+**Nested compositors.** KWin and gamescope refuse a host without `wp_presentation`,
+`wp_single_pixel_buffer_manager_v1`, `zwp_pointer_constraints_v1` and
+`zwp_relative_pointer_manager_v1`, and gamescope also wants `wp_viewporter`, `wl_seat` version 8 and
+`zwp_linux_dmabuf_v1`, the only kind of buffer it sends. All are offered (`src/server/nested.rs`),
+with `zxdg_decoration_manager_v1` so libdecor draws no title bar:
+
+- gamescope shows each of its planes as a synchronized subsurface of a toplevel that holds one black
+  pixel. A toplevel with subsurfaces is drawn with them into one output-sized frame, and a
+  synchronized subsurface changes with its parent's commit.
+- dma-bufs are read through `mmap`, one copy a frame: one linear plane of argb8888, xrgb8888,
+  abgr8888 or xbgr8888. A dma-buf is released when another buffer replaces it; other buffers at once.
+- `wp_presentation` feedback is sent when the frame is on screen (`CLOCK_MONOTONIC`, 60 Hz).
+- A locked pointer gets relative motion only: from the change in position, or from
+  `Input::PointerRelative` when the platform captures the pointer (`Stats::pointer_locked` says when
+  a client wants that).
 
 **App mode** (`server::start_app`, `NativeCompositor.startApp`) shows one ordinary app on its own,
 for an app opened from a home screen shortcut. The output has a scale (pass Android's density):

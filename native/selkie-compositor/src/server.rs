@@ -2,9 +2,14 @@
 //! (a nested session compositor such as KWin, cosmic-comp or gamescope, or `droidc bridge`).
 //!
 //! One toplevel is shown at a time, full screen at the output size: the most recently mapped one.
-//! Its buffer is copied on commit (wl_shm only) and handed to a [`FrameSink`]; the buffer is released
-//! right away. Frame callbacks complete after the sink has shown the frame, so clients render at the
-//! sink's pace and stop while there is nowhere to draw.
+//! Its buffer is copied on commit and handed to a [`FrameSink`]; the buffer is released right away.
+//! A toplevel with subsurfaces (gamescope shows each of its planes as one) is drawn with them into
+//! one output-sized frame; synchronized subsurfaces change with their parent's commit. Frame
+//! callbacks and `wp_presentation` feedback complete after the sink has shown the frame, so clients
+//! render at the sink's pace and stop while there is nowhere to draw.
+//!
+//! [`nested`] has the protocols nested compositors need on top: dma-buf and single-pixel buffers,
+//! presentation feedback, pointer locking with relative motion, and server-side decoration.
 //!
 //! App mode ([`start_app`]) is for one ordinary app shown on its own instead: the output has a
 //! scale (`wl_output.scale`, `wl_surface.preferred_buffer_scale`, `wp_fractional_scale_v1` with
@@ -23,8 +28,14 @@ use std::time::Instant;
 use wayland_protocols::wp::fractional_scale::v1::server::{
     wp_fractional_scale_manager_v1, wp_fractional_scale_v1,
 };
+use wayland_protocols::wp::linux_dmabuf::zv1::server::zwp_linux_dmabuf_v1;
+use wayland_protocols::wp::pointer_constraints::zv1::server::zwp_pointer_constraints_v1;
+use wayland_protocols::wp::presentation_time::server::{wp_presentation, wp_presentation_feedback};
+use wayland_protocols::wp::relative_pointer::zv1::server::zwp_relative_pointer_manager_v1;
+use wayland_protocols::wp::single_pixel_buffer::v1::server::wp_single_pixel_buffer_manager_v1;
 use wayland_protocols::wp::text_input::zv3::server::zwp_text_input_manager_v3;
 use wayland_protocols::wp::viewporter::server::{wp_viewport, wp_viewporter};
+use wayland_protocols::xdg::decoration::zv1::server::zxdg_decoration_manager_v1;
 use wayland_protocols::xdg::shell::server::{
     xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base,
 };
@@ -40,8 +51,14 @@ use wayland_server::{
 };
 
 mod clipboard;
+mod nested;
 pub mod tablet;
 mod text_input;
+
+pub use nested::{
+    DRM_FORMAT_ABGR8888, DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_INVALID, DRM_FORMAT_MOD_LINEAR,
+    DRM_FORMAT_XBGR8888, DRM_FORMAT_XRGB8888,
+};
 
 /// Commands from the platform side to the compositor thread.
 pub enum Command {
@@ -242,7 +259,8 @@ fn run(
     dh.create_global::<State, wl_subcompositor::WlSubcompositor, ()>(1, ());
     dh.create_global::<State, wl_shm::WlShm, ()>(1, ());
     dh.create_global::<State, wl_output::WlOutput, ()>(4, ());
-    dh.create_global::<State, wl_seat::WlSeat, ()>(7, ());
+    // Version 8 is the least gamescope takes input from.
+    dh.create_global::<State, wl_seat::WlSeat, ()>(8, ());
     dh.create_global::<State, xdg_wm_base::XdgWmBase, ()>(5, ());
     dh.create_global::<State, wl_data_device_manager::WlDataDeviceManager, ()>(3, ());
     dh.create_global::<State, zwp_text_input_manager_v3::ZwpTextInputManagerV3, ()>(1, ());
@@ -251,13 +269,27 @@ fn run(
         wayland_protocols::wp::tablet::zv2::server::zwp_tablet_manager_v2::ZwpTabletManagerV2,
         (),
     >(1, ());
+    dh.create_global::<State, wp_viewporter::WpViewporter, ()>(1, ());
+    // Desktop sessions stay unscaled: they get no fractional scale to follow.
     if app.is_some() || phone.is_some() {
-        dh.create_global::<State, wp_viewporter::WpViewporter, ()>(1, ());
         dh.create_global::<State, wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1, ()>(
             1,
             (),
         );
     }
+    // What nested compositors (KWin, gamescope) require of their host; see `nested`.
+    dh.create_global::<State, wp_presentation::WpPresentation, ()>(1, ());
+    dh.create_global::<State, wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1, ()>(
+        1,
+        (),
+    );
+    dh.create_global::<State, zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1, ()>(3, ());
+    dh.create_global::<State, zwp_pointer_constraints_v1::ZwpPointerConstraintsV1, ()>(1, ());
+    dh.create_global::<State, zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1, ()>(
+        1,
+        (),
+    );
+    dh.create_global::<State, zxdg_decoration_manager_v1::ZxdgDecorationManagerV1, ()>(1, ());
     let mut state = State::new(width, height, sink, stats);
     state.app = app;
     state.phone = phone;
@@ -354,7 +386,7 @@ impl Drop for Pool {
     }
 }
 
-struct BufferInfo {
+struct ShmBuffer {
     pool: Arc<Mutex<Pool>>,
     offset: usize,
     width: u32,
@@ -363,16 +395,40 @@ struct BufferInfo {
     format: wl_shm::Format,
 }
 
+/// What a `wl_buffer` is made of.
+enum BufferInfo {
+    Shm(ShmBuffer),
+    Dmabuf(nested::Dmabuf),
+    /// `wp_single_pixel_buffer_manager_v1`: one premultiplied `0xAARRGGBB` pixel.
+    Pixel(u32),
+}
+
+/// What a synchronized subsurface committed, kept until its parent's commit.
+#[derive(Default)]
+struct Cached {
+    /// A new buffer's pixels, or `Some(None)` for a detached buffer.
+    content: Option<Option<Arc<Frame>>>,
+    callbacks: Vec<wl_callback::WlCallback>,
+    feedback: Vec<wp_presentation_feedback::WpPresentationFeedback>,
+}
+
 #[derive(Default)]
 struct Surface {
     resource: Option<wl_surface::WlSurface>,
     pending_buffer: Option<Option<wl_buffer::WlBuffer>>,
     pending_callbacks: Vec<wl_callback::WlCallback>,
+    pending_feedback: Vec<wp_presentation_feedback::WpPresentationFeedback>,
     toplevel: Option<ObjectId>,
     mapped: bool,
-    // App mode only (session mode reads the toplevel's buffer straight into the shown frame).
     /// The committed buffer's pixels.
     content: Option<Arc<Frame>>,
+    /// Session mode: committed state waiting to be applied (for a synchronized subsurface, with
+    /// its parent's commit).
+    cached: Option<Cached>,
+    /// As a subsurface: `set_desync` was asked for (subsurfaces start synchronized).
+    desync: bool,
+    /// Session mode: the attached dma-buf, released when another buffer replaces it.
+    held: Option<wl_buffer::WlBuffer>,
     buffer_scale: i32,
     pending_scale: Option<i32>,
     /// wp_viewport source (buffer pixels) and destination (logical size).
@@ -451,7 +507,7 @@ pub struct State {
     /// Surface of the shown toplevel.
     focus: Option<ObjectId>,
     pointer_inside: bool,
-    frame: Option<Frame>,
+    frame: Option<Arc<Frame>>,
     /// Summary of the last frame shown (kept when the surface goes away).
     summary: Option<crate::FrameSummary>,
     /// Frame callbacks of the shown surface, completed once its frame is shown.
@@ -483,6 +539,9 @@ pub struct State {
     clipboard: clipboard::Clipboard,
     tablets: tablet::Tablets,
     text_inputs: text_input::TextInputs,
+    nested: nested::Nested,
+    /// Session mode: the last pointer position, in view pixels.
+    pointer_view: Option<(f64, f64)>,
 }
 
 impl State {
@@ -533,6 +592,8 @@ impl State {
             clipboard: clipboard::Clipboard::default(),
             tablets: tablet::Tablets::default(),
             text_inputs: text_input::TextInputs::default(),
+            nested: nested::Nested::default(),
+            pointer_view: None,
         }
     }
 
@@ -576,6 +637,7 @@ impl State {
         s.inputs = self.inputs;
         s.output = (self.width, self.height);
         s.app_scale = self.app;
+        s.pointer_locked = self.pointer_locked();
         s.frame = self.summary;
     }
 
@@ -671,6 +733,94 @@ impl State {
         for cb in self.waiting.drain(..) {
             cb.done(t);
         }
+        self.feedback_presented();
+    }
+
+    /// Applies what `id` committed, and what its synchronized subsurfaces committed since its last
+    /// commit. Returns whether anything drawn changed.
+    fn apply(
+        &mut self,
+        id: &ObjectId,
+        callbacks: &mut Vec<wl_callback::WlCallback>,
+        feedback: &mut Vec<wp_presentation_feedback::WpPresentationFeedback>,
+        depth: u32,
+    ) -> bool {
+        let Some(surf) = self.surfaces.get_mut(id) else {
+            return false;
+        };
+        let mut changed = false;
+        if let Some(scale) = surf.pending_scale.take() {
+            surf.buffer_scale = scale.max(1);
+            changed = true;
+        }
+        if let Some(src) = surf.pending_vp_src.take() {
+            surf.vp_src = src;
+            changed = true;
+        }
+        if let Some(dst) = surf.pending_vp_dst.take() {
+            surf.vp_dst = dst;
+            changed = true;
+        }
+        if let Some(c) = surf.cached.take() {
+            if let Some(content) = c.content {
+                surf.content = content;
+                changed = true;
+            }
+            callbacks.extend(c.callbacks);
+            feedback.extend(c.feedback);
+        }
+        let children: Vec<ObjectId> = surf.below.iter().chain(&surf.above).cloned().collect();
+        for child in children {
+            let Some(c) = self.surfaces.get_mut(&child) else {
+                continue;
+            };
+            // A subsurface's position is its parent's state.
+            if let Some(pos) = c.pending_pos.take() {
+                c.sub_pos = pos;
+                changed = true;
+            }
+            if c.cached.is_some() && !c.desync && depth < 32 {
+                changed |= self.apply(&child, callbacks, feedback, depth + 1);
+            }
+        }
+        changed
+    }
+
+    /// Session mode: the shown toplevel's picture. A lone surface is shown as it is (the sink
+    /// fits it to the view); one with subsurfaces or a cropped viewport is drawn at the output's
+    /// size.
+    fn session_frame(&mut self) {
+        let Some(surf) = self.focus.as_ref().and_then(|f| self.surfaces.get(f)) else {
+            return;
+        };
+        let frame = if surf.below.is_empty() && surf.above.is_empty() && surf.vp_src.is_none() {
+            surf.content.clone()
+        } else {
+            let focus = self.focus.clone().unwrap();
+            let mut layers = Vec::new();
+            self.push_layers(&focus, (0, 0), &mut layers, 0);
+            (!layers.is_empty()).then(|| {
+                Arc::new(scene::compose(
+                    self.width,
+                    self.height,
+                    self.output_scale(),
+                    &layers,
+                ))
+            })
+        };
+        if let Some(f) = frame {
+            self.frame = Some(f);
+            self.show();
+        }
+    }
+
+    /// Draws again after something other than a commit changed the picture.
+    fn redraw(&mut self) {
+        if self.app.is_some() {
+            self.recompose();
+        } else {
+            self.session_frame();
+        }
     }
 
     fn commit(&mut self, id: &ObjectId) {
@@ -681,36 +831,58 @@ impl State {
         let Some(surf) = self.surfaces.get_mut(id) else {
             return;
         };
-        if self.phone.is_some() {
-            if let Some(scale) = surf.pending_scale.take() {
-                surf.buffer_scale = scale.max(1);
-            }
-            if let Some(dst) = surf.pending_vp_dst.take() {
-                surf.vp_dst = dst;
-            }
-        }
-        let callbacks = std::mem::take(&mut surf.pending_callbacks);
-        let pending = surf.pending_buffer.take();
-        let is_toplevel = surf.toplevel.is_some();
-        let mut new_frame = None;
-        let mut unmapped = false;
-        let mut first_map = false;
-        match pending {
+        // Only surfaces with a role are drawn (a cursor surface isn't). The buffer is read now
+        // and released at once.
+        let drawn = surf.toplevel.is_some() || surf.sub_parent.is_some();
+        let waits = surf.sub_parent.is_some() && !surf.desync;
+        let content = match surf.pending_buffer.take() {
             Some(Some(buf)) => {
-                if is_toplevel {
-                    new_frame = self.buffers.get(&buf.id()).and_then(read_frame);
-                    if new_frame.is_some() && !surf.mapped {
-                        surf.mapped = true;
-                        first_map = true;
-                    }
-                }
-                buf.release();
+                let info = self.buffers.get(&buf.id());
+                // A dma-buf stays the client's to reuse only once another buffer replaces it, as
+                // on compositors that show it without a copy (gamescope counts on one release
+                // for a buffer it attaches frame after frame). Other buffers are released at once.
+                let hold = drawn && matches!(info, Some(BufferInfo::Dmabuf(_)));
+                let frame = drawn.then(|| info.and_then(read_frame)).flatten();
+                let surf = self.surfaces.get_mut(id).unwrap();
+                let previous = if hold {
+                    surf.held.replace(buf.clone())
+                } else {
+                    buf.release();
+                    surf.held.take()
+                };
+                self.release_held(previous);
+                frame.map(|f| Some(Arc::new(f)))
             }
             Some(None) => {
-                unmapped = surf.mapped;
-                surf.mapped = false;
+                let previous = surf.held.take();
+                self.release_held(previous);
+                Some(None)
             }
-            None => {}
+            None => None,
+        };
+        let surf = self.surfaces.get_mut(id).unwrap();
+        let cached = surf.cached.get_or_insert_with(Cached::default);
+        if content.is_some() {
+            cached.content = content;
+        }
+        cached.callbacks.append(&mut surf.pending_callbacks);
+        cached.feedback.append(&mut surf.pending_feedback);
+        if waits {
+            // A synchronized subsurface: its parent's commit applies this.
+            return;
+        }
+        let mut callbacks = Vec::new();
+        let mut feedback = Vec::new();
+        let changed = self.apply(id, &mut callbacks, &mut feedback, 0);
+        let surf = self.surfaces.get_mut(id).unwrap();
+        let mut unmapped = false;
+        let mut first_map = false;
+        if surf.toplevel.is_some() && surf.content.is_some() && !surf.mapped {
+            surf.mapped = true;
+            first_map = true;
+        } else if surf.content.is_none() && surf.mapped {
+            surf.mapped = false;
+            unmapped = true;
         }
         if first_map {
             if self.phone.is_some() {
@@ -734,11 +906,11 @@ impl State {
                 .map(|(k, _)| k.clone());
             self.set_focus(next);
         }
-        if self.focus.as_ref() == Some(id) {
+        if self.is_shown(id) {
             self.waiting.extend(callbacks);
-            if let Some(f) = new_frame {
-                self.frame = Some(f);
-                self.show();
+            self.nested.feedback_waiting.extend(feedback);
+            if changed {
+                self.session_frame();
             }
         } else {
             // Not shown: let it keep running.
@@ -746,6 +918,18 @@ impl State {
             for cb in callbacks {
                 cb.done(t);
             }
+            for fb in feedback {
+                fb.discarded();
+            }
+        }
+    }
+
+    /// Releases a dma-buf a surface no longer shows, unless another surface still does: a buffer
+    /// on several surfaces is released once, when the last lets go.
+    fn release_held(&self, buffer: Option<wl_buffer::WlBuffer>) {
+        let Some(b) = buffer else { return };
+        if !self.surfaces.values().any(|s| s.held.as_ref() == Some(&b)) {
+            b.release();
         }
     }
 
@@ -783,10 +967,12 @@ impl State {
             }
         }
         self.pointer_inside = false;
+        self.update_locks();
         let t = self.time();
         for cb in self.waiting.drain(..) {
             cb.done(t);
         }
+        self.feedback_discarded();
         self.focus = focus;
         self.frame = None;
         // wl_data_device: the selection comes before wl_keyboard.enter.
@@ -807,8 +993,14 @@ impl State {
 
     /// Maps view coordinates to coordinates on the shown surface (the frame is stretched to the view).
     fn to_surface(&self, x: f64, y: f64) -> (f64, f64) {
-        if self.phone.is_some() {
-            if let Some(surf) = self.focus.as_ref().and_then(|id| self.surfaces.get(id)) {
+        if let Some(surf) = self.focus.as_ref().and_then(|id| self.surfaces.get(id)) {
+            let composed = !(surf.below.is_empty() && surf.above.is_empty());
+            if composed {
+                // Drawn at the output's size: surface units are logical output pixels.
+                let s = self.output_scale();
+                return (x / s, y / s);
+            }
+            if self.phone.is_some() || surf.vp_dst.is_some() {
                 let size = surf.vp_dst.or_else(|| {
                     self.frame.as_ref().map(|f| {
                         let scale = surf.buffer_scale.max(1);
@@ -889,9 +1081,15 @@ impl State {
                     tch.cancel();
                 }
             }
-            Input::PointerMotion { x, y } => {
-                let (x, y) = self.to_surface(x, y);
+            Input::PointerMotion { x: vx, y: vy } => {
+                let (x, y) = self.to_surface(vx, vy);
+                if let Some((lx, ly)) = self.pointer_view.replace((vx, vy)) {
+                    let (lx, ly) = self.to_surface(lx, ly);
+                    self.relative_motion(&surface, x - lx, y - ly);
+                }
                 let enter = !self.pointer_inside;
+                // A locked pointer stays where it is: only the relative motion is sent.
+                let locked = !enter && self.pointer_locked();
                 let serial = if enter { self.next_serial() } else { 0 };
                 self.pointer_inside = true;
                 for p in self
@@ -901,9 +1099,24 @@ impl State {
                 {
                     if enter {
                         p.enter(serial, &surface, x, y);
-                    } else {
+                    } else if !locked {
                         p.motion(t, x, y);
                     }
+                    if p.version() >= 5 {
+                        p.frame();
+                    }
+                }
+                if enter {
+                    self.update_locks();
+                }
+            }
+            Input::PointerRelative { dx, dy } => {
+                self.relative_motion(&surface, dx, dy);
+                for p in self
+                    .pointers
+                    .iter()
+                    .filter(|r| Self::same_client(*r, &surface))
+                {
                     if p.version() >= 5 {
                         p.frame();
                     }
@@ -1049,6 +1262,7 @@ impl State {
             surf.sub_pos = p;
         }
         let callbacks = std::mem::take(&mut surf.pending_callbacks);
+        let feedback = std::mem::take(&mut surf.pending_feedback);
         let mut first_map = false;
         let mut unmapped = false;
         let mut enter = false;
@@ -1095,11 +1309,15 @@ impl State {
         }
         if self.is_shown(id) {
             self.waiting.extend(callbacks);
+            self.nested.feedback_waiting.extend(feedback);
             self.recompose();
         } else {
             let t = self.time();
             for cb in callbacks {
                 cb.done(t);
+            }
+            for fb in feedback {
+                fb.discarded();
             }
         }
     }
@@ -1205,7 +1423,12 @@ impl State {
                 self.push_layers(&p.surface, self.surface_origin(&p.surface), &mut layers, 0);
             }
         }
-        self.frame = Some(scene::compose(self.width, self.height, scale, &layers));
+        self.frame = Some(Arc::new(scene::compose(
+            self.width,
+            self.height,
+            scale,
+            &layers,
+        )));
         self.show();
     }
 
@@ -1215,6 +1438,7 @@ impl State {
         for cb in self.waiting.drain(..) {
             cb.done(t);
         }
+        self.feedback_discarded();
         self.set_pointer_target(None, 0.0, 0.0);
         self.touch_targets.clear();
         self.focus = focus;
@@ -1449,6 +1673,8 @@ impl State {
                 }
                 self.pointer_pos = (x, y);
             }
+            // App mode never locks the pointer.
+            Input::PointerRelative { .. } => {}
             Input::PointerButton { button, pressed } => {
                 if pressed {
                     let (x, y) = self.pointer_pos;
@@ -1548,6 +1774,18 @@ impl State {
 }
 
 fn read_frame(b: &BufferInfo) -> Option<Frame> {
+    match b {
+        BufferInfo::Shm(b) => read_shm(b),
+        BufferInfo::Dmabuf(b) => read_dmabuf(b),
+        BufferInfo::Pixel(p) => Some(Frame {
+            width: 1,
+            height: 1,
+            pixels: vec![*p],
+        }),
+    }
+}
+
+fn read_shm(b: &ShmBuffer) -> Option<Frame> {
     let pool = b.pool.lock().unwrap();
     let row = (b.width as usize).checked_mul(4)?;
     let end = b
@@ -1569,6 +1807,36 @@ fn read_frame(b: &BufferInfo) -> Option<Frame> {
             let v = u32::from_le_bytes(*p);
             if opaque {
                 v | 0xff00_0000
+            } else {
+                v
+            }
+        }));
+    }
+    Some(Frame {
+        width: b.width,
+        height: b.height,
+        pixels,
+    })
+}
+
+fn read_dmabuf(b: &nested::Dmabuf) -> Option<Frame> {
+    let row = (b.width as usize).checked_mul(4)?;
+    let opaque = matches!(b.format, DRM_FORMAT_XRGB8888 | DRM_FORMAT_XBGR8888);
+    // abgr8888 is R, G, B, A in memory (Android's RGBA_8888); frames are B, G, R, A.
+    let swap = matches!(b.format, DRM_FORMAT_ABGR8888 | DRM_FORMAT_XBGR8888);
+    let alpha = if opaque { 0xff00_0000 } else { 0 };
+    let mut pixels = Vec::with_capacity((b.width as usize).checked_mul(b.height as usize)?);
+    for y in 0..b.height as usize {
+        let y = if b.y_invert {
+            b.height as usize - 1 - y
+        } else {
+            y
+        };
+        let src = b.map.row(b.offset + y * b.stride, row)?;
+        pixels.extend(src.as_chunks::<4>().0.iter().map(|p| {
+            let v = u32::from_le_bytes(*p) | alpha;
+            if swap {
+                (v & 0xff00_ff00) | ((v & 0xff) << 16) | ((v >> 16) & 0xff)
             } else {
                 v
             }
@@ -1718,6 +1986,7 @@ impl Dispatch<wl_surface::WlSurface, ()> for State {
     fn destroyed(st: &mut Self, _: ClientId, s: &wl_surface::WlSurface, _: &()) {
         let id = s.id();
         if let Some(gone) = st.surfaces.remove(&id) {
+            st.release_held(gone.held.clone());
             if let Some(p) = gone.sub_parent.and_then(|p| st.surfaces.get_mut(&p)) {
                 p.below.retain(|c| c != &id);
                 p.above.retain(|c| c != &id);
@@ -1735,6 +2004,7 @@ impl Dispatch<wl_surface::WlSurface, ()> for State {
             st.focus = None;
             st.frame = None;
             st.waiting.clear();
+            st.nested.feedback_waiting.clear();
             let next = st
                 .surfaces
                 .iter()
@@ -1744,7 +2014,10 @@ impl Dispatch<wl_surface::WlSurface, ()> for State {
         } else if st.app.is_some() {
             st.update_kb_focus();
             st.recompose();
+        } else {
+            st.session_frame();
         }
+        st.update_locks();
         st.text_input_focus();
     }
 }
@@ -1785,8 +2058,8 @@ impl Dispatch<wl_subcompositor::WlSubcompositor, ()> for State {
         _: &DisplayHandle,
         di: &mut DataInit<'_, Self>,
     ) {
-        // Session mode accepts subsurfaces but doesn't draw them (full-screen clients draw into one
-        // surface). App mode draws them with their parent, always as if desynchronized.
+        // Subsurfaces are drawn with their parent. Session mode applies a synchronized one's state
+        // with its parent's commit; app mode draws them always as if desynchronized.
         if let wl_subcompositor::Request::GetSubsurface {
             id,
             surface,
@@ -1795,13 +2068,11 @@ impl Dispatch<wl_subcompositor::WlSubcompositor, ()> for State {
         {
             let child = surface.id();
             di.init(id, child.clone());
-            if st.app.is_some() {
-                if let Some(c) = st.surfaces.get_mut(&child) {
-                    c.sub_parent = Some(parent.id());
-                }
-                if let Some(p) = st.surfaces.get_mut(&parent.id()) {
-                    p.above.push(child);
-                }
+            if let Some(c) = st.surfaces.get_mut(&child) {
+                c.sub_parent = Some(parent.id());
+            }
+            if let Some(p) = st.surfaces.get_mut(&parent.id()) {
+                p.above.push(child);
             }
         }
     }
@@ -1817,13 +2088,25 @@ impl Dispatch<wl_subsurface::WlSubsurface, ObjectId> for State {
         _: &DisplayHandle,
         _: &mut DataInit<'_, Self>,
     ) {
-        if st.app.is_none() {
-            return;
-        }
         let Some(parent) = st.surfaces.get(child).and_then(|c| c.sub_parent.clone()) else {
             return;
         };
         let (sibling, above) = match req {
+            wl_subsurface::Request::SetSync | wl_subsurface::Request::SetDesync => {
+                let desync = matches!(req, wl_subsurface::Request::SetDesync);
+                if let Some(c) = st.surfaces.get_mut(child) {
+                    c.desync = desync;
+                }
+                // What it committed while synchronized is applied when that ends.
+                if desync && st.app.is_none() {
+                    let (mut callbacks, mut feedback) = (Vec::new(), Vec::new());
+                    st.apply(child, &mut callbacks, &mut feedback, 0);
+                    st.waiting.extend(callbacks);
+                    st.nested.feedback_waiting.extend(feedback);
+                    st.session_frame();
+                }
+                return;
+            }
             wl_subsurface::Request::SetPosition { x, y } => {
                 if let Some(c) = st.surfaces.get_mut(child) {
                     c.pending_pos = Some((x, y));
@@ -1868,7 +2151,7 @@ impl Dispatch<wl_subsurface::WlSubsurface, ObjectId> for State {
             p.below.retain(|c| c != child);
             p.above.retain(|c| c != child);
         }
-        st.recompose();
+        st.redraw();
     }
 }
 
@@ -1949,14 +2232,14 @@ impl Dispatch<wl_shm_pool::WlShmPool, ()> for State {
                 let b = di.init(id, ());
                 st.buffers.insert(
                     b.id(),
-                    BufferInfo {
+                    BufferInfo::Shm(ShmBuffer {
                         pool: p,
                         offset: offset as usize,
                         width: width as u32,
                         height: height as u32,
                         stride: stride as usize,
                         format,
-                    },
+                    }),
                 );
             }
             wl_shm_pool::Request::Resize { size } => {
@@ -2350,7 +2633,7 @@ impl Dispatch<xdg_popup::XdgPopup, ObjectId> for State {
     }
 }
 
-// ---- app mode scaling: wp_viewporter and wp_fractional_scale_v1 ----
+// ---- scaling: wp_viewporter and wp_fractional_scale_v1 ----
 
 impl GlobalDispatch<wp_viewporter::WpViewporter, ()> for State {
     fn bind(

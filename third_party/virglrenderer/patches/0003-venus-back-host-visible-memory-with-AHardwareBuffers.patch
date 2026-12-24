@@ -1,0 +1,536 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: selkie <selkie@invalid>
+Date: Thu, 17 Dec 2026 05:07:10 +0000
+Subject: [PATCH] venus: back host-visible memory with AHardwareBuffers on
+ Android
+
+A client maps host-visible memory through an fd the renderer exports.
+Android's Vulkan drivers export no fd for plain memory, and an app has
+neither gbm nor /dev/udmabuf to allocate one to import. What every
+Android driver must have is import of AHardwareBuffers, and a BLOB one
+is a dma-buf of plain bytes.
+
+When the driver imports AHardwareBuffers as buffer memory, allocate one
+per host-visible allocation, import it, and export its dma-buf (taken
+from AHardwareBuffer_sendHandleToUnixSocket, the NDK's only way to it).
+A memory type the buffer can't have is allocated as asked and stays
+unmappable. Drivers that only import AHardwareBuffers for images (the
+Android emulator's) are left without mappable memory, with a log line.
+---
+ meson.build                     |   7 +-
+ src/venus/vkr_device.c          |  19 ++
+ src/venus/vkr_device.h          |   5 +
+ src/venus/vkr_device_memory.c   | 297 +++++++++++++++++++++++++++++++-
+ src/venus/vkr_device_memory.h   |   3 +
+ src/venus/vkr_physical_device.c |  30 ++++
+ src/venus/vkr_physical_device.h |   6 +
+ 7 files changed, 365 insertions(+), 2 deletions(-)
+
+diff --git a/meson.build b/meson.build
+index 69c1bb8..9d73713 100644
+--- a/meson.build
++++ b/meson.build
+@@ -354,7 +354,12 @@ if with_venus
+    if get_option('vulkan-dload')
+       conf_data.set('ENABLE_VULKAN_DLOAD', 1)
+    else
+-      venus_dep = dependency('vulkan')
++      venus_dep = [dependency('vulkan')]
++   endif
++
++   if host_machine.system() == 'android'
++      # AHardwareBuffer, which backs the memory a client maps
++      venus_dep += cc.find_library('nativewindow')
+    endif
+ 
+    if host_machine.system() in ['freebsd', 'openbsd']
+diff --git a/src/venus/vkr_device.c b/src/venus/vkr_device.c
+index 6569c10..b10da7a 100644
+--- a/src/venus/vkr_device.c
++++ b/src/venus/vkr_device.c
+@@ -133,6 +133,15 @@ vkr_dispatch_vkCreateDevice(struct vn_dispatch_context *dispatch,
+    ext_count += physical_dev->KHR_external_memory_fd;
+    ext_count += physical_dev->EXT_external_memory_dma_buf;
+    ext_count += physical_dev->KHR_external_fence_fd;
++   /* the client can't have asked for the first, and may have for the second */
++   bool add_queue_family_foreign = physical_dev->use_ahb_import;
++   for (uint32_t i = 0; i < args->pCreateInfo->enabledExtensionCount; i++) {
++      if (!strcmp(args->pCreateInfo->ppEnabledExtensionNames[i],
++                  "VK_EXT_queue_family_foreign"))
++         add_queue_family_foreign = false;
++   }
++   ext_count += physical_dev->use_ahb_import;
++   ext_count += add_queue_family_foreign;
+    if (ext_count > args->pCreateInfo->enabledExtensionCount) {
+       exts = malloc(sizeof(*exts) * ext_count);
+       if (!exts) {
+@@ -149,6 +158,10 @@ vkr_dispatch_vkCreateDevice(struct vn_dispatch_context *dispatch,
+          exts[ext_count++] = "VK_EXT_external_memory_dma_buf";
+       if (physical_dev->KHR_external_fence_fd)
+          exts[ext_count++] = "VK_KHR_external_fence_fd";
++      if (physical_dev->use_ahb_import)
++         exts[ext_count++] = "VK_ANDROID_external_memory_android_hardware_buffer";
++      if (add_queue_family_foreign)
++         exts[ext_count++] = "VK_EXT_queue_family_foreign";
+ 
+       ((VkDeviceCreateInfo *)args->pCreateInfo)->ppEnabledExtensionNames = exts;
+       ((VkDeviceCreateInfo *)args->pCreateInfo)->enabledExtensionCount = ext_count;
+@@ -179,6 +192,12 @@ vkr_dispatch_vkCreateDevice(struct vn_dispatch_context *dispatch,
+ 
+    free(exts);
+ 
++   dev->get_ahb_properties = NULL;
++   if (physical_dev->use_ahb_import) {
++      dev->get_ahb_properties = vk->GetDeviceProcAddr(
++         dev->base.handle.device, "vkGetAndroidHardwareBufferPropertiesANDROID");
++   }
++
+    args->ret = vkr_device_create_queues(ctx, dev, args->pCreateInfo->queueCreateInfoCount,
+                                         args->pCreateInfo->pQueueCreateInfos);
+    if (args->ret != VK_SUCCESS) {
+diff --git a/src/venus/vkr_device.h b/src/venus/vkr_device.h
+index 189df6f..2d1e870 100644
+--- a/src/venus/vkr_device.h
++++ b/src/venus/vkr_device.h
+@@ -19,6 +19,11 @@ struct vkr_device {
+ 
+    struct vn_device_proc_table proc_table;
+ 
++   /* vkGetAndroidHardwareBufferPropertiesANDROID, when the physical device
++    * uses AHardwareBuffer import
++    */
++   void (*get_ahb_properties)(void);
++
+    struct list_head queues;
+ 
+    mtx_t free_sync_mutex;
+diff --git a/src/venus/vkr_device_memory.c b/src/venus/vkr_device_memory.c
+index ffe621b..f9ceffa 100644
+--- a/src/venus/vkr_device_memory.c
++++ b/src/venus/vkr_device_memory.c
+@@ -227,6 +227,263 @@ vkr_gbm_get_fd_info_from_allocation_info(UNUSED struct vkr_physical_device *phys
+ 
+ #endif /* ENABLE_GBM_ALLOCATION */
+ 
++#ifdef __ANDROID__
++#include <android/hardware_buffer.h>
++#include <sys/socket.h>
++
++/* Not in the copy of vulkan_core.h this is built with unless
++ * VK_USE_PLATFORM_ANDROID_KHR is defined for every file, so spelled out here.
++ */
++#define VKR_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES 1000129001
++#define VKR_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO 1000129003
++
++struct vkr_ahb_properties {
++   VkStructureType sType;
++   void *pNext;
++   VkDeviceSize allocationSize;
++   uint32_t memoryTypeBits;
++};
++
++struct vkr_import_ahb_info {
++   VkStructureType sType;
++   const void *pNext;
++   AHardwareBuffer *buffer;
++};
++
++typedef VkResult(VKAPI_PTR *vkr_get_ahb_properties_fn)(VkDevice device,
++                                                       const AHardwareBuffer *buffer,
++                                                       struct vkr_ahb_properties *props);
++
++static void
++vkr_ahb_destroy(void *ahb)
++{
++   AHardwareBuffer_release(ahb);
++}
++
++/* The dma-buf of a BLOB AHardwareBuffer. The NDK gives no accessor for it, but
++ * does send a buffer's handle, fds included, over a socket; take it from there.
++ */
++static int
++vkr_ahb_get_fd(void *ahb, uint64_t min_size)
++{
++   int socks[2];
++   if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, socks))
++      return -errno;
++
++   int fd = -EINVAL;
++   int ret = AHardwareBuffer_sendHandleToUnixSocket(ahb, socks[0]);
++   if (ret) {
++      vkr_log("AHardwareBuffer_sendHandleToUnixSocket failed (%d)", ret);
++      goto out;
++   }
++
++   char data[4096];
++   union {
++      char buf[CMSG_SPACE(sizeof(int) * 16)];
++      struct cmsghdr align;
++   } control;
++   struct iovec iov = { .iov_base = data, .iov_len = sizeof(data) };
++   struct msghdr msg = {
++      .msg_iov = &iov,
++      .msg_iovlen = 1,
++      .msg_control = control.buf,
++      .msg_controllen = sizeof(control.buf),
++   };
++   if (recvmsg(socks[1], &msg, MSG_CMSG_CLOEXEC) < 0) {
++      fd = -errno;
++      goto out;
++   }
++
++   int first = -1;
++   unsigned total = 0;
++   for (struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg); cmsg; cmsg = CMSG_NXTHDR(&msg, cmsg)) {
++      if (cmsg->cmsg_level != SOL_SOCKET || cmsg->cmsg_type != SCM_RIGHTS)
++         continue;
++      const size_t count = (cmsg->cmsg_len - CMSG_LEN(0)) / sizeof(int);
++      for (size_t i = 0; i < count; i++) {
++         int candidate;
++         memcpy(&candidate, CMSG_DATA(cmsg) + i * sizeof(int), sizeof(int));
++         total++;
++         /* the buffer itself is the first fd big enough; some allocators
++          * send a small metadata fd as well
++          */
++         const off_t size = lseek(candidate, 0, SEEK_END);
++         if (fd < 0 && size >= 0 && (uint64_t)size >= min_size) {
++            fd = candidate;
++         } else if (first < 0 && fd < 0) {
++            /* kept in case no fd says how big it is */
++            first = candidate;
++         } else {
++            close(candidate);
++         }
++      }
++   }
++   if (fd < 0 && first >= 0 && total == 1) {
++      /* a handle with one fd: that is the buffer, whatever lseek says */
++      fd = first;
++      first = -1;
++   }
++   if (first >= 0)
++      close(first);
++   if (fd < 0)
++      vkr_log("AHardwareBuffer handle has no fd of %" PRIu64 " bytes among its %u%s", min_size,
++              total, (msg.msg_flags & MSG_CTRUNC) ? " (more were cut off)" : "");
++
++out:
++   close(socks[0]);
++   close(socks[1]);
++   return fd;
++}
++
++/* What the buffer is asked for decides how the allocator lets a CPU map it.
++ * Asked for frequent CPU reads, a Mali/MediaTek tablet's allocator gives a
++ * cached mapping that nothing keeps in step with the GPU: a GPU write to a
++ * line the CPU has touched is not seen. Without CPU_READ_OFTEN the mapping is
++ * uncached, which is what a desktop driver gives Vulkan too: reads cost
++ * several times more, and the client and the GPU always agree.
++ *
++ * The file named by SELKIE_AHB_USAGE_FILE, when it holds a number, replaces
++ * the flags (read at every allocation), for a device whose allocator decides
++ * differently.
++ */
++static uint64_t
++vkr_ahb_usage(void)
++{
++   uint64_t usage = AHARDWAREBUFFER_USAGE_GPU_DATA_BUFFER | AHARDWAREBUFFER_USAGE_CPU_READ_RARELY |
++                    AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN;
++   static uint64_t logged = UINT64_MAX;
++
++   const char *path = getenv("SELKIE_AHB_USAGE_FILE");
++   FILE *file = path ? fopen(path, "re") : NULL;
++   if (file) {
++      char text[64] = "";
++      if (fgets(text, sizeof(text), file)) {
++         char *end = NULL;
++         const unsigned long long value = strtoull(text, &end, 0);
++         if (end != text)
++            usage = value;
++      }
++      fclose(file);
++   }
++   if (usage != logged) {
++      vkr_log("AHardwareBuffer usage 0x%" PRIx64, usage);
++      logged = usage;
++   }
++   return usage;
++}
++
++static VkResult
++vkr_ahb_get_import_info_from_allocation_info(struct vkr_device *dev,
++                                             VkMemoryAllocateInfo *alloc_info,
++                                             void **out_ahb,
++                                             struct vkr_import_ahb_info *out_import_info)
++{
++   if (alloc_info->allocationSize > UINT32_MAX)
++      return VK_ERROR_OUT_OF_DEVICE_MEMORY;
++
++   AHardwareBuffer_Desc desc = {
++      .width = (uint32_t)align64(alloc_info->allocationSize, getpagesize()),
++      .height = 1,
++      .layers = 1,
++      .format = AHARDWAREBUFFER_FORMAT_BLOB,
++      .usage = vkr_ahb_usage(),
++   };
++   AHardwareBuffer *ahb = NULL;
++   int err = AHardwareBuffer_allocate(&desc, &ahb);
++   if (err || !ahb) {
++      /* The emulator's allocator has no GPU data buffers, and its driver
++       * imports a plain CPU one.
++       */
++      desc.usage &= ~AHARDWAREBUFFER_USAGE_GPU_DATA_BUFFER;
++      ahb = NULL;
++      err = AHardwareBuffer_allocate(&desc, &ahb);
++   }
++   if (err || !ahb) {
++      vkr_log("AHardwareBuffer_allocate of %u bytes failed (%d)", desc.width, err);
++      return VK_ERROR_OUT_OF_DEVICE_MEMORY;
++   }
++
++   struct vkr_ahb_properties props = {
++      .sType = VKR_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES,
++   };
++   vkr_get_ahb_properties_fn get_props = (vkr_get_ahb_properties_fn)dev->get_ahb_properties;
++   VkResult result = get_props ? get_props(dev->base.handle.device, ahb, &props)
++                               : VK_ERROR_EXTENSION_NOT_PRESENT;
++   if (result == VK_SUCCESS && !(props.memoryTypeBits & (1u << alloc_info->memoryTypeIndex))) {
++      if (props.memoryTypeBits) {
++         /* Mali imports AHardwareBuffers as one memory type of its own, which
++          * it does not call host-visible. The client never maps through
++          * Vulkan (it maps the buffer's fd), so the type the driver wants
++          * serves the type the client asked for.
++          */
++         static bool logged;
++         const uint32_t type = (uint32_t)__builtin_ctz(props.memoryTypeBits);
++         if (!logged) {
++            vkr_log("memory type %u is imported as type %u (AHardwareBuffer types 0x%x)",
++                    alloc_info->memoryTypeIndex, type, props.memoryTypeBits);
++            logged = true;
++         }
++         alloc_info->memoryTypeIndex = type;
++      } else {
++         vkr_log("the driver names no memory type for an AHardwareBuffer");
++         result = VK_ERROR_FEATURE_NOT_PRESENT;
++      }
++   }
++   if (result != VK_SUCCESS) {
++      if (result != VK_ERROR_FEATURE_NOT_PRESENT)
++         vkr_log("vkGetAndroidHardwareBufferPropertiesANDROID failed (%d)", result);
++      AHardwareBuffer_release(ahb);
++      return result;
++   }
++
++   /* an import's size is the buffer's, not the caller's */
++   alloc_info->allocationSize = props.allocationSize;
++
++   if (props.allocationSize < alloc_info->allocationSize) {
++      vkr_log("a %u byte AHardwareBuffer imports as only %" PRIu64 " bytes", desc.width,
++              (uint64_t)props.allocationSize);
++      AHardwareBuffer_release(ahb);
++      return VK_ERROR_OUT_OF_DEVICE_MEMORY;
++   }
++
++   *out_ahb = ahb;
++   *out_import_info = (struct vkr_import_ahb_info){
++      .sType = VKR_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO,
++      .pNext = alloc_info->pNext,
++      .buffer = ahb,
++   };
++   return VK_SUCCESS;
++}
++
++#else /* __ANDROID__ */
++
++struct vkr_import_ahb_info {
++   const void *pNext;
++};
++
++static void
++vkr_ahb_destroy(UNUSED void *ahb)
++{
++}
++
++static int
++vkr_ahb_get_fd(UNUSED void *ahb, UNUSED uint64_t min_size)
++{
++   return -1;
++}
++
++static VkResult
++vkr_ahb_get_import_info_from_allocation_info(
++   UNUSED struct vkr_device *dev,
++   UNUSED VkMemoryAllocateInfo *alloc_info,
++   UNUSED void **out_ahb,
++   UNUSED struct vkr_import_ahb_info *out_import_info)
++{
++   return VK_ERROR_OUT_OF_DEVICE_MEMORY;
++}
++
++#endif /* __ANDROID__ */
++
+ static void
+ vkr_dispatch_vkAllocateMemory(struct vn_dispatch_context *dispatch,
+                               struct vn_command_vkAllocateMemory *args)
+@@ -280,8 +537,32 @@ vkr_dispatch_vkAllocateMemory(struct vn_dispatch_context *dispatch,
+    uint32_t valid_fd_types = 0;
+    int udmabuf_fd = -1;
+    void *gbm_bo = NULL;
++   void *ahb = NULL;
++   struct vkr_import_ahb_info local_ahb_info;
+    VkExportMemoryAllocateInfo local_export_info;
+-   if ((property_flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) && !res_info) {
++   if ((property_flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) && !res_info &&
++       physical_dev->use_ahb_import) {
++      /* Allocate an AHardwareBuffer and force to import. */
++      if (export_info) {
++         VkBaseInStructure *prev_of_export_info = vkr_find_prev_struct(
++            alloc_info, VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO);
++
++         prev_of_export_info->pNext = export_info->pNext;
++         export_info = NULL;
++      }
++
++      args->ret = vkr_ahb_get_import_info_from_allocation_info(dev, alloc_info, &ahb,
++                                                               &local_ahb_info);
++      if (args->ret == VK_SUCCESS) {
++         alloc_info->pNext = &local_ahb_info;
++         valid_fd_types = 1 << VIRGL_RESOURCE_FD_DMABUF;
++      } else if (args->ret != VK_ERROR_FEATURE_NOT_PRESENT) {
++         return;
++      }
++      /* else a memory type that buffers can't have: allocated as asked, and
++       * the client's map of it will fail
++       */
++   } else if ((property_flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) && !res_info) {
+       /* An implementation can support dma_buf import along with opaque fd export/import.
+        * If the client driver is using external memory and requesting dma_buf, without
+        * dma_buf fd export support, we must use gbm bo import path instead of forcing
+@@ -371,6 +652,11 @@ vkr_dispatch_vkAllocateMemory(struct vn_dispatch_context *dispatch,
+          close(local_import_info.fd);
+       if (gbm_bo)
+          vkr_gbm_bo_destroy(gbm_bo);
++      if (ahb) {
++         vkr_log("import of a %" PRIu64 " byte AHardwareBuffer as memory type %u failed (%d)",
++                 (uint64_t)alloc_info->allocationSize, mem_type_index, args->ret);
++         vkr_ahb_destroy(ahb);
++      }
+       return;
+    }
+ 
+@@ -380,6 +666,7 @@ vkr_dispatch_vkAllocateMemory(struct vn_dispatch_context *dispatch,
+    mem->valid_fd_types = valid_fd_types;
+    mem->udmabuf_fd = udmabuf_fd;
+    mem->gbm_bo = gbm_bo;
++   mem->ahb = ahb;
+    mem->allocation_size = alloc_info->allocationSize;
+    mem->memory_type_index = mem_type_index;
+ }
+@@ -492,6 +779,8 @@ vkr_device_memory_release(struct vkr_device_memory *mem)
+       vkr_gbm_bo_destroy(mem->gbm_bo);
+    if (mem->udmabuf_fd >= 0)
+       close(mem->udmabuf_fd);
++   if (mem->ahb)
++      vkr_ahb_destroy(mem->ahb);
+ }
+ 
+ bool
+@@ -568,6 +857,12 @@ vkr_device_memory_export_blob(struct vkr_device_memory *mem,
+          vkr_log("mem udmabuf fd dup failed (%s)", strerror(errno));
+          return false;
+       }
++   } else if (mem->ahb) {
++      fd = vkr_ahb_get_fd(mem->ahb, blob_size);
++      if (fd < 0) {
++         vkr_log("mem AHardwareBuffer export failed (ret %d)", fd);
++         return false;
++      }
+    } else if (mem->gbm_bo) {
+       assert(handle_type == VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT);
+       assert(can_export_dma_buf && !can_export_opaque);
+diff --git a/src/venus/vkr_device_memory.h b/src/venus/vkr_device_memory.h
+index 6e4e12e..b63c488 100644
+--- a/src/venus/vkr_device_memory.h
++++ b/src/venus/vkr_device_memory.h
+@@ -26,6 +26,9 @@ struct vkr_device_memory {
+    /* udmabuf backing non-external mappable memory */
+    int udmabuf_fd;
+ 
++   /* AHardwareBuffer backing non-external mappable memory (Android) */
++   void *ahb;
++
+    uint64_t allocation_size;
+    uint32_t memory_type_index;
+ 
+diff --git a/src/venus/vkr_physical_device.c b/src/venus/vkr_physical_device.c
+index e2c3baa..408618f 100644
+--- a/src/venus/vkr_physical_device.c
++++ b/src/venus/vkr_physical_device.c
+@@ -240,6 +240,31 @@ vkr_physical_device_init_memory_properties(struct vkr_physical_device *physical_
+       else
+          vkr_log("missing VK_EXT_external_memory_dma_buf for udmabuf import!");
+    }
++
++   /* Android's drivers export no fd a client could map, and there is neither
++    * gbm nor udmabuf for an app. What every Android driver has is import of
++    * AHardwareBuffers, and a BLOB one is a dma-buf of plain bytes.
++    */
++   physical_dev->use_ahb_import = false;
++#ifdef __ANDROID__
++   if (physical_dev->ANDROID_external_memory_android_hardware_buffer &&
++       physical_dev->EXT_queue_family_foreign && physical_dev->udmabuf_dev_fd < 0) {
++      /* VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID */
++      info.handleType = 0x00000400;
++      vk->GetPhysicalDeviceExternalBufferProperties(handle, &info, &props);
++      if (props.externalMemoryProperties.externalMemoryFeatures &
++          VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT) {
++         physical_dev->use_ahb_import = true;
++         vkr_log("host-visible memory is backed by AHardwareBuffers");
++         physical_dev->is_dma_buf_fd_export_supported = false;
++         physical_dev->is_opaque_fd_export_supported = false;
++      } else {
++         /* the Android emulator: AHardwareBuffers for images only */
++         vkr_log("the driver imports no AHardwareBuffer as buffer memory: "
++                 "clients can't map memory");
++      }
++   }
++#endif
+ }
+ 
+ static void
+@@ -275,6 +300,11 @@ vkr_physical_device_init_extensions(struct vkr_physical_device *physical_dev)
+          physical_dev->EXT_external_memory_dma_buf = true;
+       else if (!strcmp(props->extensionName, "VK_KHR_external_fence_fd"))
+          physical_dev->KHR_external_fence_fd = true;
++      else if (!strcmp(props->extensionName,
++                       "VK_ANDROID_external_memory_android_hardware_buffer"))
++         physical_dev->ANDROID_external_memory_android_hardware_buffer = true;
++      else if (!strcmp(props->extensionName, "VK_EXT_queue_family_foreign"))
++         physical_dev->EXT_queue_family_foreign = true;
+ 
+       const uint32_t spec_ver = vkr_extension_get_spec_version(props->extensionName);
+       if (spec_ver) {
+diff --git a/src/venus/vkr_physical_device.h b/src/venus/vkr_physical_device.h
+index b0b6691..18af207 100644
+--- a/src/venus/vkr_physical_device.h
++++ b/src/venus/vkr_physical_device.h
+@@ -23,6 +23,8 @@ struct vkr_physical_device {
+ 
+    bool KHR_external_memory_fd;
+    bool EXT_external_memory_dma_buf;
++   bool ANDROID_external_memory_android_hardware_buffer;
++   bool EXT_queue_family_foreign;
+ 
+    bool KHR_external_fence_fd;
+    bool KHR_external_semaphore_fd;
+@@ -33,6 +35,10 @@ struct vkr_physical_device {
+    bool is_opaque_fd_export_supported;
+    void *gbm_device;
+    int udmabuf_dev_fd;
++   /* Android: host visible memory is imported from AHardwareBuffers, whose
++    * dma-bufs are what the client maps
++    */
++   bool use_ahb_import;
+ 
+    VkQueueFamilyProperties *queue_family_properties;
+    uint32_t queue_family_property_count;

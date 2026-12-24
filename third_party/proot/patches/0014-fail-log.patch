@@ -1,0 +1,155 @@
+Log the system calls that fail, when asked.
+
+A program that gives up under PRoot rarely says which call failed, and
+strace can't run there. With PROOT_FAIL_LOG=<host file> set and that file
+already present, each failing call PRoot sees is appended to it as one
+line: time, pid, executable, the call with its first four arguments, the
+error, and "seccomp" (the kernel's policy for Android apps refused it and
+PRoot answered) or "exit" (PRoot saw it return). Misses that say nothing
+(ENOENT, EAGAIN, EEXIST, ...) are left out. Without PROOT_NO_SECCOMP=1
+PRoot only sees the calls it translates, so "exit" lines cover those.
+The file must exist, so that the variable can always be set and the log
+is turned on by creating the file. System V IPC calls, which PRoot answers
+itself, are all listed ("sysvipc ..."), with their result.
+
+diff --git a/src/extension/sysvipc/sysvipc.c b/src/extension/sysvipc/sysvipc.c
+index 16f4599..fcff131 100644
+--- a/src/extension/sysvipc/sysvipc.c
++++ b/src/extension/sysvipc/sysvipc.c
+@@ -81,6 +81,18 @@ static int sysvipc_syscall_common(Tracee *tracee, struct SysVIpcConfig *config,
+ 		return 0;
+ 	}
+ 
++	/* System V IPC never reaches the kernel here, so the log of failing
++	 * calls (PROOT_FAIL_LOG) gets every one of these, with what became
++	 * of it.  */
++	fail_log_note(tracee, "sysvipc %s(0x%lx, 0x%lx, 0x%lx, 0x%lx) = %s %d",
++		stringify_sysnum(sysnum),
++		(unsigned long) peek_reg(tracee, CURRENT, SYSARG_1),
++		(unsigned long) peek_reg(tracee, CURRENT, SYSARG_2),
++		(unsigned long) peek_reg(tracee, CURRENT, SYSARG_3),
++		(unsigned long) peek_reg(tracee, CURRENT, SYSARG_4),
++		config->chain_state != CSTATE_NOT_CHAINED ? "(continues in the tracee)"
++		: config->wait_reason != WR_NOT_WAITING ? "(waits)" : "", status);
++
+ 	if (config->chain_state != CSTATE_NOT_CHAINED) {
+ 		/* Check if chain_state is one of initial ones
+ 		 * (others not go through SYSCALL_ENTER_START).  */
+@@ -353,6 +365,7 @@ void sysvipc_wake_tracee(Tracee *tracee, struct SysVIpcConfig *config, int statu
+ 	assert(config->wait_reason != WR_NOT_WAITING);
+ 	config->wait_reason = WR_NOT_WAITING;
+ 	config->status_after_wait = status;
++	fail_log_note(tracee, "sysvipc wait ends = %d", status);
+ 	if (config->wait_state == WSTATE_ENTERED_PPOLL) {
+ 		config->wait_state = WSTATE_SIGNALED_PPOLL;
+ 		syscall(__NR_tkill, tracee->pid, SIGSTOP);
+diff --git a/src/syscall/exit.c b/src/syscall/exit.c
+index bedb343..f166e30 100644
+--- a/src/syscall/exit.c
++++ b/src/syscall/exit.c
+@@ -607,4 +607,5 @@ end:
+ 	status = notify_extensions(tracee, SYSCALL_EXIT_END, 0, 0);
+ 	if (status < 0)
+ 		poke_reg(tracee, SYSARG_RESULT, (word_t) status);
++	log_failed_syscall(tracee, "exit", peek_reg(tracee, CURRENT, SYSARG_RESULT));
+ }
+diff --git a/src/tracee/seccomp.c b/src/tracee/seccomp.c
+index a82f96b..4ac6022 100644
+--- a/src/tracee/seccomp.c
++++ b/src/tracee/seccomp.c
+@@ -7,6 +7,10 @@
+ #include <linux/net.h> /* SYS_SENDMMSG */
+ #include <assert.h>    /* assert(3), */
+ #include <time.h>      /* time(2), */
++#include <stdio.h>     /* dprintf(3), */
++#include <stdarg.h>    /* va_list, */
++#include <stdlib.h>    /* getenv(3), */
++#include <fcntl.h>     /* open(2), */
+ 
+ #include "extension/extension.h"
+ #include "cli/note.h"
+@@ -56,11 +60,72 @@ void restart_syscall_after_seccomp(Tracee* tracee) {
+ 	push_specific_regs(tracee, false);
+ }
+ 
++/**
++ * A diagnostic for programs that fail without saying why: with
++ * PROOT_FAIL_LOG=<file> set and that file already there, every call PRoot
++ * sees fail (the ones it translates, and the ones the kernel's seccomp
++ * policy for apps refuses) is appended to it as one line.  The file has
++ * to exist so that the variable can stay set and the log be turned on by
++ * creating it.
++ */
++static int fail_log_fd(void)
++{
++	static int fd = -2;
++
++	if (fd == -2) {
++		const char *path = getenv("PROOT_FAIL_LOG");
++		fd = path == NULL ? -1 : open(path, O_WRONLY | O_APPEND | O_CLOEXEC);
++		if (fd < 0)
++			fd = -1;
++	}
++	return fd;
++}
++
++/**
++ * Add a line of an extension's own to the log, in the same form.
++ */
++void fail_log_note(Tracee *tracee, const char *format, ...)
++{
++	char note[256];
++	va_list ap;
++	int fd = fail_log_fd();
++
++	if (fd < 0)
++		return;
++	va_start(ap, format);
++	vsnprintf(note, sizeof(note), format, ap);
++	va_end(ap);
++	dprintf(fd, "%ld %d %s %s\n", (long) time(NULL), tracee->pid, tracee->exe ?: "?", note);
++}
++
++void log_failed_syscall(Tracee *tracee, const char *where, word_t result)
++{
++	long error = -(long) result;
++	int fd = fail_log_fd();
++
++	if (fd < 0 || error <= 0 || error >= 4096)
++		return;
++	/* The ordinary misses of a path search say nothing.  */
++	if (error == ENOENT || error == EAGAIN || error == EINTR || error == ECHILD
++	    || error == ETIMEDOUT || error == EEXIST || error == ENOTDIR || error == EINPROGRESS || error == ENOTTY)
++		return;
++
++	dprintf(fd, "%ld %d %s %s(0x%lx, 0x%lx, 0x%lx, 0x%lx) = -%ld %s [%s]\n",
++		(long) time(NULL), tracee->pid, tracee->exe ?: "?",
++		stringify_sysnum(get_sysnum(tracee, ORIGINAL)),
++		(unsigned long) peek_reg(tracee, ORIGINAL, SYSARG_1),
++		(unsigned long) peek_reg(tracee, ORIGINAL, SYSARG_2),
++		(unsigned long) peek_reg(tracee, ORIGINAL, SYSARG_3),
++		(unsigned long) peek_reg(tracee, ORIGINAL, SYSARG_4),
++		error, strerror(error), where);
++}
++
+ /**
+  * Set specified result (negative for errno) and do not restart syscall.
+  */
+ void set_result_after_seccomp(Tracee *tracee, word_t result) {
+ 	VERBOSE(tracee, 3, "Setting result after SIGSYS to 0x%lx", result);
++	log_failed_syscall(tracee, "seccomp", result);
+ 	poke_reg(tracee, SYSARG_RESULT, result);
+ 	push_specific_regs(tracee, false);
+ }
+diff --git a/src/tracee/seccomp.h b/src/tracee/seccomp.h
+index 2d81e72..618dd27 100644
+--- a/src/tracee/seccomp.h
++++ b/src/tracee/seccomp.h
+@@ -19,5 +19,7 @@ struct compat_statfs {
+ 
+ void restart_syscall_after_seccomp(Tracee* tracee);
+ void set_result_after_seccomp(Tracee *tracee, word_t result);
++void log_failed_syscall(Tracee *tracee, const char *where, word_t result);
++void fail_log_note(Tracee *tracee, const char *format, ...);
+ int handle_seccomp_event(Tracee* tracee, const siginfo_t *siginfo);
+ void fix_and_restart_enosys_syscall(Tracee* tracee);

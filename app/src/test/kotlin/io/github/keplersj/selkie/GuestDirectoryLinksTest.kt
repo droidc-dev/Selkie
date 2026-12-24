@@ -45,6 +45,8 @@ class GuestDirectoryLinksTest {
         File(env.guestDev, "bus/usb") to "rwxr-xr-x",
         env.usbDevDir to "rwxr-xr-x",
         env.usbSysDir to "rwxr-xr-x",
+        File(env.guestDev, "input") to "rwxr-xr-x",
+        env.gamepadDir to "rwxr-xr-x",
     )
 
     private fun replaceEachThenPrepare(replace: (File) -> Unit, check: () -> Unit) {

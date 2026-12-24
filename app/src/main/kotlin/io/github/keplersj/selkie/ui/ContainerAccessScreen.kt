@@ -54,6 +54,7 @@ internal object AccessText {
         Bridge.KeepAwake -> "Keeping the screen on" to "A video or a presentation can hold the screen awake"
         Bridge.SharedFolders -> "Shared folders" to "The folders of your phone you chose"
         Bridge.Devices -> "USB devices" to "Android asks for each device you plug in"
+        Bridge.Gpu -> "Graphics chip" to "For programs started to use it. Experimental"
         Bridge.Notifications -> "Notifications" to "Shown as Selkie's, with the container's name"
         Bridge.MediaControls -> "Media controls" to "Play, pause and skip from Android"
         Bridge.Clipboard -> "Clipboard" to "Copy and paste between Android and Linux apps"
@@ -138,6 +139,8 @@ fun ContainerAccessContent(
     onFilesApp: (Boolean) -> Unit = {},
     /** The date of each answer given, as shown. */
     answered: Map<Access, String> = emptyMap(),
+    /** Whether this build can give the container the device's GPU at all. */
+    gpu: Boolean = false,
 ) {
     val cs = MaterialTheme.colorScheme
     @Composable
@@ -177,7 +180,8 @@ fun ContainerAccessContent(
 
             SectionTitle("Shared with a trusted container", Modifier.padding(top = 8.dp))
             Group {
-                for (b in Bridge.entries.filter { it.needs == TrustLevel.Trusted && it != Bridge.Camera && it != Bridge.Devices }) {
+                for (b in Bridge.entries.filter { it.needs == TrustLevel.Trusted && it != Bridge.Camera && it != Bridge.Devices &&
+                    (it != Bridge.Gpu || gpu) }) {
                     val (title, what) = AccessText.bridge(b)
                     GroupItem(title, supporting = "$what · ${AccessText.bridgeState(b, level)}",
                         trailing = if (b == Bridge.SharedFolders) ({ Icon(SelkieIcons.Chevron, contentDescription = null) }) else null,
@@ -249,7 +253,8 @@ fun ContainerAccessScreen(service: SessionService, container: String, onIntegrat
             else ({ on -> if (on) asking = true else service.setConnected(container, false) }),
         filesApp = filesApp,
         onFilesApp = { ContainerDocuments.setShown(ctx, container, it); filesApp = it },
-        answered = Access.entries.mapNotNull { a -> service.answeredAt(a, container)?.let { a to date.format(java.util.Date(it)) } }.toMap())
+        answered = Access.entries.mapNotNull { a -> service.answeredAt(a, container)?.let { a to date.format(java.util.Date(it)) } }.toMap(),
+        gpu = service.gpuOffered && !state.rootMode)
     if (asking && member != null) ConnectDialog(
         if (sealed) listOf(container) else Trust.group(state.trustMembers).map { it.name }, root = sealed,
         onConnect = { asking = false; service.setConnected(container, true) }, onDismiss = { asking = false })

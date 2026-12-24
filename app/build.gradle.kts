@@ -37,10 +37,10 @@ val nativeLibs = listOf(
     "libselkie_compositor.so",
 )
 
-// Copied when the engine at hand has them, and not missed when it doesn't: libpadshim.so (game
-// controllers without root) and libxrshim.so (OpenXR apps on a headset) are in droidc releases
-// after the one pinned today.
-val optionalNativeLibs = listOf("libpadshim.so", "libxrshim.so")
+// Staged when the engine build has them and left out otherwise: droidc's udmabuf shim (crates/bufshim) and
+// OpenXR runtime (crates/xrshim) are newer than some pinned engines, and Selkie uses each only when it is
+// there. The same for the GPU render server (third_party/virglrenderer), which a local build may not have built.
+val optionalNativeLibs = listOf("libbufshim.so", "libxrshim.so", "libvirgl_test_server.so", "libvirgl_render_server.so")
 
 // Native binaries are not committed. They are copied into src/main/jniLibs/<abi>/ from
 //   -Pselkie.nativeBinDir=<dir>   (layout <dir>/<abi>/lib*.so)   or   third_party/bin/<abi>/
@@ -69,7 +69,7 @@ val stageNativeLibs by tasks.registering {
     group = "selkie"
     description = "Copies libdroidc.so/libproot.so/libproot-loader.so into jniLibs (fails if missing)."
     inputs.property("dir", nativeBinDir.path)
-    inputs.files(abis.flatMap { abi -> nativeLibs.map { lib -> File(nativeBinDir, "$abi/$lib") } })
+    inputs.files(abis.flatMap { abi -> (nativeLibs + optionalNativeLibs).map { lib -> File(nativeBinDir, "$abi/$lib") } })
     inputs.property("allowMissing", allowMissingNative)
     outputs.dir(jniLibsOut)
     doLast {
@@ -86,7 +86,14 @@ val stageNativeLibs by tasks.registering {
         }
         for (abi in abis) for (lib in optionalNativeLibs) {
             val src = File(nativeBinDir, "$abi/$lib")
-            if (src.isFile) src.copyTo(jniLibsOut.file("$abi/$lib").asFile.also { it.parentFile.mkdirs() }, overwrite = true)
+            val dst = jniLibsOut.file("$abi/$lib").asFile
+            if (src.isFile) {
+                dst.parentFile.mkdirs()
+                src.copyTo(dst, overwrite = true)
+            } else {
+                // Not one from an earlier build with another engine.
+                dst.delete()
+            }
         }
         if (missing.isNotEmpty()) {
             val msg = "Missing native binaries:\n  " + missing.joinToString("\n  ") +

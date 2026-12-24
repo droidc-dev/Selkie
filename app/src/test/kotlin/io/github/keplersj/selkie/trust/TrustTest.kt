@@ -51,7 +51,7 @@ class TrustTest {
         for (b in Bridge.entries) assertTrue(b.name, Trust.allows(TrustLevel.Connected, b))
         val quiet = Bridge.entries.filter { Trust.allows(TrustLevel.Trusted, it) }.toSet()
         assertEquals(setOf(Bridge.Look, Bridge.Power, Bridge.Network, Bridge.DeviceState, Bridge.Sensors, Bridge.StateFiles,
-            Bridge.Sound, Bridge.Camera, Bridge.KeepAwake, Bridge.SharedFolders, Bridge.Devices), quiet)
+            Bridge.Sound, Bridge.Camera, Bridge.KeepAwake, Bridge.SharedFolders, Bridge.Devices, Bridge.Gpu), quiet)
         // Whatever acts on Android, or shows on it outside Selkie, waits for the person's Connect.
         for (b in listOf(Bridge.Notifications, Bridge.MediaControls, Bridge.Clipboard, Bridge.Links, Bridge.Files, Bridge.HomeScreen))
             assertFalse(b.name, Trust.allows(TrustLevel.Trusted, b))

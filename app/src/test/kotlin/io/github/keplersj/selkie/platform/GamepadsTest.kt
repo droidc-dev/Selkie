@@ -48,39 +48,6 @@ class GamepadsTest {
         assertEquals("Game controller (Selkie)", Gamepads.name(null))
     }
 
-    @Test fun without_root_input_is_written_as_input_events() {
-        val token = ByteArray(16) { it.toByte() }
-        // What droidc's padshim reads (its own test has this same line).
-        assertEquals("selkie-pad 1 7 045e 028e 000102030405060708090a0b0c0d0e0f Xbox Wireless Controller (Selkie)\n",
-            Gamepads.placeholder(7, 0x045e, 0x028e, token, "Xbox Wireless Controller (Selkie)"))
-        val (id, bytes) = Gamepads.event("key 7 304 1", micros = 2_000_003)!!
-        assertEquals(7, id)
-        assertEquals(listOf<Byte>(2, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0x30, 1, 1, 0, 0, 0), bytes.toList())
-        assertEquals(listOf<Byte>(3, 0, 0, 0, -1, -1, -1, -1), Gamepads.event("abs 7 0 -1")!!.second.drop(16))
-        assertEquals(List(24) { 0.toByte() }, Gamepads.event("syn 7")!!.second.toList())
-        assertNull(Gamepads.event("add 7 045e 028e Pad"))
-        assertNull(Gamepads.event("remove 7"))
-    }
-
-    @Test fun without_root_a_program_s_rumble_is_followed() {
-        val hello = Gamepads.record(ByteArray(16) { it.toByte() } + Gamepads.event(Gamepads.HELLO, 1, 7).drop(16))!!
-        assertEquals(Gamepads.HELLO, hello.type)
-        assertEquals(7, hello.value)
-        assertEquals(15, hello.head[15].toInt())
-        assertNull(Gamepads.record(ByteArray(23)))
-        fun r(type: Int, code: Int, value: Int) = Gamepads.record(Gamepads.event(type, code, value))!!
-        val effects = Gamepads.Effects(7)
-        // Played before it was uploaded: nothing to play.
-        assertEquals(Gamepads.Reply.Stop(7), effects.take(r(Gamepads.EV_FF, 0, 1)))
-        // padshim's own test sends this value for strong 0xffff, weak 0x8000, 250 ms.
-        assertNull(effects.take(r(Gamepads.UPLOAD, 0, 0x00fa80ff)))
-        assertEquals(Gamepads.Reply.Rumble(7, 65535, 0x8080, 250), effects.take(r(Gamepads.EV_FF, 0, 1)))
-        assertEquals(Gamepads.Reply.Stop(7), effects.take(r(Gamepads.EV_FF, 0, 0)))
-        assertNull(effects.take(r(Gamepads.ERASE, 0, 0)))
-        assertEquals(Gamepads.Reply.Stop(7), effects.take(r(Gamepads.EV_FF, 0, 1)))
-        assertNull(effects.take(r(0x01, 304, 1)))
-    }
-
     @Test fun the_engine_s_replies_are_read() {
         assertEquals(Gamepads.Reply.Ready(7, "event12"), Gamepads.reply("ready 7 event12\n"))
         assertEquals(Gamepads.Reply.Failed(7, "too many controllers"), Gamepads.reply("failed 7 too many controllers"))

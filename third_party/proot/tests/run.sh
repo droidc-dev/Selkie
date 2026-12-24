@@ -33,6 +33,13 @@
 #     in each proot mode, and with PROOT_NO_SECCOMP=1 (the ptrace-only path).
 #  9. statx-fd: statx on file descriptors, natively, under proot, and under
 #     proot with statx answered by SIGSYS (android-seccomp --statx-trap).
+# 10. evdev: a controller described in a file and served on a socket, as
+#     Selkie does, is an input device to a program under proot in each mode
+#     (stat, ioctls, events, rumble, a forked child), and is no device without
+#     PROOT_EVDEV.
+# 11. tracer-pid: /proc/<pid>/status says "TracerPid: 0" for the processes of a
+#     proot, by every name of the file, in each mode, and --sysvipc gives a
+#     semaphore and a shared memory segment a parent and child both use.
 set -euo pipefail
 OUT=$(cd "${1:?usage: $0 <outdir> [rootfs]}" && pwd)
 ROOTFS=${2:-}
@@ -62,6 +69,30 @@ mkdir "$WORK/native"
 "$WORK/openat2-resolve" "$WORK/native" || rc=1
 "$CC" -O2 -Wall -Wextra -Werror -o "$WORK/android-seccomp" "$HERE/android-seccomp.c"
 
+echo "== tracer-pid (native)"
+"$CC" -static -O2 -Wall -Wextra -Werror -o "$WORK/tracer-pid" "$HERE/tracer-pid.c"
+"$WORK/tracer-pid" --sysvipc || rc=1
+echo "== fail-log (the log names the call the seccomp policy refused)"
+"$CC" -static -O2 -Wall -Wextra -Werror -o "$WORK/fail-log" "$HERE/fail-log.c"
+: > "$WORK/fail.log"
+PROOT_FAIL_LOG="$WORK/fail.log" "$WORK/android-seccomp" --io-setup-trap "$PROOT" -w / -r / "$WORK/fail-log" || rc=1
+if grep -q 'io_setup#[0-9]*(0x1234, ' "$WORK/fail.log" && ! grep -q 'readlinkat' "$WORK/fail.log"; then
+	echo "ok   log line: $(grep io_setup "$WORK/fail.log" | head -1)"
+else
+	echo "FAIL the log does not name io_setup:"; cat "$WORK/fail.log"; rc=1
+fi
+echo "== fail-log (a call PRoot does not translate is logged only with <log>.every)"
+: > "$WORK/fail.log"
+PROOT_FAIL_LOG="$WORK/fail.log" "$PROOT" -w / -r / "$WORK/fail-log" plain || rc=1
+if grep -q io_setup "$WORK/fail.log"; then echo "FAIL logged without the switch"; rc=1; else echo "ok   not logged without the switch"; fi
+: > "$WORK/fail.log.every"
+PROOT_FAIL_LOG="$WORK/fail.log" "$PROOT" -w / -r / "$WORK/fail-log" plain || rc=1
+if grep -q 'io_setup#[0-9]*(0x1234, .*\[exit\]' "$WORK/fail.log"; then
+	echo "ok   log line: $(grep io_setup "$WORK/fail.log" | head -1)"
+else
+	echo "FAIL not logged with the switch:"; cat "$WORK/fail.log"; rc=1
+fi
+rm -f "$WORK/fail.log.every"
 echo "== proc-root (native)"
 "$CC" -static -O2 -Wall -Wextra -Werror -o "$WORK/proc-root" "$HERE/proc-root.c"
 "$WORK/proc-root" || rc=1
@@ -120,6 +151,10 @@ for mode in plain l2s l2s-dir android; do
   echo "== link2symlink stat (proot, $mode)"
   PROOT_L2S_DIR=$([[ $mode == l2s-dir ]] && echo "$WORK/l2s") \
     "${run[@]}" "${args[@]}" /link2symlink-stat /tmp/stat || rc=1
+  cp "$WORK/tracer-pid" "$R/"
+  echo "== tracer-pid (proot, $mode, --sysvipc)"
+  PROOT_L2S_DIR=$([[ $mode == l2s-dir ]] && echo "$WORK/l2s") \
+    "${run[@]}" "${args[@]}" --sysvipc /tracer-pid --proot --sysvipc || rc=1
   cp "$WORK/new-mount-api" "$R/"
   echo "== new-mount-api (proot, $mode)"
   PROOT_L2S_DIR=$([[ $mode == l2s-dir ]] && echo "$WORK/l2s") \
@@ -165,6 +200,29 @@ echo "== statx-fd (proot --link2symlink, statx answered with SIGSYS)"
 "$WORK/android-seccomp" --statx-trap "$PROOT" --link2symlink -w / -r "$R" -b /proc /statx-fd /tmp/statx || rc=1
 echo "== statx-fd (proot, statx answered with SIGSYS, PROOT_NO_SECCOMP=1)"
 PROOT_NO_SECCOMP=1 "$WORK/android-seccomp" --statx-trap "$PROOT" -w / -r "$R" -b /proc /statx-fd /tmp/statx || rc=1
+
+"$CC" -static -O2 -Wall -Wextra -Werror -o "$WORK/evdev" "$HERE/evdev.c"
+cp "$WORK/evdev" "$R/"
+mkdir -p "$R/dev/input" "$WORK/input"
+# The test's own host plays Selkie; $1 names the mode and the rest is the launcher before proot's own arguments.
+evdev() {
+  local name=$1; shift
+  echo "== evdev ($name)"
+  "$WORK/evdev" host "$WORK/input" -- env PROOT_EVDEV="$WORK/input" "$@" \
+    -w / -r "$R" -b /proc -b "$WORK/input:/dev/input" /evdev client || rc=1
+}
+evdev "proot" "$PROOT"
+evdev "proot -i 1000:1000 --link2symlink, as Selkie runs it" "$PROOT" -i 1000:1000 --link2symlink
+evdev "proot -0" "$PROOT" -0
+evdev "proot, PROOT_NO_SECCOMP=1" env PROOT_NO_SECCOMP=1 "$PROOT"
+evdev "proot, creat and openat2 blocked by seccomp" "$WORK/android-seccomp" "$PROOT"
+evdev "proot, statx answered with SIGSYS" "$WORK/android-seccomp" --statx-trap "$PROOT"
+evdev "proot, statx answered with SIGSYS, PROOT_NO_SECCOMP=1" env PROOT_NO_SECCOMP=1 "$WORK/android-seccomp" --statx-trap "$PROOT"
+echo "== evdev (proot without PROOT_EVDEV: the description is a plain file, and the client must say so)"
+if "$WORK/evdev" host "$WORK/input" -- env -u PROOT_EVDEV "$PROOT" -w / -r "$R" -b /proc \
+    -b "$WORK/input:/dev/input" /evdev client > "$WORK/evdev.off" 2>&1; then
+  echo "FAIL: the client passed with the emulation off"; rc=1
+fi
 
 echo "== link2symlink tar roundtrip"
 mkdir "$WORK/tar" "$WORK/tar-l2s"

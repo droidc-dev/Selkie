@@ -11,10 +11,8 @@ import kotlin.math.roundToInt
  * gamepad`, which root runs: there each controller is a kernel input device with the usual PC
  * gamepad layout. Rumble a game plays comes back as lines, for the same controller's motors.
  *
- * Without root there is no kernel device to make. Selkie then writes a placeholder file for each
- * controller in the container's `/dev/input`, and the engine's `padshim` library, loaded into Linux
- * programs, makes it read as a controller: it connects to Selkie, which writes the same input as
- * `struct input_event`s ([event]) and reads rumble back ([Record]).
+ * Without root there is no kernel device to make: Selkie's proot plays one, fed by
+ * [io.github.keplersj.selkie.gamepad.GamepadBridge].
  */
 object Gamepads {
     /** The engine's name for this in `version`. */
@@ -108,67 +106,6 @@ object Gamepads {
                 if (n.size != 3 || n.any { it < 0 || it > 65535 }) return null
                 Reply.Rumble(id, n[0], n[1], n[2])
             }
-            else -> null
-        }
-    }
-
-    // ---- without root: placeholders and records (droidc `crates/padshim`) ----
-
-    const val EVENT = 24
-    const val EV_FF = 0x15
-    const val HELLO = 0x7f00
-    const val UPLOAD = 0x7f01
-    const val ERASE = 0x7f02
-
-    /** The file that stands for a controller. [token] (16 bytes) is this container's alone. */
-    fun placeholder(id: Int, vendor: Int, product: Int, token: ByteArray, name: String): String =
-        "selkie-pad 1 $id %04x %04x ${token.joinToString("") { "%02x".format(it) }} $name\n".format(vendor and 0xffff, product and 0xffff)
-
-    /** A `struct input_event` as 64-bit Linux lays it out. */
-    fun event(type: Int, code: Int, value: Int, micros: Long = 0): ByteArray =
-        java.nio.ByteBuffer.allocate(EVENT).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-            .putLong(micros / 1_000_000).putLong(micros % 1_000_000)
-            .putShort(type.toShort()).putShort(code.toShort()).putInt(value).array()
-
-    /** One of [Lines]' lines as the event it is, and whose; null for `add` and `remove`. */
-    fun event(line: String, micros: Long = 0): Pair<Int, ByteArray>? {
-        val w = line.split(' ')
-        val id = w.getOrNull(1)?.toIntOrNull() ?: return null
-        return when (w[0]) {
-            "key" -> id to event(0x01, w[2].toInt(), w[3].toInt(), micros)
-            "abs" -> id to event(0x03, w[2].toInt(), w[3].toInt(), micros)
-            "syn" -> id to event(0, 0, 0, micros)
-            else -> null
-        }
-    }
-
-    /** What a program wrote: the first [EVENT] bytes of [bytes]. */
-    data class Record(val head: ByteArray, val type: Int, val code: Int, val value: Int) {
-        override fun equals(other: Any?) = other is Record && head.contentEquals(other.head) && type == other.type && code == other.code && value == other.value
-        override fun hashCode() = type * 31 + code
-    }
-
-    fun record(bytes: ByteArray): Record? {
-        if (bytes.size < EVENT) return null
-        val b = java.nio.ByteBuffer.wrap(bytes, 16, 8).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-        return Record(bytes.copyOf(16), b.short.toInt() and 0xffff, b.short.toInt() and 0xffff, b.int)
-    }
-
-    /**
-     * A program's rumble, as it uploads, plays and erases effects: feed it each [Record] after the
-     * first and it says what to do with controller [id]'s motors, if anything.
-     */
-    class Effects(private val id: Int) {
-        private val known = HashMap<Int, Reply.Rumble>()
-
-        fun take(r: Record): Reply? = when (r.type) {
-            UPLOAD -> {
-                // A byte each of strong and weak, then the milliseconds.
-                known[r.code] = Reply.Rumble(id, (r.value and 0xff) * 257, (r.value ushr 8 and 0xff) * 257, r.value ushr 16)
-                null
-            }
-            ERASE -> { known.remove(r.code); null }
-            EV_FF -> known[r.code]?.takeIf { r.value > 0 && (it.strong > 0 || it.weak > 0) } ?: Reply.Stop(id)
             else -> null
         }
     }

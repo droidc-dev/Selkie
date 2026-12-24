@@ -174,14 +174,41 @@ pub struct TextInputUpdate {
 /// `BTN_*` codes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Input {
-    TouchDown { id: i32, x: f64, y: f64 },
-    TouchMotion { id: i32, x: f64, y: f64 },
-    TouchUp { id: i32 },
+    TouchDown {
+        id: i32,
+        x: f64,
+        y: f64,
+    },
+    TouchMotion {
+        id: i32,
+        x: f64,
+        y: f64,
+    },
+    TouchUp {
+        id: i32,
+    },
     TouchCancel,
-    PointerMotion { x: f64, y: f64 },
-    PointerButton { button: u32, pressed: bool },
-    PointerAxis { dx: f64, dy: f64 },
-    Key { code: u32, pressed: bool },
+    PointerMotion {
+        x: f64,
+        y: f64,
+    },
+    /// Motion of a captured pointer, which has no position (Android's pointer capture).
+    PointerRelative {
+        dx: f64,
+        dy: f64,
+    },
+    PointerButton {
+        button: u32,
+        pressed: bool,
+    },
+    PointerAxis {
+        dx: f64,
+        dy: f64,
+    },
+    Key {
+        code: u32,
+        pressed: bool,
+    },
 }
 
 /// What the compositor is showing; read by tests and Selkie's status/e2e hooks.
@@ -196,6 +223,9 @@ pub struct Stats {
     pub output: (u32, u32),
     /// App mode's scale (output pixels per logical pixel); `None` in session mode.
     pub app_scale: Option<f64>,
+    /// A client holds a pointer lock: it wants relative motion, so the platform should capture
+    /// the pointer.
+    pub pointer_locked: bool,
     pub frame: Option<FrameSummary>,
 }
 
@@ -213,8 +243,8 @@ impl Stats {
             _ => "null".into(),
         };
         format!(
-            "{{\"clients\":{},\"toplevels\":{},\"commits\":{},\"presented\":{},\"inputs\":{},\"output\":[{},{}],\"app_scale\":{},\"frame\":{}}}",
-            self.clients, self.toplevels, self.commits, self.presented, self.inputs, self.output.0, self.output.1, app_scale, f
+            "{{\"clients\":{},\"toplevels\":{},\"commits\":{},\"presented\":{},\"inputs\":{},\"output\":[{},{}],\"app_scale\":{},\"pointer_locked\":{},\"frame\":{}}}",
+            self.clients, self.toplevels, self.commits, self.presented, self.inputs, self.output.0, self.output.1, app_scale, self.pointer_locked, f
         )
     }
 }

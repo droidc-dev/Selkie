@@ -15,6 +15,7 @@ import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import io.github.keplersj.selkie.gamepad.GamepadBridge
 
 /**
  * Shows the compositor's output and sends it touch, mouse and keyboard input (view pixels; the
@@ -137,7 +138,7 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
 
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
         super.onWindowFocusChanged(hasWindowFocus)
-        if (hasWindowFocus) offerClipboard()
+        if (hasWindowFocus) offerClipboard() else GamepadBridge.current?.releaseAll()
     }
 
     /**
@@ -290,7 +291,8 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
     }
 
     override fun onGenericMotionEvent(e: MotionEvent): Boolean {
-        if (gamepadMotion?.invoke(e) == true) return true
+        // Sticks, triggers and d-pads go to the guest as a controller, not through the compositor.
+        if (gamepadMotion?.invoke(e) == true || GamepadBridge.current?.motion(e) == true) return true
         if (!e.isFromSource(InputDevice.SOURCE_CLASS_POINTER) || isStylus(e)) return super.onGenericMotionEvent(e)
         when (e.actionMasked) {
             MotionEvent.ACTION_HOVER_MOVE -> send(NativeCompositor.POINTER_MOTION, x = e.x, y = e.y)
@@ -302,12 +304,12 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
         return true
     }
 
-    /** Game controllers: a key or motion these take isn't the Linux screen's (see `SessionService.gamepadKey`). */
+    /** Game controllers of a root-mode container, asked before [GamepadBridge] (see `SessionService.gamepadKey`). */
     var gamepadKey: ((KeyEvent) -> Boolean)? = null
     var gamepadMotion: ((MotionEvent) -> Boolean)? = null
 
     private fun key(e: KeyEvent, pressed: Boolean): Boolean {
-        if (gamepadKey?.invoke(e) == true) return true
+        if (gamepadKey?.invoke(e) == true || GamepadBridge.current?.key(e) == true) return true
         if (e.keyCode == KeyEvent.KEYCODE_BACK) return false
         val code = KeyMap.evdev(e.keyCode, e.scanCode) ?: return false
         followLayout(e.device)
