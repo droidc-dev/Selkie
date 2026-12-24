@@ -64,7 +64,7 @@ fun OpenWithContent(
                 targets.isEmpty() -> SelkieCard(Modifier.fillMaxWidth(), tone = CardTone.Outlined) {
                     Text("No Linux app opens $kind", style = MaterialTheme.typography.titleMedium)
                     MutedText("Selkie lists apps in containers connected to Android: Settings, Android integration. " +
-                        "Root-mode containers aren't listed.")
+                        "A root-mode container is listed only on a device with root.")
                     FilledTonalButton(onClick = onOpenSelkie, modifier = Modifier.padding(top = 12.dp)) { Text("Open Selkie") }
                 }
                 else -> {
