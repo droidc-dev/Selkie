@@ -667,7 +667,7 @@ class MainActivity : ComponentActivity() {
                         TvScaffold(section, onSection = { section = it }, inputs = inputs) { body(true) }
                     } else SectionScaffold(section, onSection = { section = it }, onNewContainer = newContainer,
                         showNavigation = !(section == Section.Containers && homeDetail),
-                        railFooter = if (xr) ({ XrSpaceRailItem(full, setSpace) }) else null) { rail -> body(rail) }
+                        railFooter = if (xr) ({ XrSpaceRailItem(full, setSpace) }) else null, orbiter = full) { rail -> body(rail) }
                 }
             }
         } }

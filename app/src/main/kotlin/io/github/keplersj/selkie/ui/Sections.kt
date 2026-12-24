@@ -56,6 +56,8 @@ fun SectionScaffold(
     showNavigation: Boolean = true,
     /** At the rail's foot: the headset's Home Space and Full Space switch. */
     railFooter: (@Composable () -> Unit)? = null,
+    /** On a headset in Full Space: navigation floats beside the panel ([XrNavigationOrbiter]), not inside it. */
+    orbiter: Boolean = false,
     content: @Composable (rail: Boolean) -> Unit,
 ) {
     val book = LocalFold.current?.book == true
@@ -64,10 +66,11 @@ fun SectionScaffold(
         // [content] keeps one place in the tree whether the bar or rail shows or not. Moving it between
         // branches would start it over, and Home would lose the container it had just opened.
         Row(Modifier.fillMaxSize()) {
-            if (showNavigation && rail) SectionRail(section, onSection, onNewContainer, railFooter)
+            if (showNavigation && orbiter) XrNavigationOrbiter(section, onSection, onNewContainer, railFooter)
+            else if (showNavigation && rail) SectionRail(section, onSection, onNewContainer, railFooter)
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 Box(Modifier.weight(1f).fillMaxWidth()) { content(rail) }
-                if (showNavigation && !rail) SectionBar(section, onSection)
+                if (showNavigation && !rail && !orbiter) SectionBar(section, onSection)
             }
         }
     }

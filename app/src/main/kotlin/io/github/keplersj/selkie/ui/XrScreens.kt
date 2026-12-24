@@ -9,7 +9,20 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.xr.compose.platform.LocalSession
 import androidx.xr.compose.platform.LocalSpatialCapabilities
+import androidx.xr.compose.spatial.Orbiter
+import androidx.xr.compose.spatial.OrbiterPosition
 import androidx.xr.compose.spatial.Subspace
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width as widthIn2d
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.xr.compose.subspace.SpatialPanel
 import androidx.xr.compose.subspace.SpatialRow
 import androidx.xr.compose.subspace.layout.SubspaceModifier
@@ -21,7 +34,7 @@ import androidx.xr.scenecore.scene
 
 // The canvas's XR artboard. In Home Space Selkie is its tablet layout, unchanged, in one window. In Full Space
 // Selkie is a row of panels: the containers, the desktop and a terminal, each moved and resized on its own,
-// and the desktop follows its panel's size. Immersive (OpenXR apps through a proxy runtime) comes later.
+// and the desktop follows its panel's size; navigation floats beside the main panel on an orbiter. Immersive (OpenXR apps through a proxy runtime) comes later.
 
 /** A headset Selkie can ask for Full Space on. False on every other device and in previews. */
 @Composable
@@ -76,6 +89,33 @@ fun XrPanels(
             if (terminal != null) {
                 SpatialPanel(SubspaceModifier.width(XR_TERMINAL_PANEL.width).height(XR_TERMINAL_PANEL.height)
                     .movable().resizable()) { terminal() }
+            }
+        }
+    }
+}
+
+/**
+ * Navigation in Full Space: beside the main panel, floating at its start edge, so the panel is all
+ * content. Only where there is a panel to float beside ([xrFullSpace]).
+ */
+@Composable
+fun XrNavigationOrbiter(section: Section, onSection: (Section) -> Unit, onNewContainer: () -> Unit,
+                        footer: (@Composable () -> Unit)? = null) {
+    Orbiter(position = OrbiterPosition.CenterStart()) {
+        Surface(shape = RoundedCornerShape(32.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+            Column(Modifier.widthIn2d(88.dp).padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                FloatingActionButton(onClick = onNewContainer, containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp)) {
+                    Icon(SelkieIcons.Plus, contentDescription = "New container")
+                }
+                for (s in Section.entries) NavigationRailItem(
+                    selected = s == section,
+                    onClick = { onSection(s) },
+                    icon = { Icon(s.icon, contentDescription = null) },
+                    label = { Text(s.label) },
+                )
+                footer?.invoke()
             }
         }
     }
