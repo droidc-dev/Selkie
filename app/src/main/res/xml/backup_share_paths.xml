@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The one folder Selkie shares files from: a backup written to be sent to another device. -->
+<!-- The folders Selkie shares single files from: a backup written to be sent to another device, and
+     the one image a Linux app copied, for the Android app that pastes it. -->
 <paths>
+    <cache-path name="clipboard" path="clipboard/" />
     <cache-path name="backups" path="backup-share/" />
 </paths>

@@ -319,6 +319,48 @@ impl ClipboardSink for JavaClipboard {
             let _ = env.exception_clear();
         }
     }
+
+    fn copied_image(&mut self, mime: &str, bytes: Vec<u8>) {
+        let Ok(mut env) = self.vm.attach_current_thread() else {
+            return;
+        };
+        let (Ok(m), Ok(b)) = (env.new_string(mime), env.byte_array_from_slice(&bytes)) else {
+            return;
+        };
+        let r = env.call_method(
+            self.listener.as_obj(),
+            "copiedImage",
+            "(Ljava/lang/String;[B)V",
+            &[JValue::Object(&m), JValue::Object(&b)],
+        );
+        if r.is_err() && env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+        }
+    }
+}
+
+/// An image on Android's clipboard, offered to guest clients under `mime`.
+#[no_mangle]
+pub extern "system" fn Java_io_github_keplersj_selkie_display_NativeCompositor_nativeSetClipboardImage<
+    'l,
+>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    h: jlong,
+    mime: JString<'l>,
+    bytes: jni::objects::JByteArray<'l>,
+) {
+    let Some(h) = handle(h) else { return };
+    if mime.is_null() || bytes.is_null() {
+        return;
+    }
+    let Ok(mime) = env.get_string(&mime).map(String::from) else {
+        return;
+    };
+    let Ok(bytes) = env.convert_byte_array(&bytes) else {
+        return;
+    };
+    h.send(server::Command::ClipboardImage(mime, bytes));
 }
 
 /// `listener` (a `NativeCompositor.ClipboardListener`, or null to stop) receives the text guest

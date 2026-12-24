@@ -143,7 +143,16 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
     fun offerClipboard() {
         val c = compositor() ?: return
         if (!clipboardAllowed()) return
-        if (offers.wants(c, clips?.primaryClipDescription)) c.setClipboard(GuestClipboard.read(context))
+        val desc = clips?.primaryClipDescription
+        if (!offers.wants(c, desc)) return
+        val image = GuestClipboard.imageType(desc)?.takeIf { desc?.hasMimeType("text/*") != true }
+        if (image == null) { c.setClipboard(GuestClipboard.read(context)); return }
+        // An image and no text: read off the main thread, and only offered if it is still the clip.
+        val app = context.applicationContext
+        Thread({
+            val bytes = GuestClipboard.readImage(app, image) ?: return@Thread
+            post { if (compositor() === c && clips?.primaryClipDescription?.timestamp == desc?.timestamp) c.setClipboardImage(image, bytes) }
+        }, "selkie-clip-image").start()
     }
 
     override fun surfaceCreated(h: SurfaceHolder) {}

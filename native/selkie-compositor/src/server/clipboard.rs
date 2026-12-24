@@ -31,6 +31,20 @@ pub const TEXT_MIMES: [&str; 5] = [
     "STRING",
 ];
 
+/// Image types carried to and from the platform, best first. PNG is what Android apps paste.
+pub const IMAGE_MIMES: [&str; 2] = ["image/png", "image/jpeg"];
+
+/// Largest image carried either way.
+pub const MAX_IMAGE: usize = 16 << 20;
+
+/// The best image MIME type among `mimes`.
+pub fn image_mime(mimes: &[String]) -> Option<&'static str> {
+    IMAGE_MIMES
+        .iter()
+        .copied()
+        .find(|t| mimes.iter().any(|m| m.eq_ignore_ascii_case(t)))
+}
+
 /// Largest selection text handed to the platform (Android's clipboard goes through binder).
 pub const MAX_TEXT: usize = 1 << 20;
 
@@ -46,6 +60,8 @@ pub(super) enum Selection {
     Client(wl_data_source::WlDataSource),
     /// Text from the platform, served by the compositor.
     Platform(Arc<str>),
+    /// An image from the platform, served by the compositor under its one MIME type.
+    PlatformImage(Arc<str>, Arc<[u8]>),
 }
 
 /// Shared with the reader threads.
@@ -69,6 +85,7 @@ pub(super) struct Clipboard {
 pub(super) enum OfferData {
     Client(wl_data_source::WlDataSource),
     Platform(Arc<str>),
+    PlatformImage(Arc<[u8]>),
 }
 
 /// The best text MIME type among `mimes`.
@@ -195,6 +212,10 @@ impl State {
                 OfferData::Platform(text.clone()),
                 TEXT_MIMES.iter().map(|m| (*m).to_string()).collect(),
             ),
+            Selection::PlatformImage(mime, bytes) => (
+                OfferData::PlatformImage(bytes.clone()),
+                vec![mime.to_string()],
+            ),
         };
         let Some(dh) = self.dh.as_ref() else { return };
         let Ok(offer) = client.create_resource::<wl_data_offer::WlDataOffer, OfferData, State>(
@@ -241,6 +262,29 @@ impl State {
             .map(Vec::as_slice)
             .unwrap_or_default();
         let Some(mime) = text_mime(mimes) else {
+            // No text: an image, if it offers one.
+            let Some(mime) = image_mime(mimes) else {
+                return;
+            };
+            let Ok((r, w)) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC) else {
+                return;
+            };
+            src.send(mime.to_string(), w.as_fd());
+            drop(w);
+            let shared = self.clipboard.shared.clone();
+            spawn("selkie-clipboard-image", move || {
+                let Some(bytes) = read_all(r, MAX_IMAGE, TIMEOUT) else {
+                    return;
+                };
+                if bytes.is_empty() {
+                    return;
+                }
+                let mut s = shared.lock().unwrap();
+                if let Some(sink) = s.sink.as_mut() {
+                    sink.copied_image(mime, bytes);
+                    s.last_copied = None;
+                }
+            });
             return;
         };
         let Ok((r, w)) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC) else {
@@ -276,12 +320,27 @@ impl State {
         }
     }
 
+    /// An image from the platform's clipboard. One of a type clients aren't offered, an empty one
+    /// or one over [`MAX_IMAGE`] is dropped.
+    pub(super) fn platform_image(&mut self, mime: String, bytes: Vec<u8>) {
+        let Some(mime) = image_mime(std::slice::from_ref(&mime)) else {
+            return;
+        };
+        if bytes.is_empty() || bytes.len() > MAX_IMAGE {
+            return;
+        }
+        self.set_selection(Selection::PlatformImage(mime.into(), bytes.into()));
+    }
+
     /// Text from the platform's clipboard (`None`: it has no text, which leaves a client's
     /// selection alone).
     pub(super) fn platform_clipboard(&mut self, text: Option<String>) {
         match text {
             None => {
-                if matches!(self.clipboard.selection, Selection::Platform(_)) {
+                if matches!(
+                    self.clipboard.selection,
+                    Selection::Platform(_) | Selection::PlatformImage(..)
+                ) {
                     self.set_selection(Selection::None);
                 }
             }
@@ -293,7 +352,7 @@ impl State {
                         self.clipboard.shared.lock().unwrap().last_copied.as_deref()
                             == Some(t.as_str())
                     }
-                    Selection::None => false,
+                    Selection::None | Selection::PlatformImage(..) => false,
                 };
                 if !unchanged {
                     self.set_selection(Selection::Platform(t.into()));
@@ -438,6 +497,12 @@ impl Dispatch<wl_data_offer::WlDataOffer, OfferData> for State {
                     write_all(&fd, text.as_bytes(), TIMEOUT);
                 });
             }
+            OfferData::PlatformImage(bytes) => {
+                let bytes = bytes.clone();
+                spawn("selkie-clipboard-write", move || {
+                    write_all(&fd, &bytes, TIMEOUT);
+                });
+            }
         }
     }
 }
@@ -445,6 +510,17 @@ impl Dispatch<wl_data_offer::WlDataOffer, OfferData> for State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn picks_an_image_mime_only_from_the_carried_ones() {
+        let m = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            image_mime(&m(&["image/jpeg", "IMAGE/PNG"])),
+            Some("image/png")
+        );
+        assert_eq!(image_mime(&m(&["image/jpeg"])), Some("image/jpeg"));
+        assert_eq!(image_mime(&m(&["image/svg+xml", "text/plain"])), None);
+    }
 
     #[test]
     fn picks_the_best_text_mime() {

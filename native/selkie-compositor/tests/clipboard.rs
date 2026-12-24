@@ -393,3 +393,66 @@ fn copy_between_guest_clients_without_a_platform_sink() {
     until(&mut q, &mut c, "cleared", |c| c.selection.is_none());
     h.stop();
 }
+
+#[test]
+fn a_copied_image_reaches_the_platform_and_a_platform_image_is_pasted() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("wayland-0");
+    let h = server::start(&socket, 64, 48, None).unwrap();
+    let clip = MemoryClipboard::default();
+    h.send(server::Command::ClipboardSink(Some(Box::new(clip.clone()))));
+
+    let (conn, mut q, mut c) = connect(&socket);
+    let _surface = map(&mut q, &mut c);
+    let dev = device(&mut q, &mut c);
+    let qh = q.handle();
+
+    // A selection with no text and a PNG: the image is what the platform gets.
+    c.copied = "PNG, not really".into();
+    let src = c.ddm.as_ref().unwrap().create_data_source(&qh, ());
+    src.offer("image/bmp".into());
+    src.offer("image/png".into());
+    dev.set_selection(Some(&src), 1);
+    until(&mut q, &mut c, "the compositor reads the image", |c| {
+        c.sends == 1
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while clip.1.lock().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "timed out waiting for the image");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let (mime, bytes) = clip.1.lock().unwrap().clone().unwrap();
+    assert_eq!(mime, "image/png");
+    assert_eq!(bytes, c.copied.as_bytes());
+    assert!(clip.0.lock().unwrap().is_none(), "no text was copied");
+
+    // An image copied on Android takes over, offered under its own type only.
+    h.send(server::Command::ClipboardImage(
+        "image/png".into(),
+        b"png bytes".to_vec(),
+    ));
+    until(&mut q, &mut c, "cancelled", |c| c.cancelled == 1);
+    until(&mut q, &mut c, "platform image", |c| {
+        c.selection
+            .as_ref()
+            .is_some_and(|(_, m)| m == &["image/png".to_string()])
+    });
+    let offer = c.selection.clone().unwrap().0;
+    assert_eq!(paste(&conn, &offer, "image/png"), "png bytes");
+
+    // A type clients aren't offered is dropped, and the selection stays.
+    let before = c.selections;
+    h.send(server::Command::ClipboardImage(
+        "image/svg+xml".into(),
+        b"<svg/>".to_vec(),
+    ));
+    q.roundtrip(&mut c).unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    q.roundtrip(&mut c).unwrap();
+    assert_eq!(c.selections, before);
+
+    // Android's clipboard emptied: the image goes too.
+    h.send(server::Command::Clipboard(None));
+    until(&mut q, &mut c, "cleared", |c| c.selection.is_none());
+    h.stop();
+}

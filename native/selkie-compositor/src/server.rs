@@ -57,6 +57,8 @@ pub enum Command {
     ClipboardSink(Option<Box<dyn ClipboardSink>>),
     /// The platform clipboard's text, offered to clients as the selection (`None`: it has no text).
     Clipboard(Option<String>),
+    /// An image on the platform's clipboard, offered to clients under its MIME type.
+    ClipboardImage(String, Vec<u8>),
     /// Where the focused text field's state goes (Android's keyboard); `None` stops sending it.
     TextInputSink(Option<Box<dyn TextInputSink>>),
     /// Composed text from the platform's input method, for the focused text field.
@@ -285,6 +287,7 @@ fn run(
                 Command::Input(i) => state.input(i),
                 Command::ClipboardSink(s) => state.set_clipboard_sink(s),
                 Command::Clipboard(t) => state.platform_clipboard(t),
+                Command::ClipboardImage(mime, bytes) => state.platform_image(mime, bytes),
                 Command::TextInputSink(s) => state.set_text_input_sink(s),
                 Command::TextInput(u) => state.text_input_update(u),
                 Command::Keymap(l) => state.set_keymap(l),

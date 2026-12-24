@@ -17,11 +17,74 @@ object GuestClipboard {
     /** The label of clips Selkie sets, so the view doesn't read them back. */
     const val LABEL = "Selkie"
 
-    /** Sets each text a guest app copies as Android's clip, on the main thread. */
-    fun writer(context: Context): NativeCompositor.ClipboardListener {
+    /** The image types carried, with the file each is kept as (the compositor's `IMAGE_MIMES`). */
+    val IMAGES = mapOf("image/png" to "clip.png", "image/jpeg" to "clip.jpg")
+
+    /** Largest image carried either way (the compositor's `MAX_IMAGE`). */
+    const val MAX_IMAGE = 16 shl 20
+
+    /** The folder under the cache that the one copied image is kept in, shared through Selkie's file provider. */
+    const val DIR = "clipboard"
+
+    /**
+     * Sets what a guest app copies as Android's clip, on the main thread, while [allowed] says the
+     * container may use the clipboard.
+     */
+    fun writer(context: Context, allowed: () -> Boolean = { true }): NativeCompositor.ClipboardListener {
         val app = context.applicationContext
         val main = Handler(Looper.getMainLooper())
-        return NativeCompositor.ClipboardListener { text -> main.post { write(app, text) } }
+        return object : NativeCompositor.ClipboardListener {
+            override fun copied(text: String) { if (allowed()) main.post { write(app, text) } }
+            override fun copiedImage(mime: String, bytes: ByteArray) {
+                if (!allowed()) return
+                // Written on the compositor's reader thread; only the clip itself is set on the main one.
+                val file = runCatching { saveImage(app.cacheDir, mime, bytes) }.getOrNull() ?: return
+                main.post { runCatching { writeImage(app, mime, file) } }
+            }
+        }
+    }
+
+    /** Keeps [bytes] as the one copied image under [cache], or null for a type or size not carried. */
+    fun saveImage(cache: java.io.File, mime: String, bytes: ByteArray): java.io.File? {
+        val name = IMAGES[mime] ?: return null
+        if (bytes.isEmpty() || bytes.size > MAX_IMAGE) return null
+        val dir = java.io.File(cache, DIR)
+        dir.mkdirs()
+        dir.listFiles()?.forEach { if (it.isFile) it.delete() }
+        return java.io.File(dir, name).also { it.writeBytes(bytes) }
+    }
+
+    private fun writeImage(context: Context, mime: String, file: java.io.File) {
+        val cm = context.getSystemService(ClipboardManager::class.java) ?: return
+        val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".backups", file)
+        // The app that pastes is given read access to this one file by Android's clipboard.
+        cm.setPrimaryClip(ClipData(LABEL, arrayOf(mime), ClipData.Item(uri)))
+    }
+
+    /** The image type [desc] carries that Selkie passes on, or null. */
+    fun imageType(desc: ClipDescription?): String? = IMAGES.keys.firstOrNull { desc?.hasMimeType(it) == true }
+
+    /** The clip's image as [mime], or null when it has none, is too large or can't be read. Not for the main thread. */
+    fun readImage(context: Context, mime: String): ByteArray? {
+        val cm = context.getSystemService(ClipboardManager::class.java) ?: return null
+        val clip = try { cm.primaryClip } catch (_: SecurityException) { null } ?: return null
+        val uri = (0 until clip.itemCount).firstNotNullOfOrNull { clip.getItemAt(it).uri } ?: return null
+        return runCatching {
+            context.contentResolver.openTypedAssetFileDescriptor(uri, mime, null)?.createInputStream()?.use { limited(it, MAX_IMAGE) }
+        }.getOrNull()
+    }
+
+    /** All of [input], or null once it passes [max] bytes or is empty. */
+    internal fun limited(input: java.io.InputStream, max: Int): ByteArray? {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(64 * 1024)
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            if (out.size() + n > max) return null
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray().takeIf { it.isNotEmpty() }
     }
 
     fun write(context: Context, text: String) {
