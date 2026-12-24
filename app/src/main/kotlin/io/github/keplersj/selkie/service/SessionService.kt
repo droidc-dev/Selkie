@@ -2001,8 +2001,9 @@ class SessionService : Service() {
                     getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted)
             })?.remove()
             applyStateAccess()
-            // Root mode's runtime directory is root's: Selkie can't read its timers.
-            if (!env.useRoot) timerAlarms.watch(env.container, File(env.guestRuntimeDir, "droidc"))
+            // Root mode's /run is this same directory, bound into the container: the manager there
+            // writes the file as root, readable by all (droidc writes it so whatever the umask).
+            timerAlarms.watch(env.container, File(env.guestRuntimeDir, "droidc"))
             services[env.container] = ContainerServices(
                 container = env.container,
                 keeper = startService(b.userServices(), env.userServicesLog),

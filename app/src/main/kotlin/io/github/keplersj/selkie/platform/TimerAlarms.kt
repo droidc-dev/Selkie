@@ -18,6 +18,9 @@ import java.io.File
  * phone awake a moment so the manager sees the time and starts the timer's service.
  *
  * A timer that didn't ask runs when the phone is next awake, as on any Linux machine that sleeps.
+ *
+ * In root mode the file is root's, in a directory Selkie made: it is read like any other, and a
+ * file Selkie can't read counts as no timer.
  */
 class TimerAlarms(private val context: Context) {
     /** When a container's next timer elapses, and whether it asked to wake the system. */
