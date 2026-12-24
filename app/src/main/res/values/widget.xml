@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The home screen widgets' colours and corners: the app's fallback scheme here, the wallpaper's on
+     Android 12 and later (values-v31). -->
+<resources>
+    <color name="widget_bg">#F4FBF8</color>
+    <color name="widget_row">#E6F0EC</color>
+    <color name="widget_text">#161D1B</color>
+    <color name="widget_text_muted">#3F4946</color>
+    <color name="widget_accent">#006B5E</color>
+    <color name="widget_on_accent">#FFFFFF</color>
+    <dimen name="widget_radius">24dp</dimen>
+    <dimen name="widget_inner_radius">16dp</dimen>
+</resources>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_app">Selkie</string>
+    <string name="widget_list_label">Selkie containers</string>
+    <string name="widget_single_label">Selkie container</string>
+    <string name="widget_list_description">Your containers and whether each is running, with Start and Stop.</string>
+    <string name="widget_single_description">One container and whether it is running.</string>
+</resources>

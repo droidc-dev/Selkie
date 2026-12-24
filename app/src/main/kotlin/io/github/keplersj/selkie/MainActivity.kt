@@ -118,6 +118,9 @@ class MainActivity : ComponentActivity() {
 
     private fun takeTile(intent: Intent?) {
         when (intent?.action) {
+            // A row of the home screen widget: just the container.
+            ACTION_OPEN_CONTAINER -> intent.getStringExtra(EXTRA_CONTAINER)
+                ?.takeIf { EngineEnv.isValidContainerName(it) }?.let { linkedContainer.value = it }
             ACTION_TILE_START, ACTION_TILE_STOP -> intent.getStringExtra(EXTRA_CONTAINER)
                 ?.takeIf { EngineEnv.isValidContainerName(it) }
                 ?.let { tileAsk.value = it to (intent.action == ACTION_TILE_STOP) }
@@ -168,6 +171,8 @@ class MainActivity : ComponentActivity() {
         const val ACTION_TILE_START = "io.github.keplersj.selkie.action.TILE_START"
         const val ACTION_TILE_STOP = "io.github.keplersj.selkie.action.TILE_STOP"
         const val EXTRA_CONTAINER = "container"
+        /** Opens [EXTRA_CONTAINER], from the home screen widget. */
+        const val ACTION_OPEN_CONTAINER = "io.github.keplersj.selkie.action.OPEN_CONTAINER"
     }
 
     override fun onDestroy() {
