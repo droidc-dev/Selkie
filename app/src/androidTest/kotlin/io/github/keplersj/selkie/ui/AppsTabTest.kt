@@ -20,7 +20,7 @@ class AppsTabTest {
                 available = false, unavailableReason = "exec-not-found"),
         ))
         rule.setContent {
-            AppsTab("box", apps, null, installed = true, onOpen = { null }, onOpenDesktop = {})
+            AppsTab("box", apps, null, installed = true, onOpen = { null }, onOpenInside = { null })
         }
         rule.onNodeWithText("Ready").assertIsDisplayed()
         rule.onNodeWithText("Missing").assertDoesNotExist()
@@ -48,7 +48,7 @@ class AppsTabTest {
         val other = AppEntry("other.desktop", "Other app", argv = listOf("other"))
         val apps = mutableStateOf(AppList(apps = listOf(utility, other)))
         rule.setContent {
-            AppsTab("box", apps.value, null, installed = true, onOpen = { null }, onOpenDesktop = {})
+            AppsTab("box", apps.value, null, installed = true, onOpen = { null }, onOpenInside = { null })
         }
         rule.onNodeWithText("Utilities").performClick()
         rule.onNodeWithText("Other app").assertDoesNotExist()

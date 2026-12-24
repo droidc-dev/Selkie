@@ -68,6 +68,8 @@ fun SpaceContent(
     onBack: () -> Unit,
     /** Every version each container keeps; null while it is read. */
     kept: List<io.github.keplersj.selkie.storage.KeptVersion>? = null,
+    /** What cleaning up frees now; null when it can't be told. */
+    toFree: Long? = null,
     onImages: () -> Unit = {},
     onBackup: () -> Unit = {},
 ) {
@@ -127,8 +129,8 @@ fun SpaceContent(
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false },
         title = { Text("Clean up images?") },
-        text = { Text("Removes downloaded layers and old versions that no container uses. Your containers and " +
-            "their files stay. An image you add again downloads again.") },
+        text = { Text((toFree?.let { "Frees ${formatBytes(it)}. " } ?: "") +
+            "Removes downloaded layers that no container uses. Your containers, their files and the version each can go back to stay. An image you add again downloads again.") },
         confirmButton = { TextButton(onClick = { confirm = false; onCleanUp() }) { Text("Clean up") } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
     )
@@ -156,7 +158,8 @@ fun SpaceScreen(service: SessionService, onOpenContainer: (String) -> Unit, onBa
         value = withContext(Dispatchers.IO) {
             io.github.keplersj.selkie.storage.ImageRecords.read(engineEnvFrom(ctx, dns = emptyList()).droidcRoot) }
     }
-    SpaceContent(use, free, cleaning, cleanError, kept = kept, onImages = onImages, onBackup = onBackup,
+    val toFree by produceState<Long?>(null, round) { value = service.cleanUpPlan() }
+    SpaceContent(use, free, cleaning, cleanError, kept = kept, toFree = toFree, onImages = onImages, onBackup = onBackup,
         onCleanUp = {
             cleaning = true
             cleanError = null

@@ -17,6 +17,14 @@ internal val SEALS: Map<String, Int> = mapOf(
     "caspian" to R.drawable.seal_caspian, "baikal" to R.drawable.seal_baikal, "bearded" to R.drawable.seal_bearded,
 )
 
+/** A container's mark: its image's seal where that is a Pinniped OS variant, else the first letter of its name. */
+@Composable
+fun ImageMark(name: String, imageRef: String?, modifier: Modifier = Modifier, size: Dp = 48.dp) {
+    val seal = SEALS[imageTitle(imageRef).lowercase()]
+    if (seal != null) Image(painterResource(seal), contentDescription = null, modifier.size(size))
+    else ContainerMark(name, modifier, size = size)
+}
+
 /** The badge of an image: its seal where it is a Pinniped OS variant, else the first letter of its name. */
 @Composable
 fun ImageBadge(title: String, modifier: Modifier = Modifier, size: Dp = 40.dp) {

@@ -62,6 +62,8 @@ fun StorageContent(
     onBack: () -> Unit,
     /** The containers whose unsigned image keeps shared storage out of every container; see `Trust`. */
     lowering: List<String> = emptyList(),
+    /** Opens the container's home in Android's Files app; null where it isn't listed there. */
+    onOpenHome: (() -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val layout = SharedStorage.layout(settings, volumes, "selkie", granted = true)
@@ -71,6 +73,18 @@ fun StorageContent(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Android files", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
                 TextButton(onClick = onBack) { Text("Done") }
+            }
+            if (onOpenHome != null) {
+                SectionTitle("From Android into Linux")
+                Group {
+                    GroupItem("The container's home folder", supporting = "Listed in Android's Files app, where other apps can " +
+                        "open and save in it too",
+                        leading = { Icon(SelkieIcons.Open, contentDescription = null) },
+                        trailing = { TextButton(onClick = onOpenHome) { Text("Open in Files") } })
+                    GroupItem("Share and Open with", supporting = "Send a file to Selkie from any Android app. It goes in as a copy.",
+                        leading = { Icon(SelkieIcons.Download, contentDescription = null) })
+                }
+                SectionTitle("From Linux into Android", Modifier.padding(top = 8.dp))
             }
             if (lowering.isNotEmpty()) SelkieCard(Modifier.fillMaxWidth(), tone = CardTone.Error) {
                 Text("Not shared with your containers", style = MaterialTheme.typography.titleMedium)
@@ -183,5 +197,7 @@ fun StorageScreen(service: SessionService, container: String, onBack: () -> Unit
         lowering = io.github.keplersj.selkie.trust.Trust.lowering(state.trustMembers).map { it.name },
         onAllow = { if (!StorageAccess.openSettings(ctx)) ask.launch(StorageAccess.LEGACY_PERMISSIONS) },
         onChange = { s -> settings = s; service.setStorage(container, s) },
+        onOpenHome = if (io.github.keplersj.selkie.files.ContainerDocuments.shown(ctx, container))
+            ({ io.github.keplersj.selkie.files.ContainerDocuments.open(ctx, container) }) else null,
         onBack = onBack)
 }

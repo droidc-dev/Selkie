@@ -82,6 +82,9 @@ class MainActivity : ComponentActivity() {
 
     /** Android's "Manage space" asked for the Storage screen ([ManageSpaceActivity]). */
     private val storageAsked = mutableStateOf(false)
+
+    /** A window of its own (an app's, the desktop's) asked for this container's log. */
+    private val logsAsked = mutableStateOf<String?>(null)
     private val conn = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             serviceState.value = (binder as SessionService.LocalBinder).service
@@ -94,6 +97,7 @@ class MainActivity : ComponentActivity() {
 
     /** A guest notification tapped in the shade, waiting for the service and the desktop to open. */
     private val tappedNotification = mutableStateOf<String?>(null)
+    private var tappedApp: String? = null
 
     private val notifPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -137,6 +141,8 @@ class MainActivity : ComponentActivity() {
             ACTION_TILE_START, ACTION_TILE_STOP -> intent.getStringExtra(EXTRA_CONTAINER)
                 ?.takeIf { EngineEnv.isValidContainerName(it) }
                 ?.let { tileAsk.value = it to (intent.action == ACTION_TILE_STOP) }
+            ACTION_LOGS -> intent.getStringExtra(EXTRA_CONTAINER)
+                ?.takeIf { EngineEnv.isValidContainerName(it) }?.let { logsAsked.value = it }
             // Touch and hold on the tile: Android asks for its settings, which is its container.
             TileService.ACTION_QS_TILE_PREFERENCES -> {
                 val prefs = getSharedPreferences(SessionService.PREFS, Context.MODE_PRIVATE)
@@ -147,8 +153,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun takeNotificationTap(intent: Intent?) {
-        if (intent?.action == GuestNotifier.ACTION_TAP)
+        if (intent?.action == GuestNotifier.ACTION_TAP) {
+            tappedApp = intent.getStringExtra(GuestNotifier.EXTRA_APP)
             tappedNotification.value = intent.getStringExtra(GuestNotifier.EXTRA_KEY)
+        }
         // Android opened Selkie for a plugged-in adb or fastboot device; opening it granted the device.
         // A service that isn't running yet finds it when it starts.
         if (intent?.action == UsbManager.ACTION_USB_DEVICE_ATTACHED)
@@ -193,6 +201,8 @@ class MainActivity : ComponentActivity() {
             private set
         /** Opens the Storage screen: what [ManageSpaceActivity] sends. */
         const val ACTION_STORAGE = "io.github.keplersj.selkie.action.STORAGE"
+        /** Shows the log of [EXTRA_CONTAINER]. */
+        const val ACTION_LOGS = "io.github.keplersj.selkie.action.LOGS"
         /** The Quick Settings tile's taps ([ContainerTileService]), with [EXTRA_CONTAINER]. */
         const val ACTION_TILE_START = "io.github.keplersj.selkie.action.TILE_START"
         const val ACTION_TILE_STOP = "io.github.keplersj.selkie.action.TILE_STOP"
@@ -288,19 +298,27 @@ class MainActivity : ComponentActivity() {
             if (full) xrDesktop = true else screen = if (tv && needsPointer && !inputs.pointer) "tv-pointer" else "desktop"
         }
         // The whole desktop, unless one is already running (an app left prepared but never opened is dropped).
-        val openDesktop: () -> Unit = {
-            service.prepareDesktop()
+        val showDesktop: () -> Unit = {
             // Where Android shows windows side by side, the desktop gets one of its own, beside Selkie's.
             if (!full && !tv && DesktopWindowActivity.wanted(this@MainActivity)) DesktopWindowActivity.open(this@MainActivity)
             else showCompositor(true)
         }
-        // A desktop notification tapped in the shade: tell its app, and show the desktop it came from.
+        val openDesktop: () -> Unit = { service.prepareDesktop(); showDesktop() }
+        // A desktop notification tapped in the shade: tell its app, and show what it came from.
         val tapped = tappedNotification.value
         LaunchedEffect(tapped) {
             if (tapped != null) {
                 tappedNotification.value = null
                 service.openedGuestNotification(tapped)
-                openDesktop()
+                val from = io.github.keplersj.selkie.link.GuestNotification.splitScopedKey(tapped)?.first
+                val beside = tappedApp?.let { id -> state.besideApps.firstOrNull { it.container == from && AppShortcuts.sameApp(it.app.id, id) } }
+                when {
+                    beside != null -> startActivity(AppShortcuts.intent(this@MainActivity, beside.container, beside.app)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT))
+                    state.desktopContainer == from -> showDesktop()
+                    // Sent by something in a terminal, or its desktop has closed since: the container, not a new desktop.
+                    else -> from?.let { linkedContainer.value = it }
+                }
             }
         }
         val openApp: (AppEntry) -> String? = { app ->
@@ -310,6 +328,7 @@ class MainActivity : ComponentActivity() {
                 showCompositor(!bigScreen(app)); null
             }
         }
+        val openInside: (AppEntry) -> String? = { app -> service.openInside(app) ?: run { showDesktop(); null } }
         val openTerminal: () -> Unit = { if (full) xrTerminal = true else screen = "terminal" }
         val place = placeAsk.value
         LaunchedEffect(place, state.statusLoaded, state.container) {
@@ -327,6 +346,9 @@ class MainActivity : ComponentActivity() {
             placeAsk.value = null
         }
         var logsOf by remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(logsAsked.value) {
+            logsAsked.value?.let { logsOf = it; screen = "logs"; logsAsked.value = null }
+        }
         // What an image Selkie can't check would cost the containers already here, for the questions that ask.
         val unsignedLowers = if (state.trustLoaded) Trust.lowers(state.trustMembers, state.trustChoices, trusted = false) else null
         // For the container there now: one sealed off in root mode lowers nobody but itself.
@@ -569,7 +591,8 @@ class MainActivity : ComponentActivity() {
                 screen == "session-own" -> {
                     BackHandler { screen = "session" }
                     SessionConfigScreen(state.graphical,
-                        onSave = { r, e, s, n, done -> service.configureSession(r, e, s, n, done) },
+                        onSave = { r, e, s, n, d, done -> service.configureSession(r, e, s, n, d, done) },
+                        currentDevices = state.graphicalSessions.firstOrNull { it.id == state.graphical?.id }?.formFactors.orEmpty(),
                         onClear = { service.clearSessionOverride() },
                         onBack = { screen = "session" })
                 }
@@ -715,6 +738,7 @@ class MainActivity : ComponentActivity() {
                                 onNewContainer = newContainer,
                                 notices = { if (state.closed.isNotEmpty()) closedNotices() })
                             else HomeScreen(state,
+                                onOpenInside = openInside,
                                 onOpenTerminal = openTerminal,
                                 onOpenDesktop = openDesktop,
                                 onConfigureDesktop = { screen = "session" },
@@ -737,6 +761,8 @@ class MainActivity : ComponentActivity() {
                                 onBackup = { screen = "export" },
                                 onBrowse = { name -> io.github.keplersj.selkie.files.ContainerDocuments.open(this@MainActivity, name) },
                                 use = { name -> service.containerUse(name) },
+                                storageUsed = { service.storageUsed() },
+                                sharedFolders = { name -> service.storageSettings(name).userDirs.values.distinct().sorted() },
                                 pinned = { name -> io.github.keplersj.selkie.platform.AppShortcuts.pinned(this@MainActivity, name).size },
                                 searchRequest = searchRequest,
                                 onOpenApp = openApp,
@@ -769,6 +795,14 @@ class MainActivity : ComponentActivity() {
                                 onCloseTerminal = { t -> service.terminalSession(t.id)?.let(service::closeSession) },
                                 onOpenTask = { opHidden = false },
                                 onClearHistory = { service.clearHistory() },
+                                onCancelTask = { service.cancelOperation() },
+                                onOpenHistory = { h ->
+                                    h.container?.let { c ->
+                                        if (h.ok) linkedContainer.value = c else { logsOf = c; screen = "logs" }
+                                    }
+                                },
+                                preview = io.github.keplersj.selkie.display.SessionPreview.last.collectAsState().value
+                                    ?.let { b -> remember(b) { b.asImageBitmap() } },
                                 onOpenRootRequest = { r -> laterRoot = laterRoot - (r.container to r.id) },
                                 onReturnToDesktop = { c -> if (c != state.container) service.selectContainer(c); openDesktop() },
                                 onStopDesktop = { service.stopDesktop() },

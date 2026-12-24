@@ -330,6 +330,17 @@ class ProotCommandBuilder(
                 mapOf("WAYLAND_DISPLAY" to display), pidFile = pidFile)
     }
 
+    /**
+     * [argv] opened in the container's running desktop. Like a program started from a terminal, it
+     * gets the desktop's own display from the record `droidc supervise --session` writes, which it
+     * waits up to a minute for: a desktop that is still starting has written none.
+     */
+    fun inDesktop(argv: List<String>, pidFile: File? = null): Invocation {
+        require(argv.isNotEmpty()) { "no command" }
+        return command(listOf("/bin/sh", "-c", WAIT_FOR_DESKTOP, "selkie") + argv,
+            extra = sessionDefaults + joinUserServices, pidFile = pidFile)
+    }
+
     /** Toolkits that would try X11 first (there is no X server) go straight to Wayland. */
     private val waylandOnly: Map<String, String> = mapOf(
         "XDG_SESSION_TYPE" to "wayland",
@@ -359,6 +370,11 @@ class ProotCommandBuilder(
     )
 
     companion object {
+        /** droidc's record of the desktop's display, under the guest's `$XDG_RUNTIME_DIR` (droidc, `session_env.rs`). */
+        const val DESKTOP_RECORD = "droidc/session.env"
+        internal const val WAIT_FOR_DESKTOP = "i=0; while [ ! -e \"\$XDG_RUNTIME_DIR/$DESKTOP_RECORD\" ] && [ \$i -lt 60 ]; " +
+            "do sleep 1; i=\$((i+1)); done; exec /usr/bin/droidc supervise -- \"\$@\""
+
         /** Where the guest's adb server listens (`droidc adb`'s default too). */
         const val ADB_SERVER_SOCKET = "localfilesystem:/run/droidc-adb.sock"
 

@@ -143,6 +143,10 @@ fun ContainerAccessContent(
     /** Whether this build can give the container the device's GPU at all. */
     gpu: Boolean = false,
     onSpecial: () -> Unit = {},
+    /** Where the camera stands, in words. */
+    camera: String = "Asks when a program opens it · never used",
+    /** Who signed the container's image, by the engine's list. */
+    signer: String? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     @Composable
@@ -167,6 +171,7 @@ fun ContainerAccessContent(
             }
             SelkieCard(Modifier.fillMaxWidth(), tone = if (level == TrustLevel.Unsigned) CardTone.Error else CardTone.Default) {
                 Text(if (sealed) AccessText.standingSealed(container, level) else AccessText.standing(container, level, lowering))
+                if (signer != null) MutedText("Its image is signed by $signer, on Selkie's list of publishers.")
             }
             if (sealed) MutedText(AccessText.SEALED_INTRO, Modifier.padding(horizontal = 4.dp))
             Group {
@@ -211,8 +216,7 @@ fun ContainerAccessContent(
 
             SectionTitle("Asks first", Modifier.padding(top = 8.dp))
             Group {
-                GroupItem("Camera", supporting = "Asks when a program opens it, for as long as the desktop runs or only once" +
-                    if (level == TrustLevel.Unsigned) " · Off while an image is unsigned" else "")
+                GroupItem("Camera", supporting = if (level == TrustLevel.Unsigned) "Off while an image is unsigned" else camera)
                 for (a in Access.entries) GroupItem(StateAccessText.title(a),
                     supporting = StateAccessText.files(a) + " · " + AccessText.answer(a in chosen, a in granted, level, answered[a]),
                     trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) }, onClick = onPermissions)
@@ -275,7 +279,9 @@ fun ContainerAccessScreen(service: SessionService, container: String, onIntegrat
         filesApp = filesApp,
         onFilesApp = { ContainerDocuments.setShown(ctx, container, it); filesApp = it },
         answered = Access.entries.mapNotNull { a -> service.answeredAt(a, container)?.let { a to date.format(java.util.Date(it)) } }.toMap(),
-        gpu = service.gpuOffered && !state.rootMode)
+        gpu = service.gpuOffered && !state.rootMode,
+        camera = service.cameraStanding(container).text { date.format(java.util.Date(it)) },
+        signer = member?.signer?.takeIf { level != TrustLevel.Unsigned })
     if (asking && member != null) ConnectDialog(
         if (sealed) listOf(container) else Trust.group(state.trustMembers).map { it.name }, root = sealed,
         onConnect = { asking = false; service.setConnected(container, true) }, onDismiss = { asking = false })

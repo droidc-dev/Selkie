@@ -257,7 +257,9 @@ class AndroidStateWatcher(
     // ---------------- what needs a permission ----------------
 
     @Volatile private var fix: android.location.Location? = null
-    private var locating = false
+    /** Whether Android is giving Selkie the place for a container right now. */
+    @Volatile var locating = false
+        private set
     private var bodySensing = false
     private var callListening: Any? = null
     @Volatile private var callState: Int? = null

@@ -63,6 +63,8 @@ import io.github.keplersj.selkie.service.SessionService
 fun DesktopScreen(service: SessionService, onTerminal: () -> Unit = {}, onBack: () -> Unit, immersive: Boolean = true,
                   /** Opens the session chooser, and a container's log, from the card a closed session leaves. */
                   onSessions: () -> Unit = {}, onLogs: (String) -> Unit = {},
+                  /** An app that failed on its own is being opened in the whole desktop instead. */
+                  onInside: () -> Unit = {},
                   /** Moves the desktop to a display that was connected; whether Android took it. Null where it can't move. */
                   onMoveTo: ((Int) -> Boolean)? = null) {
     val state by service.state.collectAsState()
@@ -122,10 +124,8 @@ fun DesktopScreen(service: SessionService, onTerminal: () -> Unit = {}, onBack: 
     }
     LaunchedEffect(desktop) { if (desktop is DesktopState.Running) viewRef?.attach() }
 
-    // TV Home shows how the session looked when it was left.
-    val onTv = currentDeviceClass() == DeviceClass.Tv
-    LaunchedEffect(onTv, desktop is DesktopState.Running, viewRef) {
-        if (!onTv) return@LaunchedEffect
+    // TV Home and Activity show how the session looked when it was left. Kept in memory only.
+    LaunchedEffect(desktop is DesktopState.Running, viewRef) {
         if (desktop !is DesktopState.Running) io.github.keplersj.selkie.display.SessionPreview.clear()
         else while (true) {
             kotlinx.coroutines.delay(5_000)
@@ -200,22 +200,27 @@ fun DesktopScreen(service: SessionService, onTerminal: () -> Unit = {}, onBack: 
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(state.desktopApp?.let { "${it.name} stopped" } ?: "The session stopped", style = MaterialTheme.typography.titleMedium)
                     Text(desktop.message)
-                    if (state.desktopApp != null) MutedText("${state.container} is ready, but the app closed before it showed a window.")
+                    MutedText(failedText(desktop, state.desktopApp?.name,
+                        state.sessions.count { it.container == (desktop.container ?: state.container) && it.running }))
                     if (desktop.logTail.isNotBlank()) Text(desktop.logTail,
                         Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()),
                         style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
                     androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = {
-                            service.dismissDesktopError()
+                            // Not dismissed first: that would forget which app was to be opened.
                             size?.let { service.startDesktop(it.first, it.second) }
                         }) { Text("Try again") }
                         if (state.desktopApp != null && state.graphical?.configured == true) TextButton(onClick = {
-                            service.prepareDesktop()
-                            size?.let { service.startDesktop(it.first, it.second) }
+                            state.desktopApp?.let { app ->
+                                if (service.openInside(app) == null) {
+                                    onInside()
+                                    size?.let { service.startDesktop(it.first, it.second) }
+                                }
+                            }
                         }) { Text("Open it inside the desktop") }
                         if (state.desktopApp == null && state.graphicalSessions.count { it.runnable } > 1)
                             TextButton(onClick = { service.dismissDesktopError(); onSessions() }) { Text("Choose another session") }
-                        TextButton(onClick = { val c = state.container; service.dismissDesktopError(); onLogs(c) }) { Text("Show log") }
+                        TextButton(onClick = { onLogs(desktop.container ?: state.container) }) { Text("Show log") }
                         TextButton(onClick = { service.dismissDesktopError(); onBack() }) { Text("Back") }
                     }
                 }

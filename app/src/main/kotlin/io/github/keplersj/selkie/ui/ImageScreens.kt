@@ -272,6 +272,13 @@ fun imageTitle(ref: String?, variants: List<TunedVariant> = ImageCatalog.tuned):
         ?: ref.substringAfterLast('/')
 }
 
+/** [imageTitle] with the tag it follows, as in `Bluefin LTS · stable`; an unlisted image's title has it already. */
+fun imageWithTag(ref: String?): String {
+    val title = imageTitle(ref)
+    val tag = ref?.substringBefore('@')?.substringAfterLast('/')?.substringAfter(':', "").orEmpty()
+    return if (tag.isEmpty() || tag in title) title else "$title · $tag"
+}
+
 /** Change image: the same container on a different system. Its files and name stay. */
 @Composable
 fun ChangeImageScreen(

@@ -263,7 +263,7 @@ class GuestNotifier(private val context: Context, private val isVisible: (String
         }
         val n = (item as GuestNotificationLimiter.Item.Guest).notification
         val tap = PendingIntent.getActivity(context, requestCode("tap", n.key),
-            Intent(context, MainActivity::class.java).setAction(ACTION_TAP).putExtra(EXTRA_KEY, n.key)
+            Intent(context, MainActivity::class.java).setAction(ACTION_TAP).putExtra(EXTRA_KEY, n.key).putExtra(EXTRA_APP, n.appId)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val dismissed = PendingIntent.getService(context, requestCode("dismissed", n.key),
@@ -373,6 +373,7 @@ class GuestNotifier(private val context: Context, private val isVisible: (String
         const val ACTION_DISMISSED = "io.github.keplersj.selkie.GUEST_NOTIFICATION_DISMISSED"
         const val ACTION_SUMMARY_DISMISSED = "io.github.keplersj.selkie.GUEST_NOTIFICATION_SUMMARY_DISMISSED"
         const val EXTRA_KEY = "guest_notification_key"
+        const val EXTRA_APP = "guest_notification_app"
         const val EXTRA_BUTTON = "guest_notification_button"
         const val REPLY_TEXT = "guest_notification_reply"
         private const val GROUP = "guest"

@@ -50,6 +50,9 @@ sealed interface Operation {
         /** Container the operation acted on, so a retry goes to the same one. */
         val container: String = EngineEnv.DEFAULT_CONTAINER,
         val creating: Boolean = false,
+        /** How far a download had come when it stopped, and what it was to come to. */
+        val got: Long = 0,
+        val total: Long? = null,
     ) : Operation
     data class Done(
         val kind: OpKind,
@@ -72,7 +75,8 @@ sealed interface DesktopState {
     data object Stopped : DesktopState
     data object Starting : DesktopState
     data class Running(val width: Int, val height: Int) : DesktopState
-    data class Failed(val message: String, val logTail: String) : DesktopState
+    /** [container] and [at] say where and when, once the session itself is gone; an app is in [ServiceState.desktopApp]. */
+    data class Failed(val message: String, val logTail: String, val container: String? = null, val at: Long = 0) : DesktopState
     /**
      * The session closed by itself without an error (someone logged out of it, say). Shown in place of
      * the empty screen it would leave, until the person goes on from there.

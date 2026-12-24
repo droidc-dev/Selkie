@@ -45,12 +45,13 @@ object DroidcArgs {
         if (env.dns.isNotEmpty()) { add("--dns"); add(env.dns.joinToString(",")) }
     }
 
-    fun sessionSet(renderer: String, exec: String, services: String?, name: String?): List<String> = buildList {
+    fun sessionSet(renderer: String, exec: String, services: String?, name: String?, formFactors: List<String> = emptyList()): List<String> = buildList {
         add("session"); add("set")
         add("--renderer"); add(renderer)
         add("--exec"); add(exec)
         if (!services.isNullOrBlank()) { add("--services"); add(services) }
         if (!name.isNullOrBlank()) { add("--name"); add(name) }
+        if (formFactors.isNotEmpty()) { add("--form-factors"); add(formFactors.joinToString(",")) }
     }
 
     val containerList: List<String> = listOf("container", "list")
@@ -209,8 +210,8 @@ class DroidcClient internal constructor(
     suspend fun removeContainer(name: String, asRoot: Boolean = false): DroidcOutcome = run(DroidcArgs.containerRm(name), asRoot)
 
     /** Writes the session override (`droidc session set`); `exec`/`services` are JSON as in the labels. */
-    suspend fun setSession(renderer: String, exec: String, services: String?, name: String?): DroidcOutcome =
-        run(DroidcArgs.sessionSet(renderer, exec, services, name))
+    suspend fun setSession(renderer: String, exec: String, services: String?, name: String?, formFactors: List<String> = emptyList()): DroidcOutcome =
+        run(DroidcArgs.sessionSet(renderer, exec, services, name, formFactors))
     suspend fun clearSession(): DroidcOutcome = run(listOf("session", "clear"))
 
     val containerList: List<String> = listOf("container", "list")

@@ -2,6 +2,8 @@ package io.github.keplersj.selkie.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -38,6 +40,10 @@ internal object ImageDetailText {
         else -> (if (use.versions == 1) "1 version kept" else "${use.versions} versions kept") + " · " + formatBytes(use.system)
     }
 
+    /** What it opens to: its desktop, or a terminal only. Null for an image Selkie doesn't list. */
+    fun desktop(ref: String): String? = ImageCatalog.tunedForRef(ref)?.let { if (it.terminalOnly) "Terminal only" else "Desktop" }
+        ?: ImageCatalog.listed.firstOrNull { it.ref == ref }?.chips?.firstOrNull()
+
     /** Who signed it, by the engine's list. An image a person installed unchecked is unsigned whatever the list says. */
     fun signer(publisher: Publishers.Entry?, unsigned: Boolean): String = when {
         unsigned || publisher == null -> "Unsigned"
@@ -61,6 +67,7 @@ internal object ImageDetailText {
  * One image (canvas: Phone-ImageDetail): who signed it, what it takes for each container that uses
  * it, and making another container from it. [use] is each container's measure, or null while measured.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ImageDetailContent(
     entry: ImageEntry,
@@ -93,10 +100,12 @@ fun ImageDetailContent(
             Text(entry.ref, style = MonoStyle, color = cs.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
             val unsigned = entry.unsigned || publisher == null
             val known = ImageCatalog.tunedForRef(entry.ref)
-            Row(Modifier.padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(Modifier.padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 StatusChip(ImageDetailText.signer(publisher, entry.unsigned), tone = if (unsigned) ChipTone.Bad else ChipTone.Ok,
                     icon = if (unsigned) SelkieIcons.Warn else SelkieIcons.Shield)
                 StatusChip(if (known != null) "Made for Selkie" else "Not tuned")
+                ImageDetailText.desktop(entry.ref)?.let { StatusChip(it) }
             }
 
             SectionTitle("On this device", Modifier.padding(top = 8.dp))

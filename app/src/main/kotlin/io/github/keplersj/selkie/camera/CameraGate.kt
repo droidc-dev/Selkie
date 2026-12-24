@@ -54,6 +54,17 @@ class CameraGate {
     }
 }
 
+/** [choice] for this run of the desktop, whether the camera is on now, and when it last was. */
+data class CameraStanding(val choice: CameraChoice? = null, val on: Boolean = false, val lastUsed: Long? = null) {
+    /** `Allowed while the desktop runs · last used 14 Jun`. [date] formats a time for the person. */
+    fun text(date: (Long) -> String): String = listOf(when (choice) {
+        CameraChoice.WhileRunning -> "Allowed while the desktop runs"
+        CameraChoice.Once -> "Allowed once"
+        CameraChoice.Deny -> "Not allowed until the desktop is closed"
+        null -> "Asks when a program opens it"
+    }, if (on) "on now" else lastUsed?.let { "last used ${date(it)}" } ?: "never used").joinToString(" · ")
+}
+
 /** Android's `YUV_420_888` planes packed as the planar I420 `droidc camera-in` reads. */
 object I420 {
     fun bytes(width: Int, height: Int): Int = width * height + 2 * ((width + 1) / 2) * ((height + 1) / 2)

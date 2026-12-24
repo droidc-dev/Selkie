@@ -1,5 +1,8 @@
 package io.github.keplersj.selkie.ui
 
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -76,6 +79,12 @@ internal fun activeContainers(items: ActivityItems): List<ActiveContainer> =
         ActiveContainer(c, items.desktop == c, items.app.takeIf { items.desktop == c }, items.terminals.count { it.container == c })
     }
 
+/** What Stop all closes, container by container, and what it leaves alone. */
+internal fun stopAllText(active: List<ActiveContainer>, task: Boolean): String =
+    active.joinToString("\n") { "${it.name}: ${it.text.replaceFirstChar { c -> if (it.app == null) c.lowercaseChar() else c }}" } +
+        "\n\nAnything unsaved in them is lost. Containers and their files stay." +
+        if (task) " The task that is running goes on." else ""
+
 /** Activity: everything Selkie keeps alive, with a way back to each and a way to stop it. */
 @Composable
 fun ActivityScreen(
@@ -97,6 +106,12 @@ fun ActivityScreen(
     /** Opens the running operation's own screen. */
     onOpenTask: () -> Unit = {},
     onClearHistory: () -> Unit = {},
+    /** Stops the running operation. */
+    onCancelTask: () -> Unit = {},
+    /** Opens the container a past task was about, or its log where the task failed. */
+    onOpenHistory: (io.github.keplersj.selkie.service.HistoryEntry) -> Unit = {},
+    /** How the running session looked a moment ago. */
+    preview: androidx.compose.ui.graphics.ImageBitmap? = null,
     now: Long = android.os.SystemClock.elapsedRealtime(),
 ) {
     val items = activityItems(state)
@@ -104,7 +119,12 @@ fun ActivityScreen(
     var stoppingContainer by remember { mutableStateOf<ActiveContainer?>(null) }
     var closing by remember { mutableStateOf<SessionInfo?>(null) }
     var stoppingAll by remember { mutableStateOf(false) }
+    var cancelling by remember { mutableStateOf(false) }
     val failed = state.desktop as? DesktopState.Failed
+    val here: (String) -> Boolean = { c -> state.containers.any { it.name == c } }
+    (state.operation as? Operation.Running)?.let {
+        if (cancelling) CancelTaskDialog(it, onDismiss = { cancelling = false }, onConfirm = { cancelling = false; onCancelTask() })
+    }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).topInsetInside().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -159,6 +179,11 @@ fun ActivityScreen(
                             if (awake) MutedText("Something in it keeps the screen on while it shows, as a video does.")
                         }
                     }
+                    if (preview != null && !items.desktopStarting) androidx.compose.foundation.Image(preview,
+                        contentDescription = "How it looked a moment ago",
+                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(max = 220.dp).clip(MaterialTheme.shapes.large)
+                            .clickable(onClickLabel = "Return to it") { onReturnToDesktop(container) },
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop, alignment = Alignment.TopCenter)
                     Row(Modifier.fillMaxWidth().padding(top = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                         OutlinedButton(onClick = { stopping = container },
@@ -206,13 +231,26 @@ fun ActivityScreen(
                     if (state.history.isNotEmpty()) TextButton(onClick = onClearHistory) { Text("Clear history") }
                 }
                 Group {
-                    task?.let { GroupItem(runningTitle(it.kind, it.container, it.creating), supporting = taskText(it),
-                        leading = { Icon(SelkieIcons.Download, contentDescription = null) },
-                        trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) }, onClick = onOpenTask) }
+                    task?.let {
+                        val total = it.total?.takeIf { t -> t > 0 }
+                        GroupItem(runningTitle(it.kind, it.container, it.creating), supporting = taskText(it),
+                            leading = { Icon(SelkieIcons.Download, contentDescription = null) },
+                            trailing = { TextButton(onClick = { cancelling = true }) { Text("Cancel…") } }, onClick = onOpenTask,
+                            onClickLabel = "Show its progress")
+                        val bar = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                        when {
+                            it.phase == Operation.WAITING -> {}
+                            total != null -> androidx.compose.material3.LinearProgressIndicator(
+                                progress = { (it.current.toFloat() / total).coerceIn(0f, 1f) }, modifier = bar)
+                            else -> androidx.compose.material3.LinearProgressIndicator(bar)
+                        }
+                    }
                     for (h in state.history) GroupItem(h.title,
                         supporting = listOf(whenText(h.at), h.detail).filter { it.isNotEmpty() }.joinToString(" · "),
                         leading = { Icon(if (h.ok) SelkieIcons.Check else SelkieIcons.Warn, contentDescription = if (h.ok) null else "Didn't finish",
-                            tint = if (h.ok) LocalContentColor.current else MaterialTheme.colorScheme.error) })
+                            tint = if (h.ok) LocalContentColor.current else MaterialTheme.colorScheme.error) },
+                        onClick = if (h.container != null && here(h.container)) ({ onOpenHistory(h) }) else null,
+                        onClickLabel = if (h.ok) "Open the container" else "Show its log")
                 }
             }
         }
@@ -243,16 +281,11 @@ fun ActivityScreen(
         )
     }
     if (stoppingAll) {
-        val n = items.terminals.size
-        val what = listOfNotNull(
-            if (items.desktop != null) "the desktop" else null,
-            if (n > 0) "$n terminal" + if (n == 1) "" else "s" else null,
-        ).joinToString(" and ")
         AlertDialog(
             onDismissRequest = { stoppingAll = false },
             icon = { Icon(SelkieIcons.Stop, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
             title = { Text("Stop everything?") },
-            text = { Text("Selkie stops ${what}. Anything unsaved in them is lost. Containers and their files stay.") },
+            text = { Text(stopAllText(activeContainers(items), state.operation is Operation.Running)) },
             confirmButton = {
                 TextButton(onClick = { stoppingAll = false; onStopAll() },
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Stop all") }

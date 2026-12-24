@@ -255,12 +255,21 @@ data class AppEntry(
     val actions: List<AppAction> = emptyList(),
     val available: Boolean = true,
     @SerialName("unavailable_reason") val unavailableReason: String? = null,
+    /** The service it needs that isn't here, with the reason `service-missing`. */
+    @SerialName("unavailable_service") val unavailableService: String? = null,
 )
 
 fun AppEntry.unavailableDescription(): String = when (unavailableReason) {
     "exec-not-found" -> "The program in Exec was not found."
     "try-exec-not-found" -> "The program in TryExec was not found."
     "flatpak-not-installed" -> "The Flatpak app is not installed."
+    "service-missing" -> when (unavailableService) {
+        "bootc" -> "Updates come from the container's Updates tab in Selkie, not from inside it."
+        "UDisks2" -> "It manages disks, and Android doesn't give apps any."
+        "colord" -> "It needs the colour profile service, which doesn't run here."
+        null -> "It needs a service that doesn't run here."
+        else -> "It needs $unavailableService, which doesn't run here."
+    }
     null -> "The app cannot start."
     else -> "The app cannot start: $unavailableReason"
 }

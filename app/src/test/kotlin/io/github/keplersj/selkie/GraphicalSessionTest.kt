@@ -95,6 +95,8 @@ class GraphicalSessionTest {
         assertEquals(listOf("session", "set", "--renderer", "screencast", "--exec", "[\"x\"]", "--services",
             "[[\"pipewire\"]]", "--name", "GNOME"),
             DroidcArgs.sessionSet("screencast", "[\"x\"]", "[[\"pipewire\"]]", "GNOME"))
+        assertEquals(listOf("--form-factors", "phone,tv"),
+            DroidcArgs.sessionSet("wayland", "[\"x\"]", null, null, listOf("phone", "tv")).takeLast(2))
     }
 
     @Test fun keyMap() {

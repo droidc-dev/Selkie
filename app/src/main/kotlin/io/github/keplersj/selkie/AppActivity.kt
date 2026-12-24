@@ -132,6 +132,11 @@ class AppActivity : ComponentActivity() {
         if (copy.parentFile == java.io.File(cacheDir, ROOT_COPIES)) copy.delete()
     }
 
+    private fun openLogs(container: String) {
+        startActivity(Intent(this, MainActivity::class.java).setAction(MainActivity.ACTION_LOGS)
+            .putExtra(MainActivity.EXTRA_CONTAINER, container).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
     private fun openSelkie() {
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
@@ -144,6 +149,8 @@ class AppActivity : ComponentActivity() {
         /** Set when this app opens beside another that is already showing, in a compositor of its own. */
         var beside by remember { mutableStateOf<io.github.keplersj.selkie.engine.AppEntry?>(null) }
         var gone by remember { mutableStateOf(false) }
+        /** This app was sent to the whole desktop, so this window shows that and stays while it runs. */
+        var inside by remember { mutableStateOf(false) }
         var wasRunning by remember { mutableStateOf(false) }
         /** The copy the app changed, once the app has closed: asked about before this window goes. */
         var changed by remember { mutableStateOf<java.io.File?>(null) }
@@ -183,6 +190,8 @@ class AppActivity : ComponentActivity() {
             if (app == null) {
                 gone = true; problem = "${target.name} isn't in ${target.container} any more."; return@LaunchedEffect
             }
+            withContext(Dispatchers.IO) { runCatching { AppShortcuts.recentsIcon(this@AppActivity, target.container, app) }.getOrNull() }
+                ?.let { setTaskDescription(GuestBranding(target.container).taskDescription(target.name, it)) }
             if (!app.available) {
                 problem = app.unavailableDescription(); return@LaunchedEffect
             }
@@ -202,7 +211,8 @@ class AppActivity : ComponentActivity() {
             // Chosen in the app's sheet: the desktop opens, and the app is opened in it.
             if (files.isEmpty() && service.state.value.graphical?.configured == true &&
                 io.github.keplersj.selkie.platform.InsideDesktop.chosen(this@AppActivity, target.container, app.id)) {
-                service.prepareDesktop(); opened = true
+                val refused = service.openInside(app)
+                if (refused != null) problem = refused else { inside = true; opened = true }
                 return@LaunchedEffect
             }
             val message = service.prepareApp(wanted)
@@ -220,7 +230,9 @@ class AppActivity : ComponentActivity() {
 
         // The app closing (or being closed from Selkie) ends this window, as closing a phone app does.
         val desktop = state.desktop
-        val mine = state.desktopContainer == target.container && state.desktopApp?.id == target.app
+        // A failed one has let go of the container, but still shows why here.
+        val mine = if (desktop is DesktopState.Failed) desktop.container == target.container && (inside || state.desktopApp?.id == target.app)
+            else state.desktopContainer == target.container && (inside || state.desktopApp?.id == target.app)
         LaunchedEffect(opened, desktop, mine) {
             if (!opened || beside != null) return@LaunchedEffect
             if (desktop is DesktopState.Running && mine) wasRunning = true
@@ -253,7 +265,16 @@ class AppActivity : ComponentActivity() {
             return
         }
 
+        // On a flip phone's cover, as in Selkie's own window: it keeps running, not drawn there unless asked for.
+        val conf = androidx.compose.ui.platform.LocalConfiguration.current
+        val cover = io.github.keplersj.selkie.ui.Cover.isCover(conf.screenWidthDp, conf.screenHeightDp, isInMultiWindowMode)
+        var coverShow by remember { mutableStateOf(false) }
+        if (!cover && coverShow) coverShow = false
         when {
+            cover && !coverShow && problem == null && (opened || beside != null) -> {
+                BackHandler { moveTaskToBack(true) }
+                io.github.keplersj.selkie.ui.CoverHidden(target.name, onShow = { coverShow = true }, onBack = { moveTaskToBack(true) })
+            }
             problem != null -> {
                 BackHandler { finishAndRemoveTask() }
                 Problem(target, problem!!,
@@ -265,7 +286,8 @@ class AppActivity : ComponentActivity() {
             }
             beside != null -> {
                 BackHandler { moveTaskToBack(true) }
-                io.github.keplersj.selkie.ui.BesideAppScreen(service, target.container, beside!!, onClosed = { finishAndRemoveTask() })
+                io.github.keplersj.selkie.ui.BesideAppScreen(service, target.container, beside!!, onClosed = { finishAndRemoveTask() },
+                    onLogs = ::openLogs, onInside = { inside = true; opened = true; beside = null })
             }
             !opened -> {
                 BackHandler { finishAndRemoveTask() }
@@ -273,7 +295,8 @@ class AppActivity : ComponentActivity() {
             }
             else -> DesktopScreen(service,
                 onTerminal = { openSelkie() },
-                onLogs = { openSelkie() },
+                onLogs = ::openLogs,
+                onInside = { inside = true },
                 onBack = { if (state.desktop is DesktopState.Stopped) finishAndRemoveTask() else moveTaskToBack(true) })
         }
     }

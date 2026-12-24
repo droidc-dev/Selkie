@@ -20,8 +20,9 @@ object ForegroundUse {
     }
 
     /** What the ongoing notification adds, such as `Microphone and camera in use`, or null. */
-    fun text(microphone: Boolean, camera: Boolean, screen: Boolean): String? =
-        listOfNotNull(text(microphone, camera), "Sharing the screen".takeIf { screen }).joinToString(" · ").ifEmpty { null }
+    fun text(microphone: Boolean, camera: Boolean, screen: Boolean, location: Boolean = false): String? =
+        listOfNotNull(text(microphone, camera), "Sharing the screen".takeIf { screen },
+            "Location in use".takeIf { location }).joinToString(" · ").ifEmpty { null }
 
     fun text(microphone: Boolean, camera: Boolean): String? = when {
         microphone && camera -> "Microphone and camera in use"

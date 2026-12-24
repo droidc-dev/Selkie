@@ -1,7 +1,9 @@
 package io.github.keplersj.selkie.service
 
 /** One finished thing on the Activity screen: a task that ended, or a session that closed by itself. */
-data class HistoryEntry(val at: Long, val title: String, val detail: String, val ok: Boolean)
+data class HistoryEntry(val at: Long, val title: String, val detail: String, val ok: Boolean,
+                        /** The container it was about, where it was about one. */
+                        val container: String? = null)
 
 /** The last few of them, newest first. */
 object History {
@@ -13,11 +15,14 @@ object History {
     fun add(l: List<HistoryEntry>, e: HistoryEntry): List<HistoryEntry> =
         (listOf(e.copy(title = clean(e.title), detail = clean(e.detail))) + l).take(MAX)
 
-    fun encode(l: List<HistoryEntry>): String = l.joinToString("\n") { "${it.at}\t${it.ok}\t${it.title}\t${it.detail}" }
+    fun encode(l: List<HistoryEntry>): String = l.joinToString("\n") { "${it.at}\t${it.ok}\t${it.title}\t${it.detail}\t${it.container.orEmpty()}" }
 
     fun decode(s: String?): List<HistoryEntry> = s.orEmpty().lines().mapNotNull { line ->
         val f = line.split('\t')
-        if (f.size != 4) null else f[0].toLongOrNull()?.let { HistoryEntry(it, f[2], f[3], f[1] == "true") }
+        // Written with four fields before entries named their container.
+        if (f.size !in 4..5) null else f[0].toLongOrNull()?.let {
+            HistoryEntry(it, f[2], f[3], f[1] == "true", f.getOrNull(4)?.ifEmpty { null })
+        }
     }
 
     /** What to keep of a finished operation; null for one the person stopped, or that is still going. */
@@ -29,7 +34,7 @@ object History {
             OpKind.FIX_OWNERSHIP -> "Root mode turned on for ${op.container}"
             OpKind.UNDO_OWNERSHIP -> "Root mode turned off for ${op.container}"
             OpKind.PULL -> "Downloaded an image"
-        }, "", true)
+        }, "", true, op.container.takeIf { op.kind != OpKind.PULL })
         is Operation.Failed -> HistoryEntry(at, when (op.kind) {
             OpKind.SWITCH -> if (op.creating) "Couldn't create ${op.container}" else "Couldn't change ${op.container}'s image"
             OpKind.UPGRADE -> "Couldn't update ${op.container}"
@@ -42,7 +47,7 @@ object History {
             io.github.keplersj.selkie.engine.ErrorKind.STORAGE -> "not enough space"
             io.github.keplersj.selkie.engine.ErrorKind.NOT_FOUND -> "the image wasn't found"
             else -> op.error.message
-        }, false)
+        }, false, op.container.takeIf { op.kind != OpKind.PULL })
         else -> null
     }
 
@@ -51,8 +56,9 @@ object History {
         when (c.cause) {
             ClosedCause.ChildProcesses -> "its limit on child processes"
             ClosedCause.LowMemory -> "the device ran low on memory"
+            ClosedCause.MemoryLimit -> "its limit on one app's memory"
             ClosedCause.Restart -> "the device restarted"
             ClosedCause.Crash -> "Selkie itself crashed"
             ClosedCause.Other -> if (c.background) "while Selkie was in the background" else ""
-        }, false)
+        }, false, c.container)
 }

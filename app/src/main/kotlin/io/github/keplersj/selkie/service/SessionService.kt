@@ -544,7 +544,12 @@ class SessionService : Service() {
         val p = io.github.keplersj.selkie.trust.Publishers
         return p.publisherOf(p.read(io.github.keplersj.selkie.engine.engineEnvFrom(this, dns = emptyList()).droidcRoot), cur.imageRef) == null
     }
-    fun rollback() = start(OpKind.ROLLBACK, null, false) { it.rollback() }
+    /** Whatever runs from the version being left closes first: it would go on running a version that isn't in use. */
+    fun rollback() {
+        if (_state.value.operation is Operation.Running) return
+        stopContainer(_state.value.container)
+        start(OpKind.ROLLBACK, null, false) { it.rollback() }
+    }
     fun fixOwnership() = start(OpKind.FIX_OWNERSHIP, null, false) { it.fixOwnership(undo = false) }
 
     // ---------------- root mode ----------------
@@ -667,8 +672,11 @@ class SessionService : Service() {
                 }
                 _state.update {
                     it.copy(operation = if (r?.ok == true) Operation.Done(kind, "${kind.label} finished", container, creating)
-                    else Operation.Failed(kind, ref, insecure,
-                        r?.error ?: DroidcError(ErrorKind.INTERNAL, "no result"), c.stderrTail(), container, creating))
+                    else {
+                        val last = (it.operation as? Operation.Running)?.takeIf { o -> o.phase == "download" }
+                        Operation.Failed(kind, ref, insecure, r?.error ?: DroidcError(ErrorKind.INTERNAL, "no result"),
+                            c.stderrTail(), container, creating, got = last?.current ?: 0, total = last?.total)
+                    })
                 }
                 History.of(_state.value.operation, System.currentTimeMillis())?.let(::remember)
                 updateForeground(force = true)
@@ -1004,11 +1012,15 @@ class SessionService : Service() {
         // Only a new process: the service can be created again in the same one, which ended nothing.
         if (restartChecked) return
         restartChecked = true
+        val leftovers = Leftovers(self = android.os.Process.myPid(), programs = listOf(
+            File(applicationInfo.nativeLibraryDir), filesDir, File("/data/data/$packageName/files")).distinct())
+            .stop { android.os.Process.killProcess(it) }
+        if (leftovers > 0) android.util.Log.i(TAG, "stopped $leftovers process(es) the previous run left")
         val left = decodeRunRecords(prefs.getString(KEY_RUNNING, null))
         if (left.isEmpty()) return
         prefs.edit().remove(KEY_RUNNING).apply()
         val (kind, at) = lastExit()
-        val closed = closedAfterRestart(left, kind, at, bootCount()) { c -> logTail(newEnv(c)) }
+        val closed = closedAfterRestart(left, kind, at, bootCount(), leftovers) { c -> logTail(newEnv(c)) }
         android.util.Log.i(TAG, "previous run ended ($kind) with ${left.size} container(s) running")
         if (closed.isNotEmpty()) _state.update { it.copy(closed = closed) }
         closed.forEach { remember(History.of(it, System.currentTimeMillis())) }
@@ -1022,6 +1034,9 @@ class SessionService : Service() {
             ?: return ExitKind.Unknown to null
         val kind = when (info.reason) {
             ApplicationExitInfo.REASON_LOW_MEMORY -> ExitKind.LowMemory
+            REASON_MEMORY_LIMITER -> ExitKind.MemoryLimit
+            // Android 17 before its second quarterly release says it only in words.
+            ApplicationExitInfo.REASON_OTHER -> if (info.description.orEmpty().contains("MemoryLimiter")) ExitKind.MemoryLimit else ExitKind.Other
             ApplicationExitInfo.REASON_USER_REQUESTED, ApplicationExitInfo.REASON_USER_STOPPED,
             // An update or a disabled package isn't Android closing it. The constants are plain ints, so they
             // compare fine on older devices, which never report them.
@@ -1034,6 +1049,9 @@ class SessionService : Service() {
         }
         return kind to info.timestamp
     }
+
+    /** `ApplicationExitInfo.REASON_MEMORY_LIMITER`, added in 37.2 and so not in the SDK this builds with. */
+    private val REASON_MEMORY_LIMITER = 17
 
     private fun bootCount(): Int? =
         Settings.Global.getInt(contentResolver, Settings.Global.BOOT_COUNT, -1).takeIf { it >= 0 }
@@ -1208,11 +1226,71 @@ class SessionService : Service() {
         return null
     }
 
+    /** The apps to open in the whole desktop once it runs; see [openInside]. */
+    private var pendingInside: AppEntry? = null
+    private val insideRuns = mutableListOf<Pair<Process, File?>>()
+
+    /**
+     * Opens [app] inside the selected container's desktop rather than on its own: now if the desktop
+     * runs, else once the next [startDesktop] has started it. Returns why it can't, or null.
+     */
+    fun openInside(app: AppEntry): String? {
+        val st = _state.value
+        app.launchAvailabilityProblem()?.let { return it }
+        val up = st.desktop is DesktopState.Starting || st.desktop is DesktopState.Running
+        if (up && (st.desktopContainer != st.container || st.desktopApp != null)) {
+            val what = st.desktopApp?.name ?: "the desktop"
+            return "Close $what in ${st.desktopContainer} first. Selkie shows one at a time."
+        }
+        if (!up) prepareDesktop()
+        if (st.desktop is DesktopState.Running) launchInside(newEnv(), app) else pendingInside = app
+        return null
+    }
+
+    private fun launchInside(env: EngineEnv, app: AppEntry) {
+        scope.launch {
+            val started = withContext(Dispatchers.IO) {
+                runCatching {
+                    val spec = (DroidcClient(env).shellSpec() as? DroidcOutcome.Success)?.shellSpec() ?: error("shell-spec failed")
+                    val b = builder(env, spec, rootLauncher(env, _state.value.takeIf { it.container == env.container }?.status?.current?.id))
+                    val pid = if (env.useRoot) File(env.rootSessions.apply { mkdirs() }, "inside-${SystemClock.elapsedRealtime()}.pid") else null
+                    val inv = b.inDesktop(app.argv, pidFile = pid)
+                    val pb = ProcessBuilder(inv.argv).redirectErrorStream(true)
+                        .redirectOutput(ProcessBuilder.Redirect.appendTo(env.desktopLog))
+                    pb.environment().apply { clear(); putAll(inv.env) }
+                    pb.start() to pid
+                }
+            }
+            val run = started.getOrElse {
+                android.util.Log.w(TAG, "${app.id} didn't open in the desktop", it)
+                return@launch
+            }
+            // The desktop may have gone while this one was starting.
+            if (_state.value.desktopContainer != env.container) { stopInside(run); return@launch }
+            insideRuns.removeAll { !it.first.isAlive }
+            insideRuns += run
+        }
+    }
+
+    /** Apps opened inside the desktop go with it. */
+    private fun stopInside() {
+        pendingInside = null
+        insideRuns.forEach(::stopInside)
+        insideRuns.clear()
+    }
+
+    private fun stopInside(run: Pair<Process, File?>) {
+        run.first.destroy()
+        Thread { if (!run.first.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) run.first.destroyForcibly() }.start()
+        stopRootFile(run.second)
+    }
+
     /** The next [startDesktop] starts the whole desktop (undoes [prepareApp] if it never ran). */
     fun prepareDesktop() {
         val st = _state.value
         if (st.desktop is DesktopState.Starting || st.desktop is DesktopState.Running) return
         pendingApp = null
+        pendingInside = null
         _state.update { it.copy(desktop = DesktopState.Stopped, desktopApp = null) }
     }
 
@@ -1320,6 +1398,8 @@ class SessionService : Service() {
                         it.setClipboardListener(GuestClipboard.writer(this@SessionService, it) { allows(owner, Bridge.Clipboard) })
                     }
                     ContainerLogs.begin(listOf(env.desktopLog))
+                    // One a crashed desktop left would send an app opened inside this one to a display that is gone.
+                    File(env.guestRuntimeDir, ProotCommandBuilder.DESKTOP_RECORD).delete()
                     val pb = ProcessBuilder(inv.argv).redirectErrorStream(true)
                         .redirectOutput(env.desktopLog)
                     pb.environment().apply { clear(); putAll(inv.env) }
@@ -1342,7 +1422,7 @@ class SessionService : Service() {
                 android.util.Log.w(TAG, "desktop failed to start", e)
                 _keepAwake.value = false
                 stopCompositor()
-                _state.update { it.copy(desktop = DesktopState.Failed(e.message ?: e.toString(), logTail(env)),
+                _state.update { it.copy(desktop = DesktopState.Failed(e.message ?: e.toString(), logTail(env), env.container, System.currentTimeMillis()),
                     desktopContainer = null, desktopSession = null, desktopSessionId = null) }
                 updateForeground(force = true)
                 stopIdleServices()
@@ -1354,11 +1434,14 @@ class SessionService : Service() {
                 desktopStartedAt = SystemClock.elapsedRealtime()) }
             updateForeground(force = true)
             keepUptimeCurrent()
+            pendingInside?.let { if (app == null) launchInside(env, it) }
+            pendingInside = null
             val code = withContext(Dispatchers.IO) { p.waitFor() }
             android.util.Log.i(TAG, "desktop session exited with $code; app ${if (onScreen()) "on screen" else "in the background"}, " +
                 "container services ${synchronized(services) { services[env.container]?.alive }?.let { if (it) "running" else "not running" } ?: "none"}")
             if (desktop === p) {
                 desktop = null
+                stopInside()
                 stopAudio()
                 // The link stays for the container's terminals; the desktop's idle inhibitor went with it.
                 _keepAwake.value = false
@@ -1375,10 +1458,11 @@ class SessionService : Service() {
                     // A whole session that closed by itself says so; an app that closed is just closed.
                     if (code == 0 && app == null) DesktopState.Ended(env.container, sessionName, System.currentTimeMillis(), logTail(env, 6))
                     else if (code == 0 || killed) DesktopState.Stopped
-                    else DesktopState.Failed("${app?.name ?: "The session"} exited with status $code", logTail(env)),
+                    else DesktopState.Failed("${app?.name ?: "The session"} exited with status $code", logTail(env),
+                        env.container, System.currentTimeMillis()),
                     desktopContainer = null, desktopSession = null, desktopSessionId = null, desktopApp = if (code == 0 || killed) null else app) }
                 if (code == 0 && app == null) remember(HistoryEntry(System.currentTimeMillis(),
-                    "${sessionName ?: "The desktop"} in ${env.container} ended", "closed by itself", true))
+                    "${sessionName ?: "The desktop"} in ${env.container} ended", "closed by itself", true, env.container))
                 updateForeground(force = true)
                 stopIdleServices()
             }
@@ -1501,6 +1585,7 @@ class SessionService : Service() {
             p.destroy()
             Thread { if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly() }.start()
         }
+        stopInside()
         stopRootFile(desktopRootPid)
         desktopRootPid = null
         stopCompositor()
@@ -1988,7 +2073,10 @@ class SessionService : Service() {
         when (action) {
             io.github.keplersj.selkie.camera.CameraGate.Action.Send ->
                 if (checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED)
-                { camera?.send(true); cameraSending = camera != null; updateForeground(force = true) }
+                {
+                    camera?.send(true); cameraSending = camera != null
+                    cameraOwner?.let { prefs.edit().putLong(KEY_CAMERA_USED + it, System.currentTimeMillis()).apply() }
+                    updateForeground(force = true) }
             io.github.keplersj.selkie.camera.CameraGate.Action.Stop -> { camera?.send(false); cameraSending = false; updateForeground(force = true) }
             io.github.keplersj.selkie.camera.CameraGate.Action.Ask -> {
                 val owner = cameraOwner ?: return
@@ -2579,6 +2667,7 @@ class SessionService : Service() {
     fun dismissDesktopError() {
         if (_state.value.desktop.let { it is DesktopState.Failed || it is DesktopState.Ended }) {
             pendingApp = null
+            pendingInside = null
             _state.update { it.copy(desktop = DesktopState.Stopped, desktopApp = null) }
         }
     }
@@ -2740,11 +2829,11 @@ class SessionService : Service() {
     fun logSources(container: String): List<ContainerLogs.Source> = ContainerLogs.sources(newEnv(container))
 
     /** Writes the session override (`droidc session set`) and refreshes. */
-    fun configureSession(renderer: String, exec: String, services: String?, name: String?, onDone: (String?) -> Unit) {
+    fun configureSession(renderer: String, exec: String, services: String?, name: String?, formFactors: List<String>, onDone: (String?) -> Unit) {
         val env = newEnv()
         scope.launch {
             val error = withContext(Dispatchers.IO) {
-                val outcome = DroidcClient(env).setSession(renderer, exec, services, name)
+                val outcome = DroidcClient(env).setSession(renderer, exec, services, name, formFactors)
                 if (outcome is DroidcOutcome.Failure) outcome.error.message
                 else try {
                     if (!env.useRoot) SessionDefaults.refresh(env)
@@ -2960,6 +3049,18 @@ class SessionService : Service() {
     private fun micInUse(): Boolean = mic != null &&
         checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
+    /** Where the camera stands for [container]: the answer that holds now, and when it was last on. */
+    fun cameraStanding(container: String): io.github.keplersj.selkie.camera.CameraStanding = io.github.keplersj.selkie.camera.CameraStanding(
+        cameraGate?.choice?.takeIf { cameraOwner == container }, cameraOwner == container && cameraInUse(),
+        prefs.getLong(KEY_CAMERA_USED + container, 0).takeIf { it > 0 })
+
+    /** What Selkie takes on this device: every container, and the downloads and links they share. */
+    suspend fun storageUsed(): Long? = withContext(Dispatchers.IO) {
+        val env = newEnv()
+        runCatching { io.github.keplersj.selkie.storage.StorageUsage.measure(env.droidcRoot, env.prootL2s) }.getOrNull()
+            ?.let { u -> u.containers.sumOf { it.total } + u.downloads + u.linked }
+    }
+
     private fun cameraInUse(): Boolean = cameraSending &&
         checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
@@ -2995,7 +3096,7 @@ class SessionService : Service() {
                 "Desktop running".takeIf { desktopActive() && st.desktopApp == null },
                 "$apps app${if (apps == 1) "" else "s"}".takeIf { apps > 0 },
                 "$n terminal${if (n == 1) "" else "s"} running".takeIf { n > 0 },
-                ForegroundUse.text(micInUse(), cameraInUse(), screen != null)
+                ForegroundUse.text(micInUse(), cameraInUse(), screen != null, androidStateWatcher?.locating == true)
                     ?.let { use -> _state.value.desktopContainer?.let { "$use by $it" } ?: use },
             ).joinToString(" · ").ifEmpty { "Container operation running" }
         }
@@ -3038,6 +3139,8 @@ class SessionService : Service() {
         internal const val KEY_CONTAINER = "container"
         /** What ran, as [encodeRunRecords] writes it; left behind when Android ends the process. */
         internal const val KEY_RUNNING = "running"
+        /** When the camera was last on for a container, followed by its name. */
+        private const val KEY_CAMERA_USED = "camera_used."
         /** When the last engine update check finished (wall clock, ms). */
         private const val KEY_ENGINE_CHECK = "engine_update_check"
         private const val ENGINE_CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000

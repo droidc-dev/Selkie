@@ -6,7 +6,6 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -48,7 +47,8 @@ import io.github.keplersj.selkie.trust.Bridge
  * everything; Android draws the window. Closing the app closes the window ([onClosed]).
  */
 @Composable
-fun BesideAppScreen(service: SessionService, container: String, app: AppEntry, onClosed: () -> Unit) {
+fun BesideAppScreen(service: SessionService, container: String, app: AppEntry, onClosed: () -> Unit,
+                    onLogs: (String) -> Unit = {}, onInside: () -> Unit = {}) {
     val state by service.state.collectAsState()
     val key = BesideApps.key(container, app.id)
     val mine = state.besideApps.firstOrNull { it.key == key }?.state
@@ -96,8 +96,15 @@ fun BesideAppScreen(service: SessionService, container: String, app: AppEntry, o
                     if (mine.logTail.isNotBlank()) Text(mine.logTail,
                         Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()),
                         style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Only while the desktop could start: the app this one was opened beside may be showing still.
+                    val canInside = state.graphical?.configured == true && state.container == container &&
+                        state.desktop !is DesktopState.Running && state.desktop !is DesktopState.Starting
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = { size?.let { service.openBeside(app, it.first, it.second) } }) { Text("Try again") }
+                        if (canInside) TextButton(onClick = {
+                            if (service.openInside(app) == null) { onInside(); service.closeBeside(key) }
+                        }) { Text("Open it inside the desktop") }
+                        TextButton(onClick = { onLogs(container) }) { Text("Show log") }
                         TextButton(onClick = { service.closeBeside(key) }) { Text("Close") }
                     }
                 }

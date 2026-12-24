@@ -47,6 +47,9 @@ private val EXAMPLES = listOf(
     Example("Game mode (GPU)", "gamescope", "wayland", GAME_MODE_EXEC, ""),
 )
 
+/** The device shapes a droidc session can say it suits that Selkie starts sessions on. */
+private val SESSION_DEVICES = listOf("phone" to "Phone", "tablet" to "Tablet", "desktop" to "Desktop", "tv" to "TV", "xr" to "Headset")
+
 /**
  * Sets the graphical session for images that don't declare one with `containers.droidc.session.*`
  * labels (`droidc session set`). The image's own labels are used when there is no override.
@@ -54,10 +57,13 @@ private val EXAMPLES = listOf(
 @Composable
 fun SessionConfigScreen(
     current: GraphicalSession?,
-    onSave: (renderer: String, exec: String, services: String?, name: String?, onDone: (String?) -> Unit) -> Unit,
+    onSave: (renderer: String, exec: String, services: String?, name: String?, devices: List<String>, onDone: (String?) -> Unit) -> Unit,
     onClear: () -> Unit,
     onBack: () -> Unit,
+    /** The devices the session in use says it suits. */
+    currentDevices: List<String> = emptyList(),
 ) {
+    var devices by remember { mutableStateOf(currentDevices.toSet()) }
     var name by remember { mutableStateOf(current?.name.orEmpty()) }
     var renderer by remember { mutableStateOf(current?.renderer ?: "screencast") }
     var exec by remember { mutableStateOf(current?.exec?.let { list -> list.joinToString(",", "[", "]") { "\"" + it.replace("\"", "\\\"") + "\"" } }.orEmpty()) }
@@ -90,11 +96,20 @@ fun SessionConfigScreen(
             textStyle = mono, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(services, { services = it }, label = { Text("Services started first (JSON array of arrays, optional)") },
             textStyle = mono, modifier = Modifier.fillMaxWidth())
+        Text("Made for", style = MaterialTheme.typography.titleSmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((id, label) in SESSION_DEVICES) FilterChip(id in devices,
+                { devices = if (id in devices) devices - id else devices + id }, label = { Text(label) })
+        }
+        Text(if (devices.isEmpty()) "Any device. Choose some to have Selkie prefer this session there."
+            else "Selkie prefers this session on these, and another where the image has one for other devices.",
+            style = MaterialTheme.typography.bodySmall)
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(enabled = !saving && exec.isNotBlank(), onClick = {
                 saving = true; error = null
-                onSave(renderer, exec.trim(), services.trim().ifBlank { null }, name.trim().ifBlank { null }) { e ->
+                onSave(renderer, exec.trim(), services.trim().ifBlank { null }, name.trim().ifBlank { null },
+                    SESSION_DEVICES.map { it.first }.filter { it in devices }) { e ->
                     saving = false
                     if (e == null) onBack() else error = e
                 }

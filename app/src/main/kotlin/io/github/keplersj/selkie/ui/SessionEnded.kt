@@ -30,6 +30,17 @@ internal fun sessionEndedText(session: String?, container: String, at: Long, zon
     return "${session ?: "The session"} in $container closed by itself at $time, without an error."
 }
 
+/** What a desktop or app that stopped with an error leaves behind, and what it doesn't touch. */
+internal fun failedText(f: io.github.keplersj.selkie.service.DesktopState.Failed, app: String?, terminals: Int,
+                        zone: ZoneId = ZoneId.systemDefault()): String = listOfNotNull(
+    if (f.at > 0) "Stopped at ${DateTimeFormatter.ofPattern("HH:mm").format(Instant.ofEpochMilli(f.at).atZone(zone))}." else null,
+    "Anything unsaved in ${app ?: "it"} is lost. The files you saved are safe.",
+    when (terminals) {
+        0 -> null
+        1 -> "The terminal open in ${f.container ?: "the container"} is not affected."
+        else -> "The $terminals terminals open in ${f.container ?: "the container"} are not affected."
+    }).joinToString(" ")
+
 /**
  * Where a session that closed by itself leaves the person, in place of an empty screen.
  * [terminals] is how many of the container's terminals still run.

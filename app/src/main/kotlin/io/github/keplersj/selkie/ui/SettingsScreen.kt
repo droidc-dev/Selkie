@@ -90,6 +90,8 @@ fun SettingsContent(
     onAbout: () -> Unit,
     onShape: () -> Unit = {},
     onTerminal: () -> Unit = {},
+    /** The terminal's text size and how many extra keys it shows, in words. */
+    terminalText: String = "14 sp · 12 extra keys",
     /** Opens where Selkie's storage goes. */
     onStorage: () -> Unit = {},
     /** Opens what Android's backup carries to a new phone; [toBringBack] containers wait to be created again. */
@@ -221,7 +223,7 @@ fun SettingsContent(
 
             SectionTitle("Terminal", Modifier.padding(top = 8.dp))
             Group {
-                GroupItem("Text size and extra keys", supporting = "Adjust text size and choose keys for the terminal",
+                GroupItem("Text size and extra keys", supporting = terminalText,
                     leading = { Icon(SelkieIcons.Keyboard, contentDescription = null) },
                     trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
                     onClick = onTerminal)
@@ -266,6 +268,13 @@ fun SettingsContent(
             }
         }
     }
+}
+
+/** `14 sp · 12 extra keys` */
+internal fun terminalLine(size: Int, keys: Int): String = "$size sp · " + when (keys) {
+    0 -> "no extra keys"
+    1 -> "1 extra key"
+    else -> "$keys extra keys"
 }
 
 /** [SettingsContent] for this device. */
@@ -365,7 +374,8 @@ fun SettingsScreen(rail: Boolean, phantom: PhantomProcessCheck.State, suFound: B
                     .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName))
             }
         },
-        onAbout = onAbout, onShape = onShape, onTerminal = onTerminal, onStorage = onStorage, filesAccess = filesAccess,
+        onAbout = onAbout, onShape = onShape, onTerminal = onTerminal,
+        terminalText = terminalLine(TerminalSettings.size(prefs), TerminalSettings.selectedKeys(prefs).size), onStorage = onStorage, filesAccess = filesAccess,
         liveUpdatesOff = liveUpdatesOff,
         engine = engine,
         engineTime = { DateUtils.formatDateTime(ctx, it, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH) },

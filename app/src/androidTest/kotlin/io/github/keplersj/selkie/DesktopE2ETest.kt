@@ -164,7 +164,7 @@ class DesktopE2ETest {
 
     private fun configure(s: SessionService, renderer: String, exec: String, services: String?, name: String) {
         var err: String? = "pending"
-        inst.runOnMainSync { s.configureSession(renderer, exec, services, name) { err = it } }
+        inst.runOnMainSync { s.configureSession(renderer, exec, services, name, emptyList()) { err = it } }
         waitFor("session override", 120_000) { err != "pending" }
         assertNull("droidc session set: $err", err)
         waitFor("session in shell-spec", 120_000) {

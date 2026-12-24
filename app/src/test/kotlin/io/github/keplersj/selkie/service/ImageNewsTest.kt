@@ -44,7 +44,7 @@ class ImageNewsTest {
 
     @Test fun history_says_what_failed() {
         val f = Operation.Failed(OpKind.SWITCH, "x/y", false, DroidcError(ErrorKind.SIGNATURE, "long technical text"), "", "lab", creating = true)
-        assertEquals(HistoryEntry(5, "Couldn't create lab", "the signature check failed", false), History.of(f, 5))
+        assertEquals(HistoryEntry(5, "Couldn't create lab", "the signature check failed", false, "lab"), History.of(f, 5))
         assertNull(History.of(Operation.Cancelled(OpKind.SWITCH), 5))
         assertEquals("Android closed default", History.of(Closed("default", 3, desktop = true), 5).title)
     }

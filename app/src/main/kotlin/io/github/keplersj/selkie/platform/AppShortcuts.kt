@@ -43,6 +43,9 @@ object AppShortcuts {
             .putExtra(EXTRA_APP, app.id)
             .putExtra(EXTRA_NAME, app.name)
 
+    /** Whether two ids are one app's: notifications leave out the `.desktop` that entries end in. */
+    fun sameApp(a: String, b: String): Boolean = a.removeSuffix(".desktop") == b.removeSuffix(".desktop")
+
     /** The app a shortcut's intent names, or null for any other intent. */
     fun target(intent: Intent?): Target? {
         if (intent?.action != ACTION) return null
@@ -214,7 +217,23 @@ object AppShortcuts {
      * An adaptive icon: the app's icon from the container's theme in the middle of a light square
      * (the launcher masks it to its own shape), or the app's initial when the theme has none.
      */
-    private fun icon(context: Context, app: AppEntry, branding: GuestBranding): IconCompat {
+    private fun icon(context: Context, app: AppEntry, branding: GuestBranding): IconCompat =
+        IconCompat.createWithAdaptiveBitmap(bitmap(context, app, branding))
+
+    /** The app in Recents: the middle of its adaptive icon, which Recents doesn't mask by itself. */
+    fun recentsIcon(context: Context, container: String, app: AppEntry): Bitmap {
+        val whole = bitmap(context, app, GuestBranding(container))
+        val shown = whole.width * 2 / 3
+        val out = Bitmap.createBitmap(shown, shown, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        canvas.clipPath(android.graphics.Path().apply {
+            addCircle(shown / 2f, shown / 2f, shown / 2f, android.graphics.Path.Direction.CW) })
+        val at = -(whole.width - shown) / 2f
+        canvas.drawBitmap(whole, at, at, Paint(Paint.FILTER_BITMAP_FLAG))
+        return out
+    }
+
+    private fun bitmap(context: Context, app: AppEntry, branding: GuestBranding): Bitmap {
         val density = context.resources.displayMetrics.density
         val size = (108 * density).toInt()
         val inner = (56 * density).toInt()
@@ -238,6 +257,6 @@ object AppShortcuts {
         }
         val badge = badgeBounds(size)
         branding.badge(context, canvas, badge.centerX(), badge.centerY(), badge.width() / 2)
-        return IconCompat.createWithAdaptiveBitmap(bmp)
+        return bmp
     }
 }

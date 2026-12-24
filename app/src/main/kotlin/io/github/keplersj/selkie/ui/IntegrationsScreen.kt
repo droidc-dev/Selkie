@@ -90,7 +90,8 @@ internal object TrustText {
 
     /** A sealed-off container's line: `Isolated · trusted image · connected`. */
     fun sealedMember(m: Trust.Member, connected: Boolean): String = "Isolated · " + when (m.trusted) {
-        true -> "trusted image · " + if (connected) "connected" else "not connected"
+        true -> "trusted image · " + if (connected) "connected: apps, files, notifications and clipboard"
+            else "not connected: look, battery, network and sound only"
         false -> "unsigned image · kept apart from Android"
         null -> "Selkie couldn't check this image · kept apart from Android"
     }

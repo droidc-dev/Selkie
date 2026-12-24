@@ -205,14 +205,26 @@ private fun Running(op: Operation.Running, creating: Boolean, onCancel: () -> Un
         Text(log().takeLast(4000).ifBlank { "Nothing in the log yet." }, style = MonoStyle)
     }
 
-    if (confirmCancel) AlertDialog(
-        onDismissRequest = { confirmCancel = false },
-        title = { Text("Stop ${runningTitle(op.kind, op.container, creating).replaceFirstChar { it.lowercase() }}?") },
-        text = { Text("Nothing in the container changes. What was already downloaded is kept for next time.") },
-        confirmButton = { TextButton(onClick = { confirmCancel = false; onCancel() }) { Text("Stop") } },
-        dismissButton = { TextButton(onClick = { confirmCancel = false }) { Text("Keep going") } },
-    )
+    if (confirmCancel) CancelTaskDialog(op, onDismiss = { confirmCancel = false }, onConfirm = { confirmCancel = false; onCancel() })
 }
+
+/** What stopping [op] leaves: nothing changed, and the download for next time. */
+internal fun cancelText(op: Operation.Running): String = (if (op.creating) "${op.container} isn't created." else "Nothing in the container changes.") +
+    when {
+        op.phase == Operation.WAITING -> " Nothing was downloaded yet."
+        op.phase == "download" && op.current > 0 -> " The ${formatBytes(op.current)} already downloaded " +
+            "${if (op.total != null) "of ${formatBytes(op.total)} " else ""}is kept for next time."
+        else -> " What was already downloaded is kept for next time."
+    }
+
+@Composable
+internal fun CancelTaskDialog(op: Operation.Running, onDismiss: () -> Unit, onConfirm: () -> Unit) = AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("Stop ${runningTitle(op.kind, op.container, op.creating).replaceFirstChar { it.lowercase() }}?") },
+    text = { Text(cancelText(op)) },
+    confirmButton = { TextButton(onClick = onConfirm) { Text("Stop") } },
+    dismissButton = { TextButton(onClick = onDismiss) { Text("Keep going") } },
+)
 
 private enum class StepState { Done, Now, Later }
 
@@ -292,7 +304,9 @@ private fun Failed(
     val (reason, help) = when (e.kind) {
         ErrorKind.SIGNATURE -> signatureFailure(op.kind, op.container)
         ErrorKind.NETWORK -> "The download stopped" to
-            "Selkie lost the connection. What was downloaded is kept, so trying again picks up from there."
+            "Selkie lost the connection" + (if (op.got > 0) " at ${formatBytes(op.got)}" +
+                (op.total?.let { " of ${formatBytes(it)}" } ?: "") else "") +
+                ". What was downloaded is kept, so trying again picks up from there."
         ErrorKind.STORAGE -> "Not enough space" to
             "This device has ${formatBytes(free)} free. " + (if (needs != null) "The image is a ${formatBytes(needs)} download " +
                 "and takes more than that unpacked. " else "Unpacking needs more. ") + "Nothing in the container was changed."

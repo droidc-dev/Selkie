@@ -58,7 +58,7 @@ class DesktopWindowActivity : ComponentActivity() {
                         }
                         // Android's own bars stay: in a window there is nothing to hide them from.
                         DesktopScreen(service, immersive = false,
-                            onTerminal = ::openSelkie, onSessions = ::openSelkie, onLogs = { openSelkie() },
+                            onTerminal = ::openSelkie, onSessions = ::openSelkie, onLogs = ::openLogs,
                             onBack = { finishAndRemoveTask() })
                     }
                 }
@@ -69,6 +69,12 @@ class DesktopWindowActivity : ComponentActivity() {
     /** Terminals, the session chooser and logs live in Selkie's own window. */
     private fun openSelkie() {
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT))
+    }
+
+    private fun openLogs(container: String) {
+        startActivity(Intent(this, MainActivity::class.java).setAction(MainActivity.ACTION_LOGS)
+            .putExtra(MainActivity.EXTRA_CONTAINER, container)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT))
     }
 
     override fun onDestroy() {

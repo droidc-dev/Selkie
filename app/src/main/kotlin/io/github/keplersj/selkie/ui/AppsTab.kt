@@ -151,7 +151,8 @@ internal fun AppsTab(
     installed: Boolean,
     /** Opens an app (or its action); returns why it can't, or null. */
     onOpen: (AppEntry) -> String?,
-    onOpenDesktop: () -> Unit,
+    /** Opens an app inside the container's desktop; returns why it can't, or null. */
+    onOpenInside: (AppEntry) -> String?,
     initialSheet: String? = null,
     /** The app ids with a home screen icon; previews give their own. */
     initialPinned: Set<String> = emptySet(),
@@ -174,8 +175,8 @@ internal fun AppsTab(
     var message by remember { mutableStateOf<String?>(null) }
     val open: (AppEntry) -> Unit = { app ->
         message = when (appOpen(app)) {
-            AppOpen.Desktop -> { onOpenDesktop(); null }
-            else -> if (hasDesktop && InsideDesktop.chosen(ctx, container, app.id)) { onOpenDesktop(); null } else onOpen(app)
+            AppOpen.Desktop -> onOpenInside(app)
+            else -> if (hasDesktop && InsideDesktop.chosen(ctx, container, app.id)) onOpenInside(app) else onOpen(app)
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -310,7 +311,7 @@ internal fun AppSheetContent(container: String, app: AppEntry, onOpen: (AppEntry
         }
         when (appOpen(app)) {
             AppOpen.Alone -> Button(onClick = { onOpen(app) }, Modifier.fillMaxWidth()) { Text("Open") }
-            AppOpen.Desktop -> Button(onClick = { onOpen(app) }, Modifier.fillMaxWidth()) { Text("Open the desktop") }
+            AppOpen.Desktop -> Button(onClick = { onOpen(app) }, Modifier.fillMaxWidth()) { Text("Open in the desktop") }
             AppOpen.None -> {}
         }
         if (onPin != null && app.available && appOpen(app) != AppOpen.None)
@@ -327,11 +328,11 @@ internal fun AppSheetContent(container: String, app: AppEntry, onOpen: (AppEntry
                             "Back shows Selkie's controls.", leading = dot(false),
                             onClick = onInside?.let { set -> { set(false) } })
                         if (onInside != null) GroupItem("Inside the desktop",
-                            supporting = "Selkie starts the desktop, and you open the app in it", leading = dot(true),
+                            supporting = "Selkie starts the desktop if it isn't running, and opens the app in it", leading = dot(true),
                             onClick = { onInside(true) })
                     }
                     AppOpen.Desktop -> GroupItem("Inside the desktop", supporting = "Its entry is for " +
-                        app.onlyShowIn.joinToString(", ") + ", so Selkie starts the desktop and you open it there.")
+                        app.onlyShowIn.joinToString(", ") + ", so Selkie starts the desktop and opens it there.")
                     AppOpen.None -> GroupItem("A terminal program", supporting = "Run it from a terminal in $container.")
                 }
             }

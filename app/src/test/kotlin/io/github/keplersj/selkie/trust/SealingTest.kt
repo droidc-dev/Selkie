@@ -76,7 +76,7 @@ class SealingTest {
         val sealed = listOf(Trust.Member("default", true, root = true))
         assertEquals("Connect a container once, then no more setup", trust.heroTitle(emptyList(), sealed))
         assertEquals("One switch for every container", trust.heroTitle(listOf(Trust.Member("a", true)), sealed))
-        assertEquals("Isolated · trusted image · connected", trust.sealedMember(sealed[0], true))
+        assertEquals("Isolated · trusted image · connected: apps, files, notifications and clipboard", trust.sealedMember(sealed[0], true))
         assertEquals("Isolated · unsigned image · kept apart from Android", trust.sealedMember(Trust.Member("dev", false, root = true), false))
     }
 

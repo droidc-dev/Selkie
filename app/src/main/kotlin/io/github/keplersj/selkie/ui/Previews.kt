@@ -365,7 +365,7 @@ fun ChangeImageCustomPreview() = PreviewFrame {
 @PhonePreviews
 @Composable
 fun SessionConfigNonePreview() = PreviewFrame {
-    SessionConfigScreen(Fixtures.noSession, onSave = { _, _, _, _, _ -> }, onClear = noop, onBack = noop)
+    SessionConfigScreen(Fixtures.noSession, onSave = { _, _, _, _, _, _ -> }, onClear = noop, onBack = noop)
 }
 
 @PhonePreviews
@@ -373,7 +373,7 @@ fun SessionConfigNonePreview() = PreviewFrame {
 fun SessionConfigOverridePreview() = PreviewFrame {
     SessionConfigScreen(Fixtures.gnome.copy(source = "override",
         services = listOf(listOf("pipewire"), listOf("wireplumber"))),
-        onSave = { _, _, _, _, _ -> }, onClear = noop, onBack = noop)
+        onSave = { _, _, _, _, _, _ -> }, onClear = noop, onBack = noop)
 }
 
 @PhonePreviews

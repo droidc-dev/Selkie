@@ -167,8 +167,8 @@ fun ImagesScreen(
         onDismissRequest = { confirm = false },
         icon = { Icon(SelkieIcons.Storage, contentDescription = null) },
         title = { Text("Clean up images?") },
-        text = { Text("Selkie removes downloaded layers that no container uses. Every container keeps what it " +
-            "needs, and a removed layer downloads again if an image needs it later." +
+        text = { Text((if (toFree != null) "Frees ${formatBytes(toFree)}: downloaded layers" else "Selkie removes downloaded layers") +
+            " that no container uses. Every container keeps what it needs, the version it can go back to included, and a removed layer downloads again if an image needs it later." +
             if (waiting.isEmpty()) "" else " The ${waiting.size} downloaded ${if (waiting.size == 1) "image" else "images"} " +
                 "no container uses ${if (waiting.size == 1) "goes" else "go"} too.") },
         confirmButton = {
