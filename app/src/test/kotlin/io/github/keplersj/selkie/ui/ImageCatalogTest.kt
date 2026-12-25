@@ -32,7 +32,7 @@ class ImageCatalogTest {
     }
 
     @Test fun theFittingSignedImageIsPreselected() {
-        assertEquals(ImageSelection.Tuned("Monk"), ImageCatalog.defaultSelection(DeviceClass.Phone))
+        assertEquals(ImageSelection.Tuned("Hooded"), ImageCatalog.defaultSelection(DeviceClass.Phone))
         assertEquals(ImageSelection.Tuned("Harbor"), ImageCatalog.defaultSelection(DeviceClass.Tablet))
         assertEquals(ImageSelection.Tuned("Monk"), ImageCatalog.defaultSelection(DeviceClass.Tv))
     }
@@ -54,8 +54,12 @@ class ImageCatalogTest {
             "Monk" to "ghcr.io/pinniped-os/monk:fedora-droidc",
             "Hooded" to "ghcr.io/pinniped-os/hooded:fedora-droidc",
         ), refs)
-        // Published, but its session doesn't start, so it is listed and can't be chosen.
-        assertEquals(listOf("Hooded"), ImageCatalog.tuned.filter { it.ref != null && !it.ready }.map { it.name })
+        assertTrue(ImageCatalog.tuned.filter { it.ref != null }.all { it.ready })
+    }
+
+    @Test fun anImageWhoseSessionDoesNotStartIsNotPreselected() {
+        val broken = ImageCatalog.tuned.map { if (it.name == "Hooded") it.copy(starts = false) else it }
+        assertEquals(ImageSelection.Tuned("Monk"), ImageCatalog.defaultSelection(DeviceClass.Phone, broken))
     }
 
     @Test fun anUnpublishedVariantResolvesToNothing() {
