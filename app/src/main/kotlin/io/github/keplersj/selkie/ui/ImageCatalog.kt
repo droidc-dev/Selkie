@@ -131,8 +131,8 @@ sealed interface ImageSelection {
 }
 
 object ImageCatalog {
-    // Harbor, Monk and Hooded are Pinniped OS's droidc overlays, all published and signed with its cosign key,
-    // which the droidc pinned in droidc.digest trusts by default (droidc-dev/droidc#148). Hooded's Phosh needs
+    // Harbor, Monk, Hooded and Ribbon are Pinniped OS's droidc overlays, all published and signed with its cosign
+    // key, which the droidc pinned in droidc.digest trusts by default (droidc-dev/droidc#148). Hooded's Phosh needs
     // droidc 0.22.1 (droidc-dev/droidc#349) and proot's patch 0021 (#359) to stay up. The rest have no Pinniped OS
     // image yet, so their refs stay null. Each is described as Pinniped OS plans it: Weddell is its Lomiri image
     // (Pinniped-OS/factory#179), and there is none of its own for headsets, which Harbor serves.
@@ -146,7 +146,8 @@ object ImageCatalog {
             ref = PinnipedOs.droidcRef("hooded"), signed = true),
         TunedVariant("Harp", "Plasma Mobile", "Phone", setOf(DeviceClass.Phone, DeviceClass.Foldable), ref = null),
         TunedVariant("Ringed", "KDE Plasma desktop", "Tablet, desktop window", setOf(DeviceClass.Tablet, DeviceClass.Desktop), ref = null),
-        TunedVariant("Ribbon", "GNOME Mobile", "Phone, tablet", setOf(DeviceClass.Phone, DeviceClass.Foldable, DeviceClass.Tablet), ref = null),
+        TunedVariant("Ribbon", "Pinniped OS with GNOME Mobile", "Phone, tablet", setOf(DeviceClass.Phone, DeviceClass.Foldable, DeviceClass.Tablet),
+            ref = PinnipedOs.droidcRef("ribbon"), signed = true),
         TunedVariant("Elephant", "Plasma Bigscreen", "TV", setOf(DeviceClass.Tv), ref = null),
         TunedVariant("Leopard", "Steam game mode", "TV, handheld", setOf(DeviceClass.Tv), ref = null),
         TunedVariant("Baikal", "A watch-sized system", "Watch", setOf(DeviceClass.Watch), ref = null),
