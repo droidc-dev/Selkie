@@ -1809,6 +1809,8 @@ class SessionService : Service() {
                     }
                 }
             "file-saved" -> if (allows(container, Bridge.Files)) scope.launch(Dispatchers.IO) { FilePicker.saved(contentResolver, m.body) }
+            "usb-list", "usb-ask" -> if (allows(container, Bridge.Devices))
+                io.github.keplersj.selkie.link.UsbRequests.handle(usbBridge, m) { line -> linkOf(container)?.send(line) }
             else -> if (allows(container, Bridge.Devices)) AdbRequests.handle(this, container, m) { line -> linkOf(container)?.send(line) }
         }
     }

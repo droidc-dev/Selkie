@@ -60,7 +60,9 @@ class UsbBridge(private val context: Context, private val env: EngineEnv) {
                 UsbManager.ACTION_USB_DEVICE_DETACHED -> device?.let { detached(it) }
                 ACTION_ASK -> device?.let { ask(it) }
                 ACTION_PERMISSION -> device?.let {
-                    if (intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)) allowed(it)
+                    val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+                    if (granted) allowed(it)
+                    synchronized(waiting) { waiting.remove(it.deviceName) }?.invoke(granted)
                 }
             }
         }
@@ -99,6 +101,38 @@ class UsbBridge(private val context: Context, private val env: EngineEnv) {
         override fun onReceive(c: Context, intent: Intent) = receiver.onReceive(c, intent)
     }
 
+    /** Whether this device can host USB devices at all. */
+    val available: Boolean get() = usb != null
+
+    /** `droidc usb ask` requests waiting for Android's prompt, by device name. */
+    private val waiting = HashMap<String, (Boolean) -> Unit>()
+
+    /** Every device Android reports, for `droidc usb list`. */
+    fun listed(): List<io.github.keplersj.selkie.link.UsbListed> = usb?.deviceList?.values.orEmpty().mapNotNull { d ->
+        val (bus, dev) = UsbTree.busDev(d.deviceName) ?: return@mapNotNull null
+        val granted = usb.hasPermission(d)
+        io.github.keplersj.selkie.link.UsbListed(bus, dev, d.vendorId, d.productId, granted, d.manufacturerName, d.productName,
+            // Android refuses the serial number of a device it hasn't granted
+            if (granted) try { d.serialNumber } catch (_: SecurityException) { null } else null)
+    }.sortedWith(compareBy({ it.bus }, { it.dev }))
+
+    /**
+     * Android's prompt for the device at [bus]:[dev], for `droidc usb ask`. [answer] gets whether the
+     * person allowed it, or null when no such device is plugged in. One already granted answers at once.
+     */
+    fun askFor(bus: Int, dev: Int, answer: (Boolean?) -> Unit) {
+        val device = usb?.deviceList?.values?.firstOrNull { UsbTree.busDev(it.deviceName) == (bus to dev) }
+        when {
+            device == null -> answer(null)
+            usb.hasPermission(device) -> { allowed(device); answer(true) }
+            else -> {
+                // a second ask for the same device takes over; the first is told no
+                synchronized(waiting) { waiting.put(device.deviceName) { answer(it) } }?.invoke(false)
+                ask(device)
+            }
+        }
+    }
+
     /** A device on the bus: written if allowed, else the person is asked. */
     fun attached(device: UsbDevice) {
         if (usb.hasPermission(device)) allowed(device) else prompt(device)
@@ -115,6 +149,7 @@ class UsbBridge(private val context: Context, private val env: EngineEnv) {
     }
 
     private fun detached(device: UsbDevice) {
+        synchronized(waiting) { waiting.remove(device.deviceName) }?.invoke(false)
         nm.cancel(device.deviceName, NotificationIds.USB_PROMPT)
         val (bus, dev) = UsbTree.busDev(device.deviceName) ?: return
         synchronized(this) { UsbTree.remove(devDir, sysDir, bus, dev) }
