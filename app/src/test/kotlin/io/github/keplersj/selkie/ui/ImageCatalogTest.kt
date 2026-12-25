@@ -11,22 +11,22 @@ class ImageCatalogTest {
 
     @Test fun phoneOrderPutsTheFittingVariantFirstThenAnyDevice() {
         assertEquals(
-            listOf("Hooded", "Harp", "Ribbon", "Monk", "Harbor", "Ringed", "Elephant", "Leopard", "Baikal", "Weddell"),
+            listOf("Hooded", "Harp", "Ribbon", "Weddell", "Monk", "Harbor", "Ringed", "Elephant", "Leopard", "Baikal"),
             names(DeviceClass.Phone),
         )
     }
 
     @Test fun tabletAndXrOrder() {
         assertEquals(
-            listOf("Harbor", "Ringed", "Ribbon", "Monk", "Hooded", "Harp", "Elephant", "Leopard", "Baikal", "Weddell"),
+            listOf("Harbor", "Ringed", "Ribbon", "Weddell", "Monk", "Hooded", "Harp", "Elephant", "Leopard", "Baikal"),
             names(DeviceClass.Tablet),
         )
         assertEquals(
-            listOf("Harbor", "Weddell", "Monk", "Hooded", "Harp", "Ringed", "Ribbon", "Elephant", "Leopard", "Baikal"),
+            listOf("Harbor", "Monk", "Hooded", "Harp", "Ringed", "Ribbon", "Elephant", "Leopard", "Baikal", "Weddell"),
             names(DeviceClass.Xr),
         )
         assertEquals(
-            listOf("Harbor", "Hooded", "Harp", "Ribbon", "Monk", "Ringed", "Elephant", "Leopard", "Baikal", "Weddell"),
+            listOf("Harbor", "Hooded", "Harp", "Ribbon", "Weddell", "Monk", "Ringed", "Elephant", "Leopard", "Baikal"),
             names(DeviceClass.Foldable),
         )
     }
