@@ -335,7 +335,14 @@ internal fun TerminalBar(
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onBack) { Icon(SelkieIcons.Back, contentDescription = "Back, keep terminals running") }
-        LazyRow(Modifier.weight(1f).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        // With more tabs than fit, the selected one (a new terminal's is last) is brought into view.
+        val tabsState = androidx.compose.foundation.lazy.rememberLazyListState()
+        LaunchedEffect(selected, tabs.size) {
+            if (selected in tabs.indices && tabsState.layoutInfo.visibleItemsInfo.none {
+                    it.index == selected && it.offset >= 0 && it.offset + it.size <= tabsState.layoutInfo.viewportEndOffset
+                }) tabsState.animateScrollToItem(selected)
+        }
+        LazyRow(Modifier.weight(1f).selectableGroup(), state = tabsState, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             itemsIndexed(tabs) { i, t -> TerminalTabChip(t, i == selected) { onSelect(i) } }
         }
         IconButton(onClick = onNew) { Icon(SelkieIcons.Plus, contentDescription = "New terminal") }
