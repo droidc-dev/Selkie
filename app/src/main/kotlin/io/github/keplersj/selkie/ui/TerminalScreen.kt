@@ -129,9 +129,15 @@ class SelkieTerminalClient(private val context: Context) : TerminalViewClient, T
     override fun logStackTrace(tag: String?, e: Exception?) {}
 }
 
-/** One terminal tab: the container it runs in and its title. [home] is the container Home is showing. */
+/**
+ * One terminal tab: the container it runs in and its title. [home] is the container Home is showing;
+ * [ended] is a shell that has exited, whose tab stays until it is closed.
+ */
 @Immutable
-data class TerminalTab(val container: String, val title: String, val home: Boolean)
+data class TerminalTab(val container: String, val title: String, val home: Boolean, val ended: Boolean = false) {
+    /** What the tab says: an ended shell's last title would read like a live one. */
+    val label: String get() = "$container · ${if (ended) "ended" else title}".take(32)
+}
 
 /** Which of the open terminals, by their [containers], the screen starts on for [home]: its first, or none. */
 internal fun firstTerminalOf(home: String, containers: List<String?>): Int? = containers.indexOf(home).takeIf { it >= 0 }
@@ -181,7 +187,7 @@ fun TerminalScreen(service: SessionService, onBack: () -> Unit, initialSession: 
     TerminalLayout(
         tabs = sessions.map { s ->
             val c = service.containerOf(s) ?: homeContainer
-            TerminalTab(c, s.title ?: s.mSessionName ?: "bash", home = c == homeContainer)
+            TerminalTab(c, s.title ?: s.mSessionName ?: "bash", home = c == homeContainer, ended = !s.isRunning)
         },
         selected = sessions.indexOf(current),
         onSelect = { current = sessions[it] },
@@ -355,8 +361,8 @@ private fun TerminalTabChip(tab: TerminalTab, selected: Boolean, onClick: () -> 
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Box(Modifier.size(8.dp).clip(CircleShape).background(if (tab.home) cs.primary else cs.tertiary))
-        Text("${tab.container} · ${tab.title}".take(32), style = MaterialTheme.typography.labelLarge, maxLines = 1,
+        Box(Modifier.size(8.dp).clip(CircleShape).background(if (tab.ended) cs.outline else if (tab.home) cs.primary else cs.tertiary))
+        Text(tab.label, style = MaterialTheme.typography.labelLarge, maxLines = 1,
             color = if (selected) cs.onSecondaryContainer else cs.onSurfaceVariant)
     }
 }

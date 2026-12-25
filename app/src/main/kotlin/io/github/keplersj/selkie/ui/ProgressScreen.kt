@@ -320,8 +320,8 @@ private fun Failed(
                 "and takes more than that unpacked. " else "Unpacking needs more. ") + "Nothing in the container was changed."
         ErrorKind.NOT_FOUND -> "Selkie couldn't find this image" to
             "Check the address and tag. Nothing was changed."
-        ErrorKind.LOCKED -> "Something else is changing this container" to
-            "Wait for it to finish, then try again."
+        ErrorKind.LOCKED -> "Something else is changing a container" to
+            "Selkie changes one container at a time. Wait for that to finish, then try again."
         ErrorKind.INVALID -> "droidc refused the request" to "Nothing was changed."
         else -> "Something went wrong" to "Nothing was changed. The log may say why."
     }
