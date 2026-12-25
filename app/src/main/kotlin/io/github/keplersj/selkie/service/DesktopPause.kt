@@ -30,9 +30,5 @@ object DesktopPause {
         enabled && running && !shown && !busy
 
     /** The process's id, or null where Android's `Process` doesn't give one. */
-    fun pidOf(p: Process): Int? = runCatching {
-        val f = p.javaClass.getDeclaredField("pid")
-        f.isAccessible = true
-        f.getInt(p).takeIf { it > 1 }
-    }.getOrNull()
+    fun pidOf(p: Process): Int? = io.github.keplersj.selkie.platform.ProcessEnd.pidOf(p)
 }

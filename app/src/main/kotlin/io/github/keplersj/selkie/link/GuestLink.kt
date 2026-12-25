@@ -1,5 +1,6 @@
 package io.github.keplersj.selkie.link
 
+import io.github.keplersj.selkie.platform.endNow
 import android.os.SystemClock
 import io.github.keplersj.selkie.audio.RestartPolicy
 import io.github.keplersj.selkie.engine.SelkieJson
@@ -62,7 +63,7 @@ class GuestLink(
         stopped = true
         process?.let { p ->
             p.destroy()
-            Thread { if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly() }.start()
+            Thread { if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) p.endNow() }.start()
         }
         thread?.interrupt()
         thread = null

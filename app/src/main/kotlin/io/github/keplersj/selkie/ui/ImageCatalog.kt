@@ -247,6 +247,12 @@ object ImageCatalog {
             ", so ${rec.name} is offered first. " + check
     }
 
+    /** What the picker's closed "More images" holds: what can be chosen first, short enough for a narrow screen. */
+    fun moreLine(featured: Boolean, notReady: Int): String = listOfNotNull(
+        if (featured) "Featured distros" else null, "other bootc images", "any address",
+        if (notReady > 0) "$notReady not ready yet" else null,
+    ).joinToString(" · ").replaceFirstChar(Char::uppercase)
+
     /** `Hooded, Harp, Ribbon and 4 more`. */
     fun shortNames(names: List<String>): String = when {
         names.size <= 1 -> names.joinToString()

@@ -133,6 +133,9 @@ class SelkieTerminalClient(private val context: Context) : TerminalViewClient, T
 @Immutable
 data class TerminalTab(val container: String, val title: String, val home: Boolean)
 
+/** Which of the open terminals, by their [containers], the screen starts on for [home]: its first, or none. */
+internal fun firstTerminalOf(home: String, containers: List<String?>): Int? = containers.indexOf(home).takeIf { it >= 0 }
+
 @Composable
 fun TerminalScreen(service: SessionService, onBack: () -> Unit, initialSession: String? = null,
                    /** Opens the root request that waits for this container's answer. */
@@ -143,8 +146,10 @@ fun TerminalScreen(service: SessionService, onBack: () -> Unit, initialSession: 
     val prefs = remember { ctx.getSharedPreferences("selkie", Context.MODE_PRIVATE) }
     val extraKeys = remember { TerminalSettings.selectedKeys(prefs) }
     var sessions by remember { mutableStateOf(service.terminalSessions()) }
-    // Activity opens a terminal by its id; everywhere else starts on the first.
-    var current by remember { mutableStateOf<TerminalSession?>(initialSession?.let { service.terminalSession(it) } ?: sessions.firstOrNull()) }
+    // Activity opens a terminal by its id; everywhere else starts on the shown container's first, and opens
+    // one below when it has none: another container's tab is not what its Terminal button was asked for.
+    var current by remember { mutableStateOf<TerminalSession?>(initialSession?.let { service.terminalSession(it) }
+        ?: firstTerminalOf(service.state.value.container, sessions.map(service::containerOf))?.let(sessions::get)) }
     var ctrlOn by remember { mutableStateOf(false) }
     var altOn by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }

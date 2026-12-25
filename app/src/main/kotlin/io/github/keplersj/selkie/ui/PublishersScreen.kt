@@ -93,7 +93,11 @@ fun PublishersContent(
             Group {
                 GroupItem("You can't add a publisher here",
                     supporting = "An image from anyone else counts as unsigned, and Selkie asks before you add one. The " +
-                        "list changes only when Selkie is updated, and no container can change it.")
+                        "list changes only when Selkie is updated.")
+                GroupItem("Selkie puts the list back before every download",
+                    supporting = "Without root mode a container can reach Selkie's files, this list among them. " +
+                        "A change made from inside one is undone before the next image is checked. Only install " +
+                        "images you trust: root mode is what seals a container off.")
                 GroupItem("What an unsigned image changes",
                     supporting = "It lowers every container, unless it is sealed off in root mode")
                 GroupItem("An update signed by someone else is refused",

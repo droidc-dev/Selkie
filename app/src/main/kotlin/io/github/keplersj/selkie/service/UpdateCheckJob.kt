@@ -74,6 +74,22 @@ class UpdateCheckJob : JobService() {
             return news
         }
 
+        /**
+         * Brings a notification that is still shown in step with what is installed now: fewer names after
+         * an update, and gone once nothing is left to update.
+         */
+        fun retell(ctx: Context, prefs: SharedPreferences, news: Map<String, ImageNews>) {
+            val nm = ctx.getSystemService(NotificationManager::class.java)
+            val shown = runCatching { nm.activeNotifications.firstOrNull { it.id == NotificationIds.IMAGE_UPDATES } }.getOrNull() ?: return
+            val names = ImageNews.fresh(ImageNews.decodeInstalled(prefs.getString(ImageNews.KEY_INSTALLED, null)), news)
+            if (names.isEmpty()) { nm.cancel(NotificationIds.IMAGE_UPDATES); return }
+            val text = ImageNews.notice(names)
+            if (shown.notification.extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString() == text) return
+            nm.notify(NotificationIds.IMAGE_UPDATES, NotificationCompat.Builder(ctx, CHANNEL).setSmallIcon(R.drawable.ic_tile)
+                .setContentTitle("Update available").setContentText(text).setContentIntent(shown.notification.contentIntent)
+                .setOnlyAlertOnce(true).setAutoCancel(true).build())
+        }
+
         /** One notification for what wasn't told about before. */
         fun tell(ctx: Context, prefs: SharedPreferences, news: Map<String, ImageNews>) {
             val installed = ImageNews.decodeInstalled(prefs.getString(ImageNews.KEY_INSTALLED, null))

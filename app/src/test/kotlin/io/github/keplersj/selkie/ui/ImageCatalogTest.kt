@@ -205,4 +205,9 @@ class ImageCatalogTest {
             assertTrue(ImageCatalog.featured.none { ImageSelection.Known(it.id) == sel })
         }
     }
+
+    @Test fun theClosedMoreImagesLineIsShortAndStartsWithWhatCanBeChosen() {
+        assertEquals("Featured distros · other bootc images · any address · 6 not ready yet", ImageCatalog.moreLine(true, 6))
+        assertEquals("Other bootc images · any address", ImageCatalog.moreLine(false, 0))
+    }
 }

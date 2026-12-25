@@ -1,5 +1,7 @@
 package io.github.keplersj.selkie.link
 
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
 import io.github.keplersj.selkie.TestEnv
 import io.github.keplersj.selkie.engine.ShellSpec
 import io.github.keplersj.selkie.proot.ProotCommandBuilder
@@ -49,5 +51,11 @@ class AdbRequestsTest {
         assertEquals("localfilesystem:/run/droidc-adb.sock", b.interactiveShell().env["ADB_SERVER_SOCKET"])
         val own = ShellSpec("/rootfs", emptyList(), mapOf("ADB_SERVER_SOCKET" to "tcp:5038"), "/root")
         assertEquals("tcp:5038", ProotCommandBuilder(TestEnv.env(), own, emptyMap()).interactiveShell().env["ADB_SERVER_SOCKET"])
+    }
+
+    @Test fun noSearchIsStartedWhereAndroidWouldAskWhichDeviceEachTime() {
+        assertNull(AdbRequests.searchBlocked(36, false))
+        assertNull(AdbRequests.searchBlocked(37, true))
+        assertTrue(AdbRequests.searchBlocked(37, false)!!.contains("Local network"))
     }
 }
