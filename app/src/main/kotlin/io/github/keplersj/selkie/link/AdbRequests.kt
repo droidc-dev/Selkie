@@ -71,6 +71,7 @@ object AdbRequests {
                 "Turn them on in Android's settings for Selkie, then try again"))
             return
         }
+        searchBlocked(context)?.let { send(refuse(id, it)); return }
         Handler(Looper.getMainLooper()).post {
             val started = AdbPairingService.begin(context, container) { outcome ->
                 send(when (outcome) {
@@ -86,6 +87,7 @@ object AdbRequests {
 
     private fun port(context: Context, id: Long, send: (String) -> Unit) {
         unsupported(Build.VERSION.SDK_INT)?.let { send(refuse(id, it)); return }
+        searchBlocked(context)?.let { send(refuse(id, it)); return }
         val main = Handler(Looper.getMainLooper())
         main.post {
             var done = false
@@ -102,6 +104,18 @@ object AdbRequests {
             }, PORT_LOOKUP_MS)
         }
     }
+
+    /**
+     * Why a search can't be made quietly, or null. From Android 17 a search by an app that may not use
+     * the local network makes Android put up its own device chooser each time (seen on a tablet: one
+     * per `droidc adb`, taking the taps meant for what was on screen), so no search is started then.
+     */
+    fun searchBlocked(sdk: Int, localNetwork: Boolean): String? =
+        if (sdk >= 37 && !localNetwork) "Selkie may not look for Wireless debugging on this device yet. Allow " +
+            "\"Local network\" in Selkie's settings, under Android integration, then try again" else null
+
+    fun searchBlocked(context: Context): String? = searchBlocked(Build.VERSION.SDK_INT,
+        context.checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") == android.content.pm.PackageManager.PERMISSION_GRANTED)
 
     private const val TAG = "SelkieAdb"
 }
