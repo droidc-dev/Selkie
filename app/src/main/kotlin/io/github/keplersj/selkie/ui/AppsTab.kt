@@ -21,7 +21,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import io.github.keplersj.selkie.platform.InsideDesktop
-import androidx.compose.material3.Switch
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -247,7 +246,7 @@ internal fun AppsTab(
                     GroupItem("Keep home screen icons in step",
                         supporting = "Turn off an app's icon when the app is uninstalled or the container is removed. " +
                             "Android lets Selkie disable an icon, not delete it.",
-                        trailing = { Switch(checked = inStep, onCheckedChange = { AppShortcuts.setInStep(ctx, it); inStep = it }) })
+                        checked = inStep, onCheckedChange = { AppShortcuts.setInStep(ctx, it); inStep = it })
                 }
                 hiddenNote(apps.hidden)?.let { MutedText(it) }
             }

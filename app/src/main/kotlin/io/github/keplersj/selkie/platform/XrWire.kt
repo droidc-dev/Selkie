@@ -131,7 +131,7 @@ object XrWire {
 sealed interface XrImmersive {
     data object None : XrImmersive
     /** The app asked for the view and waits for an answer. */
-    data class Asking(val app: String) : XrImmersive
+    data class Asking(val app: String, /** It has set up controls for controllers or hands. */ val controllers: Boolean = false) : XrImmersive
     /**
      * The app has a session. [controls]: Selkie's controls are in front of it and it has no input.
      * [hidden]: the person is back at their panels and the app is kept running, undrawn.

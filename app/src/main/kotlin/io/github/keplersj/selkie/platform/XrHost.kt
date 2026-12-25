@@ -78,7 +78,7 @@ class XrHost(private val socketName: String, private val headset: () -> Boolean)
                 when (val m = XrWire.read(input)?.let(XrWire::decode) ?: break) {
                     is XrWire.FromGuest.Session -> {
                         note("asked for the view" + if (m.profiles.isEmpty()) "" else "; controllers it knows: ${m.profiles.size}")
-                        _state.value = XrImmersive.Asking(name)
+                        _state.value = XrImmersive.Asking(name, controllers = m.profiles.isNotEmpty())
                     }
                     XrWire.FromGuest.Wait -> {
                         // The app draws as fast as it is answered: answer once a frame.

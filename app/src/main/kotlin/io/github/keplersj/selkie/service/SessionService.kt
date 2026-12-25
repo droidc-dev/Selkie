@@ -212,6 +212,8 @@ class SessionService : Service() {
         refreshRootSession()
         _state.update { it.copy(desktopNames = prefs.all.entries.mapNotNull { (k, v) ->
                 if (k.startsWith(KEY_DESKTOP_OF) && v is String) k.removePrefix(KEY_DESKTOP_OF) to v else null }.toMap(),
+            tvAppsOf = prefs.all.entries.mapNotNull { (k, v) ->
+                if (k.startsWith(KEY_TV_APPS_OF) && v is String) k.removePrefix(KEY_TV_APPS_OF) to TvAppRef.decode(v) else null }.toMap(),
             news = ImageNews.decode(prefs.getString(ImageNews.KEY, null)),
             history = History.decode(prefs.getString(History.KEY, null))) }
         noticeRestart()
@@ -352,6 +354,7 @@ class SessionService : Service() {
                 if (_state.value.container != container) return@launch
                 val parsedApps = (apps as? DroidcOutcome.Success)?.let { runCatching { it.apps() } }
                 parsedApps?.getOrNull()?.let {
+                    if (formFactor() == "tv") rememberTvApps(container, io.github.keplersj.selkie.ui.tvBigApps(it.apps))
                     guestNotifier.setApps(container, it.apps, it.hidden.map { app -> app.id })
                     AppShortcuts.removeUnavailable(this@SessionService, container, it.apps)
                     AppShortcuts.keepInStep(this@SessionService, container, it.apps, it.hidden)
@@ -374,6 +377,13 @@ class SessionService : Service() {
     private fun rememberDesktop(container: String, desktop: String?) {
         prefs.edit().apply { if (desktop == null) remove(KEY_DESKTOP_OF + container) else putString(KEY_DESKTOP_OF + container, desktop) }.apply()
         _state.update { it.copy(desktopNames = if (desktop == null) it.desktopNames - container else it.desktopNames + (container to desktop)) }
+    }
+
+    /** So the TV home can offer another container's big-screen apps without it being opened first. */
+    private fun rememberTvApps(container: String, apps: List<TvAppRef>) {
+        if (_state.value.tvAppsOf[container].orEmpty() == apps) return
+        prefs.edit().apply { if (apps.isEmpty()) remove(KEY_TV_APPS_OF + container) else putString(KEY_TV_APPS_OF + container, TvAppRef.encode(apps)) }.apply()
+        _state.update { it.copy(tvAppsOf = if (apps.isEmpty()) it.tvAppsOf - container else it.tvAppsOf + (container to apps)) }
     }
 
     // ---------------- containers ----------------
@@ -437,6 +447,7 @@ class SessionService : Service() {
                 setRootModeEnabled(this@SessionService, name, false)
                 SessionChoice.forget(prefs, name)
                 rememberDesktop(name, null)
+                rememberTvApps(name, emptyList())
                 ShapeChange.forget(prefs, name)
                 SharedStorage.forget(prefs, name)
                 AppShortcuts.removeContainer(this@SessionService, name)
@@ -3211,6 +3222,7 @@ class SessionService : Service() {
         internal const val PREFS = "selkie"
         internal const val KEY_CONTAINER = "container"
         private const val KEY_DESKTOP_OF = "desktop_of."
+        private const val KEY_TV_APPS_OF = "tv_apps_of."
         /** What ran, as [encodeRunRecords] writes it; left behind when Android ends the process. */
         internal const val KEY_RUNNING = "running"
         /** When the camera was last on for a container, followed by its name. */

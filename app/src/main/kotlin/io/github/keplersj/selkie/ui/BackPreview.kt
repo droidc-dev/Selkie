@@ -117,6 +117,9 @@ private fun NoBack(content: @Composable () -> Unit) {
 internal fun Modifier.pageScroll(): Modifier = imePadding().verticalScroll(rememberScrollState())
     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Bottom))
 
+/** Pages with a bar that stays at the top: [pageScroll] takes them under the gesture bar only. */
+internal val BOTTOM_EDGE_PAGES = setOf("new", "change")
+
 /** Keeps the clock readable over whatever scrolls under it. */
 @Composable
 internal fun StatusBarShade() = Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.safeDrawing)

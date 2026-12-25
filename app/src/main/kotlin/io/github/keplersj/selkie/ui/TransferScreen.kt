@@ -194,7 +194,7 @@ fun TransferContent(
                 GroupItem("Include system changes",
                     supporting = "Also saves /var: what was installed or changed outside the home folder. Bigger, and " +
                         "only safe to restore into the same image.",
-                    trailing = { androidx.compose.material3.Switch(checked = system, onCheckedChange = onSystem, enabled = copying == null) })
+                    checked = system, onCheckedChange = onSystem, enabled = copying == null)
             }
             MutedText("A backup is one file you keep outside Selkie: the container's home folder, and its name and image. " +
                 "Not the image, which is downloaded and checked again" +
@@ -319,8 +319,7 @@ fun ExportContent(
                 GroupItem("System changes",
                     supporting = "Also /var: what was installed or changed outside the home folder. Only safe to restore into the same image",
                     leading = { Icon(SelkieIcons.Storage, contentDescription = null) },
-                    trailing = { androidx.compose.material3.Switch(checked = system, onCheckedChange = onSystem, enabled = copying == null,
-                        modifier = Modifier.semantics { contentDescription = "Include system changes" }) })
+                    checked = system, onCheckedChange = onSystem, enabled = copying == null)
                 GroupItem("The image's name and who signed it",
                     supporting = "Not the image itself. It is downloaded again and checked on restore",
                     leading = { Icon(SelkieIcons.Shield, contentDescription = null) })

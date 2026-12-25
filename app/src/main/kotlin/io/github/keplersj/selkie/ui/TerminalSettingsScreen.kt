@@ -38,11 +38,7 @@ internal fun TerminalSettingsContent(
             MutedText("Choose which keys appear above the keyboard. On narrow screens, more keys are available in a second row.")
             Group {
                 TerminalSettings.keys.forEach { key ->
-                    GroupItem(key, trailing = {
-                        Switch(checked = key in keys, modifier = Modifier.semantics { contentDescription = key }, onCheckedChange = {
-                            onKeys(if (it) keys + key else keys - key)
-                        })
-                    })
+                    GroupItem(key, checked = key in keys, onCheckedChange = { onKeys(if (it) keys + key else keys - key) })
                 }
             }
         }

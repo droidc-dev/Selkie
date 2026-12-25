@@ -69,6 +69,7 @@ import io.github.keplersj.selkie.engine.AppEntry
 import io.github.keplersj.selkie.engine.unavailableDescription
 import io.github.keplersj.selkie.service.DesktopState
 import io.github.keplersj.selkie.service.ServiceState
+import io.github.keplersj.selkie.service.TvAppRef
 import kotlinx.coroutines.delay
 
 // The ten-foot layout from the canvas's TV artboards: tabs along the top, one featured container, and rows
@@ -149,6 +150,10 @@ internal fun tvApps(apps: List<AppEntry>, max: Int = 10): List<AppEntry> =
         .sortedWith(compareByDescending<AppEntry> { bigScreen(it) }.thenBy { it.name.lowercase() })
         .take(max)
         .map(::tvEntry)
+
+/** What the TV row shows of a container that isn't the selected one: only apps made for a TV, at most [max]. */
+internal fun tvBigApps(apps: List<AppEntry>, max: Int = 4): List<TvAppRef> =
+    tvApps(apps.filter(::bigScreen), max).map { TvAppRef(it.id, it.name) }
 
 /** What a TV row card says under an app's name: its container, and what it still needs to be used. */
 internal fun tvAppLine(container: String, app: AppEntry, inputs: TvInputs, open: Boolean = false): String =
@@ -289,6 +294,8 @@ fun TvHome(
     preview: androidx.compose.ui.graphics.ImageBitmap? = null,
     /** Opens the desktop of a container other than the selected one. */
     onOpenDesktopOf: (String) -> Unit = {},
+    /** Opens an app, by desktop ID, of a container other than the selected one; returns why it can't, or null. */
+    onOpenAppOf: (String, String) -> String? = { _, _ -> null },
 ) {
     val containers = summaries(state)
     val featured = tvFeatured(state, containers)
@@ -329,7 +336,9 @@ fun TvHome(
             onOpenDesktop = { appMessage = null; onOpenDesktop() },
             onOpenTerminal = { appMessage = null; onOpenTerminal() },
             otherDesktops = containers.filter { it.name != state.container }.mapNotNull { c -> desktopOffered(state, c.name)?.let { c.name to it } },
-            onOpenDesktopOf = { appMessage = null; onOpenDesktopOf(it) })
+            onOpenDesktopOf = { appMessage = null; onOpenDesktopOf(it) },
+            otherApps = containers.filter { it.name != state.container }.flatMap { c -> state.tvAppsOf[c.name].orEmpty().map { c.name to it } },
+            onOpenAppOf = { name, id -> appMessage = onOpenAppOf(name, id) })
 
         if (containers.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Containers", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
@@ -373,6 +382,9 @@ private fun TvAppsRow(
     /** Container and desktop name, for the containers that aren't selected. */
     otherDesktops: List<Pair<String, String>>,
     onOpenDesktopOf: (String) -> Unit,
+    /** The other containers' big-screen apps, as they were last seen. */
+    otherApps: List<Pair<String, TvAppRef>>,
+    onOpenAppOf: (String, String) -> Unit,
 ) {
     val container = state.container
     val apps = state.apps?.apps?.let(::tvApps)
@@ -403,6 +415,10 @@ private fun TvAppsRow(
             item(key = "terminal") {
                 TvCard("Terminal", if (inputs.keyboard) container else "$container · needs a keyboard",
                     onClick = onOpenTerminal)
+            }
+            items(otherApps, key = { (name, app) -> "$name: ${app.id}" }) { (name, app) ->
+                val open = state.desktopContainer == name && state.desktopApp?.id == app.id
+                TvCard(app.name, if (open) "$name · running" else name, onClick = { onOpenAppOf(name, app.id) }, selected = open)
             }
             items(otherDesktops, key = { "desktop of ${it.first}" }) { (name, desktop) ->
                 TvCard(if (desktop == "Desktop") desktop else "$desktop desktop", if (inputs.pointer) name else "$name · needs a pointer",
