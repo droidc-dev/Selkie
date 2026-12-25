@@ -45,6 +45,8 @@
 #     runs proot and to a socket whose host path is too long for sun_path.
 # 13. uevent: a NETLINK_KOBJECT_UEVENT socket opens and stays silent where the
 #     host refuses it, as Android does (libudev's monitor, so KWin).
+# 14. exec32 (x86_64 only): a 32-bit program starts, reads a file of the rootfs
+#     and executes itself, and doesn't start without PROOT_LOADER_32.
 set -euo pipefail
 OUT=$(cd "${1:?usage: $0 <outdir> [rootfs]}" && pwd)
 ROOTFS=${2:-}
@@ -281,6 +283,24 @@ echo "== uevent (proot -i 1000:1000 --link2symlink, PROOT_NETLINK=emulate)"
 PROOT_NETLINK=emulate "$PROOT" -i 1000:1000 --link2symlink -w / -r "$R" -b /proc /uevent || rc=1
 echo "== netlink (proot, default: the host allows netlink)"
 "$PROOT" -w / -r "$R" -b /proc /netlink | same "$WORK/netlink.native" || rc=1
+
+if [[ $(uname -m) == x86_64 ]]; then
+  "$CC" -m32 -static -nostdlib -ffreestanding -fno-pie -no-pie -fno-stack-protector -O2 -Wall -Wextra -Werror \
+    -o "$R/exec32" "$HERE/exec32.c"
+  echo "a 32-bit program read this" > "$R/exec32.txt"
+  exec32() {
+    local name=$1; shift
+    echo "== exec32 ($name)"
+    if [[ $("$@" -w / -r "$R" /exec32 | grep -c "a 32-bit program read this") == 2 ]]; then echo "ok   ran twice"
+    else echo "FAIL: a 32-bit program did not run"; rc=1; fi
+  }
+  exec32 "proot" env PROOT_LOADER_32="$OUT/proot-loader32" "$PROOT"
+  exec32 "proot -i 1000:1000 --link2symlink, as Selkie runs it" \
+    env PROOT_LOADER_32="$OUT/proot-loader32" "$PROOT" -i 1000:1000 --link2symlink
+  exec32 "proot, PROOT_NO_SECCOMP=1" env PROOT_NO_SECCOMP=1 PROOT_LOADER_32="$OUT/proot-loader32" "$PROOT"
+  echo "== exec32 (proot without PROOT_LOADER_32: the test must notice)"
+  if env -u PROOT_LOADER_32 "$PROOT" -w / -r "$R" /exec32 > /dev/null 2>&1; then echo "FAIL: it ran"; rc=1; fi
+fi
 
 if command -v go > /dev/null; then
   echo "== Go net.Interfaces(), static (native, then proot with PROOT_NETLINK=emulate)"

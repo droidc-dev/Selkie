@@ -40,7 +40,8 @@ val nativeLibs = listOf(
 // Staged when the engine build has them and left out otherwise: droidc's udmabuf shim (crates/bufshim) and
 // OpenXR runtime (crates/xrshim) are newer than some pinned engines, and Selkie uses each only when it is
 // there. The same for the GPU render server (third_party/virglrenderer), which a local build may not have built.
-val optionalNativeLibs = listOf("libbufshim.so", "libxrshim.so", "libvirgl_test_server.so", "libvirgl_render_server.so")
+// proot's loader for 32-bit programs exists for x86_64 only.
+val optionalNativeLibs = listOf("libbufshim.so", "libxrshim.so", "libproot-loader32.so", "libvirgl_test_server.so", "libvirgl_render_server.so")
 
 // Native binaries are not committed. They are copied into src/main/jniLibs/<abi>/ from
 //   -Pselkie.nativeBinDir=<dir>   (layout <dir>/<abi>/lib*.so)   or   third_party/bin/<abi>/

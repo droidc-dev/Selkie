@@ -122,6 +122,20 @@ class ProotCommandBuilderTest {
             gamescope.contains("v=\$d/virtio_icd.\$m.json"))
     }
 
+    @Test fun the32BitLoaderIsNamedOnlyWhereItIsBuilt() {
+        val dir = java.nio.file.Files.createTempDirectory("loader32").toFile()
+        try {
+            val env = TestEnv.env().copy(nativeLibDir = dir)
+            val b = ProotCommandBuilder(env, spec)
+            fun envs() = listOf(b.command(listOf("/bin/true")).env, b.spawnServer().env)
+            for (e in envs()) assertFalse("PROOT_LOADER_32" in e)
+            env.prootLoader32.writeText("")
+            for (e in envs()) assertEquals(env.prootLoader32.path, e["PROOT_LOADER_32"])
+        } finally {
+            dir.deleteTree()
+        }
+    }
+
     @Test fun hardLinkStoreIsReachableAtItsRecordedPathInEveryLauncher() {
         val env = TestEnv.env().copy(filesDir = File("/data/user/0/io.github.keplersj.selkie/files"))
         for (container in listOf(env, env.forContainer("work"))) {

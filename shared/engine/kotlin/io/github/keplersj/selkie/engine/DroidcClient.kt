@@ -249,8 +249,8 @@ class DroidcClient internal constructor(
 
     /** `libproot.so --version`, first lines. */
     suspend fun prootVersion(): String = withContext(Dispatchers.IO) {
-        runPlain(listOf(env.prootBin.path, "--version"), mapOf(
-            "PROOT_LOADER" to env.prootLoader.path, "PROOT_TMP_DIR" to env.prootTmp.path))
+        runPlain(listOf(env.prootBin.path, "--version"), 
+            env.prootLoaderEnv + ("PROOT_TMP_DIR" to env.prootTmp.path))
     }
 
     private fun runPlain(cmd: List<String>, extraEnv: Map<String, String> = emptyMap()): String = try {
