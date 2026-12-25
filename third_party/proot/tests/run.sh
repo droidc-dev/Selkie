@@ -40,6 +40,11 @@
 # 11. tracer-pid: /proc/<pid>/status says "TracerPid: 0" for the processes of a
 #     proot, by every name of the file, in each mode, and --sysvipc gives a
 #     semaphore and a shared memory segment a parent and child both use.
+# 12. unix-dgram: sendto and sendmsg to a socket's path without connecting
+#     first, as sd_notify does, natively and in each proot mode, also as Selkie
+#     runs proot and to a socket whose host path is too long for sun_path.
+# 13. uevent: a NETLINK_KOBJECT_UEVENT socket opens and stays silent where the
+#     host refuses it, as Android does (libudev's monitor, so KWin).
 set -euo pipefail
 OUT=$(cd "${1:?usage: $0 <outdir> [rootfs]}" && pwd)
 ROOTFS=${2:-}
@@ -72,6 +77,10 @@ mkdir "$WORK/native"
 echo "== tracer-pid (native)"
 "$CC" -static -O2 -Wall -Wextra -Werror -o "$WORK/tracer-pid" "$HERE/tracer-pid.c"
 "$WORK/tracer-pid" --sysvipc || rc=1
+echo "== unix-dgram (native)"
+"$CC" -static -O2 -Wall -Wextra -Werror -o "$WORK/unix-dgram" "$HERE/unix-dgram.c"
+mkdir "$WORK/dgram"
+"$WORK/unix-dgram" "$WORK/dgram" || rc=1
 echo "== fail-log (the log names the call the seccomp policy refused)"
 "$CC" -static -O2 -Wall -Wextra -Werror -o "$WORK/fail-log" "$HERE/fail-log.c"
 : > "$WORK/fail.log"
@@ -155,6 +164,11 @@ for mode in plain l2s l2s-dir android; do
   echo "== tracer-pid (proot, $mode, --sysvipc)"
   PROOT_L2S_DIR=$([[ $mode == l2s-dir ]] && echo "$WORK/l2s") \
     "${run[@]}" "${args[@]}" --sysvipc /tracer-pid --proot --sysvipc || rc=1
+  cp "$WORK/unix-dgram" "$R/"
+  mkdir "$R/tmp/dgram"
+  echo "== unix-dgram (proot, $mode)"
+  PROOT_L2S_DIR=$([[ $mode == l2s-dir ]] && echo "$WORK/l2s") \
+    "${run[@]}" "${args[@]}" /unix-dgram /tmp/dgram || rc=1
   cp "$WORK/new-mount-api" "$R/"
   echo "== new-mount-api (proot, $mode)"
   PROOT_L2S_DIR=$([[ $mode == l2s-dir ]] && echo "$WORK/l2s") \
@@ -174,6 +188,23 @@ PROOT_HOSTNAME=selkie "$PROOT" -i 1000:1000 -w / -r "$R" /hostname selkie \
   | diff -u "$WORK/uts.native" - || rc=1
 PROOT_NO_SECCOMP=1 PROOT_HOSTNAME=work "$PROOT" -0 -w / -r "$R" /hostname work \
   | diff -u "$WORK/uts.native" - || rc=1
+
+# A host path longer than sun_path's 108 bytes behind a short guest path.
+long="$WORK/$(printf 'long-%.0s' {1..24})"
+unix_dgram() {
+  local name=$1; shift
+  echo "== unix-dgram ($name)"
+  rm -rf "$R/tmp/dgram" "$long" && mkdir "$R/tmp/dgram" "$long"
+  "$@" -w / -r "$R" -b /proc /unix-dgram /tmp/dgram || rc=1
+  echo "== unix-dgram ($name, a host path too long for sun_path)"
+  "$WORK/unix-dgram" --host "$long" "$(command -v env)" "$@" \
+    -w / -r "$R" -b /proc -b "$long:/run" /unix-dgram --at /run/notify || rc=1
+}
+unix_dgram "proot" "$PROOT"
+unix_dgram "proot -i 1000:1000 --link2symlink, as Selkie runs it" "$PROOT" -i 1000:1000 --link2symlink
+unix_dgram "proot, PROOT_NETLINK=emulate, as on Android" env PROOT_NETLINK=emulate "$PROOT" -i 1000:1000 --link2symlink
+unix_dgram "proot, PROOT_NO_SECCOMP=1" env PROOT_NO_SECCOMP=1 "$PROOT"
+if compgen -G "$WORK/proot-*-??????" > /dev/null; then echo "FAIL: proot left links behind"; rc=1; fi
 
 echo "== new-mount-api (proot, PROOT_NO_SECCOMP=1)"
 PROOT_NO_SECCOMP=1 "$PROOT" -w / -r "$R" /new-mount-api || rc=1
@@ -239,6 +270,15 @@ PROOT_L2S_DIR="$WORK/tar-l2s" "$PROOT" --link2symlink -r / -w "$WORK/tar" /bin/s
 echo "== netlink (proot -i 1000:1000 --link2symlink, PROOT_NETLINK=emulate)"
 PROOT_NETLINK=emulate "$PROOT" -i 1000:1000 --link2symlink -w / -r "$R" -b /proc /netlink \
   | same "$WORK/netlink.native" || rc=1
+"$CC" -static -O2 -Wall -Wextra -Werror -o "$R/uevent" "$HERE/uevent.c"
+echo "== uevent (the host refuses it)"
+if "$WORK/android-seccomp" --no-uevent "$R/uevent" > /dev/null 2>&1; then echo "FAIL: the test host didn't refuse it"; rc=1; fi
+# seccomp's refusal comes before proot can change the call, unless proot runs without seccomp itself.
+# (Android's own comes from SELinux, inside the call, so proot is always first there.)
+echo "== uevent (proot, PROOT_NO_SECCOMP=1 PROOT_NETLINK=emulate, the host refuses it)"
+PROOT_NO_SECCOMP=1 PROOT_NETLINK=emulate "$WORK/android-seccomp" --no-uevent "$PROOT" -w / -r "$R" -b /proc /uevent || rc=1
+echo "== uevent (proot -i 1000:1000 --link2symlink, PROOT_NETLINK=emulate)"
+PROOT_NETLINK=emulate "$PROOT" -i 1000:1000 --link2symlink -w / -r "$R" -b /proc /uevent || rc=1
 echo "== netlink (proot, default: the host allows netlink)"
 "$PROOT" -w / -r "$R" -b /proc /netlink | same "$WORK/netlink.native" || rc=1
 

@@ -283,7 +283,7 @@ fn run(
         1,
         (),
     );
-    dh.create_global::<State, zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1, ()>(3, ());
+    dh.create_global::<State, zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1, ()>(4, ());
     dh.create_global::<State, zwp_pointer_constraints_v1::ZwpPointerConstraintsV1, ()>(1, ());
     dh.create_global::<State, zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1, ()>(
         1,
@@ -721,6 +721,31 @@ impl State {
         t.xdg_surface.configure(serial);
     }
 
+    /// Asks a session that came up at another size for the output's again. wlroots drops the size in
+    /// the first configure, which reaches it before its output is enabled, and starts at 1280x720.
+    /// Asked once per map, so a client that can't have the size isn't asked forever.
+    fn ask_size_again(&mut self, id: &ObjectId) {
+        let Some(surf) = self.surfaces.get(id) else {
+            return;
+        };
+        let Some(content) = &surf.content else { return };
+        let scale = surf.buffer_scale.max(1);
+        let size = surf
+            .vp_dst
+            .unwrap_or((content.width as i32 / scale, content.height as i32 / scale));
+        if size == scene::logical_size(self.width, self.height, self.output_scale()) {
+            return;
+        }
+        let toplevel = surf.toplevel.clone();
+        if let Some(i) = self
+            .toplevels
+            .iter()
+            .position(|t| Some(t.toplevel.id()) == toplevel)
+        {
+            self.configure(i);
+        }
+    }
+
     /// Shows the current frame on the sink and completes the waiting frame callbacks.
     fn show(&mut self) {
         let (Some(sink), Some(frame)) = (self.sink.as_mut(), self.frame.as_ref()) else {
@@ -897,6 +922,7 @@ impl State {
                 }
             }
             self.set_focus(Some(id.clone()));
+            self.ask_size_again(id);
         }
         if unmapped && self.focus.as_ref() == Some(id) {
             let next = self
@@ -1878,16 +1904,21 @@ fn send_output(o: &wl_output::WlOutput, width: u32, height: u32, scale: i32, phy
     }
 }
 
-/// The keymap as a sealed memfd (with the trailing NUL the protocol expects).
-fn keymap_fd(keymap: &str) -> Option<(OwnedFd, u32)> {
-    let fd = rustix::fs::memfd_create("selkie-keymap", rustix::fs::MemfdFlags::CLOEXEC).ok()?;
-    let mut data = keymap.as_bytes().to_vec();
-    data.push(0);
+/// A memfd holding `data`, for a client to map.
+fn memfd(name: &str, data: &[u8]) -> Option<OwnedFd> {
+    let fd = rustix::fs::memfd_create(name, rustix::fs::MemfdFlags::CLOEXEC).ok()?;
     let mut off = 0;
     while off < data.len() {
         off += rustix::io::write(&fd, &data[off..]).ok()?;
     }
-    Some((fd, data.len() as u32))
+    Some(fd)
+}
+
+/// The keymap as a memfd (with the trailing NUL the protocol expects).
+fn keymap_fd(keymap: &str) -> Option<(OwnedFd, u32)> {
+    let mut data = keymap.as_bytes().to_vec();
+    data.push(0);
+    Some((memfd("selkie-keymap", &data)?, data.len() as u32))
 }
 
 // ---- globals ----

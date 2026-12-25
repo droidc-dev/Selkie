@@ -109,7 +109,7 @@ class PinnipedCatalogTest {
 
     @Test fun downloaderFailureLeavesTheBuiltInChoiceAvailable() {
         assertNull(PinnipedCatalog.fetch(Arch.AARCH64) { _, _ -> throw IOException("offline") })
-        assertEquals("ghcr.io/pinniped-os/monk:fedora-droidc",
+        assertEquals("ghcr.io/pinniped-os/hooded:fedora-droidc",
             ImageCatalog.resolve(ImageCatalog.defaultSelection(DeviceClass.Phone), "")?.ref)
     }
 }

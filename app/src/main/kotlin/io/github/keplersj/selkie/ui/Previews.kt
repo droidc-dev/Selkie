@@ -275,6 +275,14 @@ fun HomeOverviewOtherDesktopPreview() = Home(Fixtures.homeContainers, detail = t
 @Composable
 fun HomeUpdatesPreview() = Home(Fixtures.homeInstalled, detail = true, tab = ContainerTab.Updates)
 
+@PhonePreviews
+@Composable
+fun HomeUpdateAvailablePreview() = Home(Fixtures.homeInstalled.let { s ->
+    s.copy(news = mapOf(s.status!!.current!!.imageRef to io.github.keplersj.selkie.service.ImageNews(
+        io.github.keplersj.selkie.engine.Published("sha256:" + "b".repeat(64), 2_430_000_000, "2026-11-18T06:00:00Z"),
+        checkedAt = 1_795_000_000_000)))
+}, detail = true, tab = ContainerTab.Updates)
+
 @PhonePreviews @TabletPreview
 @Composable
 fun HomeAppsPreview() = Home(Fixtures.homeApps, detail = true, tab = ContainerTab.Apps)
@@ -408,6 +416,11 @@ fun ProgressDownloadingPreview() = Progress(Fixtures.downloading)
 @PhonePreviews
 @Composable
 fun ProgressUnpackingPreview() = Progress(Fixtures.unpacking)
+
+@PhonePreviews
+@Composable
+fun ProgressWaitingForWifiPreview() = Progress(Operation.Running(OpKind.SWITCH, Images.BLUEFIN, Operation.WAITING,
+    message = "Waiting for Wi-Fi"))
 
 @PhonePreviews
 @Composable

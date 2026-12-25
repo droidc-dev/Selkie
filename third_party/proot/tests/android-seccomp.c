@@ -11,12 +11,14 @@
  */
 #include <linux/audit.h>
 #include <linux/filter.h>
+#include <linux/netlink.h>
 #include <linux/seccomp.h>
 #include <errno.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/prctl.h>
+#include <sys/socket.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -36,6 +38,17 @@ int main(int argc, char **argv)
 		BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
 	};
 	struct sock_fprog prog = { sizeof(filter) / sizeof(filter[0]), filter };
+	/* What SELinux does on Android: no NETLINK_KOBJECT_UEVENT sockets for apps. */
+	struct sock_filter no_uevent[] = {
+		BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+		BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_socket, 0, 5),
+		BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])),
+		BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AF_NETLINK, 0, 3),
+		BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[2])),
+		BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, NETLINK_KOBJECT_UEVENT, 0, 1),
+		BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EACCES),
+		BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+	};
 
 	if (argc > 1 && strcmp(argv[1], "--statx-enosys") == 0) {
 		argc--;
@@ -49,6 +62,11 @@ int main(int argc, char **argv)
 		filter[1].jt = 3;
 		filter[1].jf = 0;
 		filter[2].k = SECCOMP_RET_ALLOW;
+		argc--;
+		argv++;
+	} else if (argc > 1 && strcmp(argv[1], "--no-uevent") == 0) {
+		prog.len = sizeof(no_uevent) / sizeof(no_uevent[0]);
+		prog.filter = no_uevent;
 		argc--;
 		argv++;
 	} else {

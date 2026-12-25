@@ -32,7 +32,7 @@ class ImageCatalogTest {
     }
 
     @Test fun theFittingSignedImageIsPreselected() {
-        assertEquals(ImageSelection.Tuned("Monk"), ImageCatalog.defaultSelection(DeviceClass.Phone))
+        assertEquals(ImageSelection.Tuned("Hooded"), ImageCatalog.defaultSelection(DeviceClass.Phone))
         assertEquals(ImageSelection.Tuned("Harbor"), ImageCatalog.defaultSelection(DeviceClass.Tablet))
         assertEquals(ImageSelection.Tuned("Monk"), ImageCatalog.defaultSelection(DeviceClass.Tv))
     }
@@ -54,8 +54,12 @@ class ImageCatalogTest {
             "Monk" to "ghcr.io/pinniped-os/monk:fedora-droidc",
             "Hooded" to "ghcr.io/pinniped-os/hooded:fedora-droidc",
         ), refs)
-        // Published, but its session doesn't start, so it is listed and can't be chosen.
-        assertEquals(listOf("Hooded"), ImageCatalog.tuned.filter { it.ref != null && !it.ready }.map { it.name })
+        assertTrue(ImageCatalog.tuned.filter { it.ref != null }.all { it.ready })
+    }
+
+    @Test fun anImageWhoseSessionDoesNotStartIsNotPreselected() {
+        val broken = ImageCatalog.tuned.map { if (it.name == "Hooded") it.copy(starts = false) else it }
+        assertEquals(ImageSelection.Tuned("Monk"), ImageCatalog.defaultSelection(DeviceClass.Phone, broken))
     }
 
     @Test fun anUnpublishedVariantResolvesToNothing() {
@@ -84,6 +88,19 @@ class ImageCatalogTest {
         }
         assertEquals(ImageSelection.Custom, ImageCatalog.selectionFor(
             "ghcr.io/pinniped-os/monk:45-droidc", DeviceClass.Phone, emptyList()))
+    }
+
+    @Test fun aTunedImageAlsoOffersThePlainOne() {
+        val monk = ImageCatalog.tuned.first { it.name == "Monk" }
+        assertEquals("fedora", monk.plainTag)
+        val ref = "ghcr.io/pinniped-os/monk:fedora"
+        assertEquals(ImageCatalog.Resolved("Monk", ref, true), ImageCatalog.resolve(ImageSelection.Tuned("Monk", ref), ""))
+        assertNull(ImageCatalog.tuned.first { it.name == "Ringed" }.plainTag)
+        assertNull(monk.copy(signed = false).plainTag)
+        assertNull(monk.copy(ref = "ghcr.io/example/monk:fedora-droidc").plainTag)
+        assertTrue(monk.tagNote("fedora").startsWith("The plain image."))
+        assertTrue(monk.tagNote("20261213-droidc").startsWith("Stays on one build"))
+        assertTrue(monk.tagNote("fedora-droidc").startsWith("Recommended"))
     }
 
     @Test fun anUnavailableExplicitRefNeverResolvesToTheCurrentRecommendation() {

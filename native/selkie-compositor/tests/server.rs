@@ -372,6 +372,56 @@ fn stale_socket_is_replaced() {
 }
 
 #[test]
+fn a_session_that_starts_at_its_own_size_is_asked_for_the_output_s_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("wayland-0");
+    let _h = server::start(&socket, 48, 64, Some(Box::new(MemorySink::default()))).unwrap();
+    let conn = Connection::from_socket(UnixStream::connect(&socket).unwrap()).unwrap();
+    let mut q = conn.new_event_queue();
+    let qh = q.handle();
+    conn.display().get_registry(&qh, ());
+    let mut c = Client::default();
+    q.roundtrip(&mut c).unwrap();
+    q.roundtrip(&mut c).unwrap();
+
+    let surface = c.compositor.as_ref().unwrap().create_surface(&qh, ());
+    let xs = c.wm.as_ref().unwrap().get_xdg_surface(&surface, &qh, ());
+    let _top = xs.get_toplevel(&qh, ());
+    surface.commit();
+    until(&mut q, &mut c, "configure", |c| c.acked > 0);
+    assert_eq!(c.configures, vec![(48, 64)]);
+
+    // As wlroots does: the first frames ignore that size.
+    let (w, h) = (64i32, 48i32);
+    let fd = rustix::fs::memfd_create("test", rustix::fs::MemfdFlags::CLOEXEC).unwrap();
+    rustix::fs::ftruncate(&fd, (w * h * 4) as u64).unwrap();
+    let pool = c
+        .shm
+        .as_ref()
+        .unwrap()
+        .create_pool(fd.as_fd(), w * h * 4, &qh, ());
+    let wide = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Xrgb8888, &qh, ());
+    let tall = pool.create_buffer(0, h, w, h * 4, wl_shm::Format::Xrgb8888, &qh, ());
+    for _ in 0..2 {
+        surface.attach(Some(&wide), 0, 0);
+        surface.commit();
+        q.roundtrip(&mut c).unwrap();
+    }
+    assert_eq!(c.configures, vec![(48, 64), (48, 64)], "asked again, once");
+
+    // One that maps at the right size is left alone.
+    let surface = c.compositor.as_ref().unwrap().create_surface(&qh, ());
+    let xs = c.wm.as_ref().unwrap().get_xdg_surface(&surface, &qh, ());
+    let _top = xs.get_toplevel(&qh, ());
+    surface.commit();
+    q.roundtrip(&mut c).unwrap();
+    surface.attach(Some(&tall), 0, 0);
+    surface.commit();
+    q.roundtrip(&mut c).unwrap();
+    assert_eq!(c.configures.len(), 3);
+}
+
+#[test]
 fn oversized_shm_width_is_rejected_without_stopping_server() {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("wayland-0");

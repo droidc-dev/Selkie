@@ -45,6 +45,20 @@ data class TunedVariant(
     val tagChoices: List<String>
         get() = ref?.let { listOf(it.substringAfterLast(':')) + alternateTags }.orEmpty()
 
+    /** The same image without the droidc overlay: signed with the same key, and not made for Selkie. */
+    val plainTag: String?
+        get() = PinnipedOs.BASE.takeIf {
+            signed && ref?.startsWith("${PinnipedOs.REGISTRY}/") == true && ref.endsWith(":${PinnipedOs.BASE}-${PinnipedOs.PLATFORM}")
+        }
+
+    /** What the picker says about [tag]. */
+    fun tagNote(tag: String): String = when {
+        tag == ref?.substringAfterLast(':') -> "Recommended. Built for Selkie."
+        tag == plainTag -> "The plain image. Signed, but not tuned; some things won't start."
+        Regex("(^|\\D)\\d{8}(\\D|$)").containsMatchIn(tag) -> "Stays on one build, without updates."
+        else -> "Another version built for Selkie."
+    }
+
     fun refForTag(tag: String?): String? {
         val recommended = ref ?: return null
         if (tag == null) return recommended
@@ -52,7 +66,7 @@ data class TunedVariant(
         val historical = tag == "45-${PinnipedOs.PLATFORM}" && alternateTags.isEmpty() &&
             recommended.startsWith("${PinnipedOs.REGISTRY}/") &&
             recommended.endsWith(":${PinnipedOs.BASE}-${PinnipedOs.PLATFORM}")
-        return if (tag in tagChoices || historical) "$repo:$tag" else null
+        return if (tag in tagChoices || tag == plainTag || historical) "$repo:$tag" else null
     }
 
     /** An explicit address must still be offered unchanged before the picker can submit it. */
@@ -118,9 +132,9 @@ sealed interface ImageSelection {
 
 object ImageCatalog {
     // Harbor, Monk and Hooded are Pinniped OS's droidc overlays, all published and signed with its cosign key,
-    // which the droidc pinned in droidc.digest trusts by default (droidc-dev/droidc#148). Hooded's Phosh session
-    // dies as it starts (droidc-dev/droidc#349, #359), so it isn't offered. The rest have no Pinniped OS image
-    // yet, so their refs stay null.
+    // which the droidc pinned in droidc.digest trusts by default (droidc-dev/droidc#148). Hooded's Phosh needs
+    // droidc 0.22.1 (droidc-dev/droidc#349) and proot's patch 0021 (#359) to stay up. The rest have no Pinniped OS
+    // image yet, so their refs stay null.
     val tuned: List<TunedVariant> = listOf(
         TunedVariant("Harbor", "Pinniped OS with GNOME", "Tablet, desktop window, XR panels, parked car",
             setOf(DeviceClass.Foldable, DeviceClass.Tablet, DeviceClass.Desktop, DeviceClass.Xr, DeviceClass.Car),
@@ -128,7 +142,7 @@ object ImageCatalog {
         TunedVariant("Monk", "Pinniped OS, terminal only", "Any device", emptySet(),
             ref = PinnipedOs.droidcRef("monk"), signed = true, anyDevice = true, terminalOnly = true),
         TunedVariant("Hooded", "Pinniped OS with Phosh", "Phone", setOf(DeviceClass.Phone, DeviceClass.Foldable),
-            ref = PinnipedOs.droidcRef("hooded"), signed = true, starts = false),
+            ref = PinnipedOs.droidcRef("hooded"), signed = true),
         TunedVariant("Harp", "Plasma Mobile", "Phone", setOf(DeviceClass.Phone, DeviceClass.Foldable), ref = null),
         TunedVariant("Ringed", "KDE Plasma desktop", "Tablet, desktop window", setOf(DeviceClass.Tablet, DeviceClass.Desktop), ref = null),
         TunedVariant("Ribbon", "GNOME Mobile", "Phone, tablet", setOf(DeviceClass.Phone, DeviceClass.Foldable, DeviceClass.Tablet), ref = null),

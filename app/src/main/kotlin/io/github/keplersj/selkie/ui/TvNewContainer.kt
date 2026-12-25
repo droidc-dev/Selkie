@@ -54,7 +54,9 @@ internal fun tvImageNeed(terminalOnly: Boolean, inputs: TvInputs): String? = whe
 
 /** The Pinniped OS row (what fits a TV, then what can be installed) and the variants left for the "More" card. */
 internal fun tvTunedRows(variants: List<TunedVariant> = ImageCatalog.tuned): Pair<List<TunedVariant>, List<TunedVariant>> =
-    ImageCatalog.orderedFor(DeviceClass.Tv, variants).partition { DeviceClass.Tv in it.fits || it.ready }
+    ImageCatalog.orderedFor(DeviceClass.Tv, variants).partition {
+        DeviceClass.Tv in it.fits || it.ready && (it.anyDevice || DeviceClass.Desktop in it.fits)
+    }
 
 /** "Ringed, Baikal and Weddell are for other devices". */
 internal fun tvMoreLine(names: List<String>): String = when (names.size) {
