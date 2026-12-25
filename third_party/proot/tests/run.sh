@@ -43,6 +43,8 @@
 # 12. unix-dgram: sendto and sendmsg to a socket's path without connecting
 #     first, as sd_notify does, natively and in each proot mode, also as Selkie
 #     runs proot and to a socket whose host path is too long for sun_path.
+# 13. uevent: a NETLINK_KOBJECT_UEVENT socket opens and stays silent where the
+#     host refuses it, as Android does (libudev's monitor, so KWin).
 set -euo pipefail
 OUT=$(cd "${1:?usage: $0 <outdir> [rootfs]}" && pwd)
 ROOTFS=${2:-}
@@ -268,6 +270,15 @@ PROOT_L2S_DIR="$WORK/tar-l2s" "$PROOT" --link2symlink -r / -w "$WORK/tar" /bin/s
 echo "== netlink (proot -i 1000:1000 --link2symlink, PROOT_NETLINK=emulate)"
 PROOT_NETLINK=emulate "$PROOT" -i 1000:1000 --link2symlink -w / -r "$R" -b /proc /netlink \
   | same "$WORK/netlink.native" || rc=1
+"$CC" -static -O2 -Wall -Wextra -Werror -o "$R/uevent" "$HERE/uevent.c"
+echo "== uevent (the host refuses it)"
+if "$WORK/android-seccomp" --no-uevent "$R/uevent" > /dev/null 2>&1; then echo "FAIL: the test host didn't refuse it"; rc=1; fi
+# seccomp's refusal comes before proot can change the call, unless proot runs without seccomp itself.
+# (Android's own comes from SELinux, inside the call, so proot is always first there.)
+echo "== uevent (proot, PROOT_NO_SECCOMP=1 PROOT_NETLINK=emulate, the host refuses it)"
+PROOT_NO_SECCOMP=1 PROOT_NETLINK=emulate "$WORK/android-seccomp" --no-uevent "$PROOT" -w / -r "$R" -b /proc /uevent || rc=1
+echo "== uevent (proot -i 1000:1000 --link2symlink, PROOT_NETLINK=emulate)"
+PROOT_NETLINK=emulate "$PROOT" -i 1000:1000 --link2symlink -w / -r "$R" -b /proc /uevent || rc=1
 echo "== netlink (proot, default: the host allows netlink)"
 "$PROOT" -w / -r "$R" -b /proc /netlink | same "$WORK/netlink.native" || rc=1
 

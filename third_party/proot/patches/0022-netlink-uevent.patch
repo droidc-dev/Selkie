@@ -1,0 +1,115 @@
+A tracee can open a NETLINK_KOBJECT_UEVENT socket where the host denies it.
+
+Android refuses the socket with EACCES, so libudev has no monitor to give out.
+KWin 6.8 uses it without a check and crashes before it draws anything
+(Selkie #356).
+
+The socket is created as an AF_UNIX one, as NETLINK_ROUTE's already are, and
+never receives anything.
+
+--- a/src/extension/netlink/netlink.c
++++ b/src/extension/netlink/netlink.c
+@@ -34,6 +34,10 @@
+  * abstract address whose port ID bytes are zero, so callers that
+  * check the sender is the kernel (glibc, iproute2) accept them.
+  *
++ * A NETLINK_KOBJECT_UEVENT socket is created the same way, and never
++ * receives anything: the tracees can't act on the host's devices, but
++ * libudev's monitor has to open (KWin crashes without one).
++ *
+  * Not emulated: notifications (multicast groups), other netlink
+  * families such as NETLINK_SOCK_DIAG (ss(8)), requests written with
+  * write(2), and 32-bit tracees.
+@@ -74,13 +78,14 @@
+  * default) and the answers are sent without blocking.  */
+ #define MAX_DATAGRAMS 8
+ 
+-/* A NETLINK_ROUTE socket emulated by an AF_UNIX one, known by its
++/* A netlink socket emulated by an AF_UNIX one, known by its
+  * inode so it survives dup(2), fork(2) and execve(2).  */
+ typedef struct {
+ 	uint64_t inode;
+ 	uint64_t used;
+ 	uint32_t portid;
+ 	uint32_t groups;
++	int protocol;
+ 	bool unix_bound;
+ } Socket;
+ 
+@@ -100,6 +105,7 @@
+ typedef struct {
+ 	Action action;
+ 	word_t result;
++	int protocol;
+ 	uint64_t inode;
+ 	struct rtnl_buf answer;
+ } Config;
+@@ -137,13 +143,14 @@
+ 	return NULL;
+ }
+ 
+-static void add_socket(uint64_t inode)
++static void add_socket(uint64_t inode, int protocol)
+ {
+-	Socket *socket = NULL;
++	Socket *socket = find_socket(inode);
+ 	size_t i;
+ 
+-	if (find_socket(inode) != NULL)
+-		return;
++	/* The inode of a socket closed since may be used again.  */
++	if (socket != NULL)
++		goto init;
+ 
+ 	if (nb_sockets < MAX_SOCKETS) {
+ 		Socket *new = realloc(sockets, (nb_sockets + 1) * sizeof(Socket));
+@@ -162,8 +169,10 @@
+ 		}
+ 	}
+ 
++init:
+ 	memset(socket, 0, sizeof(*socket));
+ 	socket->inode = inode;
++	socket->protocol = protocol;
+ 	socket->used = ++clock_;
+ }
+ 
+@@ -258,7 +267,9 @@
+ 	word_t type = peek_reg(tracee, CURRENT, SYSARG_2);
+ 	word_t protocol = peek_reg(tracee, CURRENT, SYSARG_3);
+ 
+-	if ((int) domain != AF_NETLINK || (int) protocol != NETLINK_ROUTE)
++	if ((int) domain != AF_NETLINK)
++		return 0;
++	if ((int) protocol != NETLINK_ROUTE && (int) protocol != NETLINK_KOBJECT_UEVENT)
+ 		return 0;
+ 	if ((type & 0xf) != SOCK_RAW && (type & 0xf) != SOCK_DGRAM)
+ 		return 0;
+@@ -268,6 +279,7 @@
+ 	poke_reg(tracee, SYSARG_3, 0);
+ 
+ 	config->action = CREATE;
++	config->protocol = (int) protocol;
+ 	tracee->restart_how = PTRACE_SYSCALL;
+ 	return 0;
+ }
+@@ -427,6 +439,10 @@
+ 	ssize_t length;
+ 	int status;
+ 
++	/* Only udevd and the host's root send uevents.  */
++	if (socket->protocol == NETLINK_KOBJECT_UEVENT)
++		return -EPERM;
++
+ 	length = read_request(tracee, sysnum, &request);
+ 	if (length < 0)
+ 		return (int) length;
+@@ -602,7 +618,7 @@
+ 		if ((int) result >= 0) {
+ 			uint64_t inode = fd_inode(tracee, (int) result);
+ 			if (inode != 0)
+-				add_socket(inode);
++				add_socket(inode, config->protocol);
+ 		}
+ 		reset(config);
+ 		return 0;
