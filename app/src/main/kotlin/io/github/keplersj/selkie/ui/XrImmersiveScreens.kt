@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -49,11 +50,19 @@ private fun XrCard(content: @Composable () -> Unit) {
 
 /** Asked every time an app wants the view. [onStart] gets whether the room stays visible at the edges. */
 @Composable
-fun XrAskPanel(app: String, container: String, onNotNow: () -> Unit, onStart: (Boolean) -> Unit) {
+fun XrAskPanel(app: String, container: String, onNotNow: () -> Unit,
+               /** The app has set up controllers. It may still work without, so it is told, not refused. */
+               controllers: Boolean = false,
+               onStart: (Boolean) -> Unit) {
     var passthrough by rememberSaveable { mutableStateOf(false) }
     XrCard {
         Text("Start $app in $container?", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
         Text("It replaces your panels and fills the view. Selkie can't draw anything inside it.")
+        if (controllers) Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+            Icon(SelkieIcons.Warn, contentDescription = null)
+            Text("$app is set up for controllers or hands, and Selkie can't pass those on yet. You may only be able to look around.",
+                Modifier.weight(1f))
+        }
         Text("To leave, press the menu button. Selkie's controls then float in front of it.")
         Row(Modifier.fillMaxWidth().toggleable(passthrough, role = Role.Switch) { passthrough = it },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -61,7 +70,7 @@ fun XrAskPanel(app: String, container: String, onNotNow: () -> Unit, onStart: (B
             Switch(checked = passthrough, onCheckedChange = null)
         }
         MutedText("Selkie asks every time. Where your head is goes to this one container while it runs. " +
-            "Hands, controllers and the cameras don't reach it.")
+            (if (controllers) "The cameras don't reach it." else "Hands, controllers and the cameras don't reach it."))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
             TextButton(onClick = onNotNow) { Text("Not now") }
             Button(onClick = { onStart(passthrough) }) { Text("Start") }

@@ -156,6 +156,8 @@ data class ServiceState(
     val rootRequests: List<RootRequest> = emptyList(),
     /** The desktop each container was last seen to have, by container; one that has none, or was never read, is absent. */
     val desktopNames: Map<String, String> = emptyMap(),
+    /** On a TV, the big-screen apps each container was last seen to have, by container. */
+    val tvAppsOf: Map<String, List<TvAppRef>> = emptyMap(),
     /** What the registries said last about the installed images, by address. */
     val news: Map<String, ImageNews> = emptyMap(),
     val checkingUpdates: Boolean = false,

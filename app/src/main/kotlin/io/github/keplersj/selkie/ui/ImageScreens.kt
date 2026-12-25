@@ -81,7 +81,7 @@ private val ImageConfirmationSaver = Saver<ImageCatalog.Resolved?, List<String>>
 /** A centred column no wider than a readable line, on every width. */
 @Composable
 private fun FormColumn(content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxSize().pageScroll(), horizontalAlignment = Alignment.CenterHorizontally) {
         Column(Modifier.widthIn(max = 840.dp).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) { content() }
     }
@@ -223,9 +223,9 @@ fun NewContainerScreen(
         if (!wide) FormColumn { head(); picker(); foot() }
         // The picker is the long part, so it scrolls beside a form that stays in reach.
         else Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally)) {
-            Column(Modifier.widthIn(max = 420.dp).weight(1f).fillMaxHeight().verticalScroll(rememberScrollState())
+            Column(Modifier.widthIn(max = 420.dp).weight(1f).fillMaxHeight().pageScroll()
                 .padding(top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) { head(); foot() }
-            Column(Modifier.widthIn(max = 720.dp).weight(1.2f).fillMaxHeight().verticalScroll(rememberScrollState())
+            Column(Modifier.widthIn(max = 720.dp).weight(1.2f).fillMaxHeight().pageScroll()
                 .padding(top = 8.dp, bottom = 24.dp)) { picker() }
         }
     }

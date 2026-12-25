@@ -299,7 +299,7 @@ fun XrImmersiveGate(container: String, full: Boolean, setSpace: (Boolean) -> Uni
     if (running != null && !running.hidden && full) XrImmersiveView(host, session, running, container) else panels()
     when (val s = state) {
         is XrImmersive.Asking -> Dialog(onDismissRequest = { host.answer(false, false) }) {
-            XrAskPanel(s.app, container, onNotNow = { host.answer(false, false) },
+            XrAskPanel(s.app, container, controllers = s.controllers, onNotNow = { host.answer(false, false) },
                 onStart = { passthrough = it; permission.launch(HEAD_TRACKING) })
         }
         is XrImmersive.Failed -> Dialog(onDismissRequest = { host.dismiss() }) {

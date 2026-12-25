@@ -578,7 +578,7 @@ private fun ContainerDetail(
             MoreActions(running, actions, busy = state.operation is Operation.Running)
         }
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            Modifier.fillMaxSize().pageScroll()
                 .padding(horizontal = if (wide) 24.dp else 16.dp, vertical = if (wide) 24.dp else 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {

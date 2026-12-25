@@ -403,14 +403,16 @@ class MainActivity : ComponentActivity() {
 
         // Start again on an app in another container waits for that container's apps to be read.
         var reopenApp by remember { mutableStateOf<Pair<String, String>?>(null) }
-        LaunchedEffect(reopenApp, state.container, state.apps) {
+        LaunchedEffect(reopenApp, state.container, state.apps, state.appsError) {
             val (c, id) = reopenApp ?: return@LaunchedEffect
             if (state.container != c) return@LaunchedEffect
+            // Its apps can't be read: say why, rather than opening the app much later.
+            state.appsError?.let { reopenApp = null; android.widget.Toast.makeText(ctx, it, android.widget.Toast.LENGTH_LONG).show(); return@LaunchedEffect }
             val apps = state.apps ?: return@LaunchedEffect
             reopenApp = null
             val app = apps.apps.firstOrNull { it.id == id }
             if (app != null) {
-                openApp(app)?.let { android.widget.Toast.makeText(ctx, it, android.widget.Toast.LENGTH_LONG).show() }
+                openApp(if (tv) io.github.keplersj.selkie.ui.tvEntry(app) else app)?.let { android.widget.Toast.makeText(ctx, it, android.widget.Toast.LENGTH_LONG).show() }
             } else openDesktop()
         }
         val closedNotices: @Composable () -> Unit = {
@@ -486,10 +488,16 @@ class MainActivity : ComponentActivity() {
         var edge by remember { mutableStateOf(false) }
         // A root request, the setup question and a running task cover the page, and none of them scrolls under the bars.
         val edgePage = at in io.github.keplersj.selkie.ui.EDGE_PAGES && !cover && rootRequest == null && !needPhantom && !opShown
+        // These keep their top bar in place, so only the bottom is theirs. A TV and a car keep their own margins.
+        val bottomPage = !cover && rootRequest == null && !needPhantom && !opShown && !tv && !car &&
+            (at in io.github.keplersj.selkie.ui.BOTTOM_EDGE_PAGES ||
+                at == "auto" && section == Section.Containers && homeDetail)
         Box(
             when {
                 phoneDesktop -> Modifier.fillMaxSize()
                 edge || edgePage -> Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                bottomPage -> Modifier.fillMaxSize().windowInsetsPadding(
+                    WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
                 else -> Modifier.fillMaxSize().safeDrawingPadding()
             }
         ) {
@@ -731,6 +739,10 @@ class MainActivity : ComponentActivity() {
                                 onSelectContainer = { service.selectContainer(it) },
                                 onOpenDesktop = openDesktop,
                                 onOpenDesktopOf = { name -> placeAsk.value = Place(name, true, null) },
+                                onOpenAppOf = { name, id ->
+                                    if (state.operation is Operation.Running) "Selkie is in the middle of a task. Open this when it's done."
+                                    else { reopenApp = name to id; service.selectContainer(name); null }
+                                },
                                 onOpenTerminal = openTerminal,
                                 onStopDesktop = { service.stopDesktop() },
                                 onChangeImage = { screen = "change" },

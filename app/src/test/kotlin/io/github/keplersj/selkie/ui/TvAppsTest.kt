@@ -2,6 +2,7 @@ package io.github.keplersj.selkie.ui
 
 import io.github.keplersj.selkie.engine.AppAction
 import io.github.keplersj.selkie.engine.AppEntry
+import io.github.keplersj.selkie.service.TvAppRef
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -37,5 +38,14 @@ class TvAppsTest {
         assertEquals("dev · needs a pointer", tvAppLine("dev", files, TvInputs()))
         assertEquals("dev · running", tvAppLine("dev", files, TvInputs(), open = true))
         assertEquals("dev · ready", tvAppLine("dev", files, TvInputs(pointer = true)))
+    }
+
+    @Test fun anotherContainersRowKeepsOnlyAppsForATv() {
+        val kodi = app("Kodi", "AudioVideo", "Player")
+        val refs = tvBigApps(listOf(app("Files", "Utility"), kodi, steam, app("Missing", "Game").copy(available = false)))
+        assertEquals(listOf(TvAppRef("Kodi.desktop", "Kodi"), TvAppRef("Steam.desktop", "Steam Big Picture")), refs)
+        assertEquals(refs, TvAppRef.decode(TvAppRef.encode(refs)))
+        assertEquals(emptyList<TvAppRef>(), TvAppRef.decode("not a list"))
+        assertEquals(4, tvBigApps(List(9) { app("Game$it", "Game") }).size)
     }
 }

@@ -1071,6 +1071,14 @@ private fun TvHomeFrame(state: ServiceState, inputs: TvInputs = tvRemote, now: L
 fun TvHomePreview() = TvHomeFrame(Fixtures.homeContainers.copy(apps = Fixtures.tvApps, desktopStartedAt = 0),
     TvInputs(gamepad = true, keyboard = true), now = 42 * 60_000L)
 
+/** The selected container has nothing for a TV; another one does. */
+@TvPreview
+@Composable
+fun TvHomeOtherAppsPreview() = TvHomeFrame(Fixtures.homeContainers.copy(apps = Fixtures.tvApps.copy(apps = emptyList()), desktopStartedAt = 0,
+    tvAppsOf = mapOf("default" to listOf(io.github.keplersj.selkie.service.TvAppRef("steam.desktop", "Steam Big Picture"),
+        io.github.keplersj.selkie.service.TvAppRef("org.xbmc.kodi.desktop", "Kodi")))),
+    TvInputs(gamepad = true, keyboard = true), now = 42 * 60_000L)
+
 /** Nothing running: the selected container is featured with its terminal. */
 @TvPreview
 @Composable
@@ -1174,9 +1182,9 @@ private fun XrPanelFrame(content: @Composable () -> Unit) = PreviewFrame {
     Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) { content() }
 }
 
-@XrPanelPreview
+@Preview(name = "xr", widthDp = 520, heightDp = 560, showBackground = true)
 @Composable
-fun XrAskPreview() = XrPanelFrame { XrAskPanel("SteamVR", "games", onNotNow = noop, onStart = {}) }
+fun XrAskPreview() = XrPanelFrame { XrAskPanel("SteamVR", "games", onNotNow = noop, controllers = true, onStart = {}) }
 
 @XrPanelPreview
 @Composable
