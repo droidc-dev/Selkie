@@ -86,6 +86,19 @@ class ImageCatalogTest {
             "ghcr.io/pinniped-os/monk:45-droidc", DeviceClass.Phone, emptyList()))
     }
 
+    @Test fun aTunedImageAlsoOffersThePlainOne() {
+        val monk = ImageCatalog.tuned.first { it.name == "Monk" }
+        assertEquals("fedora", monk.plainTag)
+        val ref = "ghcr.io/pinniped-os/monk:fedora"
+        assertEquals(ImageCatalog.Resolved("Monk", ref, true), ImageCatalog.resolve(ImageSelection.Tuned("Monk", ref), ""))
+        assertNull(ImageCatalog.tuned.first { it.name == "Ringed" }.plainTag)
+        assertNull(monk.copy(signed = false).plainTag)
+        assertNull(monk.copy(ref = "ghcr.io/example/monk:fedora-droidc").plainTag)
+        assertTrue(monk.tagNote("fedora").startsWith("The plain image."))
+        assertTrue(monk.tagNote("20261213-droidc").startsWith("Stays on one build"))
+        assertTrue(monk.tagNote("fedora-droidc").startsWith("Recommended"))
+    }
+
     @Test fun anUnavailableExplicitRefNeverResolvesToTheCurrentRecommendation() {
         val formerlyOffered = ImageSelection.Tuned("Harbor", "ghcr.io/pinniped-os/harbor:47-droidc")
         assertNull(ImageCatalog.resolve(formerlyOffered, ""))

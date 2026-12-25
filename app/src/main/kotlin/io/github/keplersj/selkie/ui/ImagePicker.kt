@@ -133,8 +133,8 @@ fun ImagePicker(
             )
             if (selected && !unavailable) {
                 val existingTag = tuned.ref?.substringAfterLast(':')
-                val choices = (v.tagChoices + listOfNotNull(existingTag)).distinct()
-                if (choices.size > 1) ImageTagPicker(choices, existingTag) { tag ->
+                val choices = (v.tagChoices + listOfNotNull(v.plainTag, existingTag)).distinct()
+                if (choices.size > 1) ImageTagPicker(choices, existingTag, v::tagNote) { tag ->
                     v.refForTag(tag)?.let { onSelect(ImageSelection.Tuned(v.name, it)) }
                 }
             }
@@ -243,7 +243,7 @@ private fun AnyImage(selection: ImageSelection, onSelect: (ImageSelection) -> Un
 }
 
 @Composable
-private fun ImageTagPicker(tags: List<String>, selectedTag: String?, onSelect: (String) -> Unit) {
+private fun ImageTagPicker(tags: List<String>, selectedTag: String?, note: (String) -> String, onSelect: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val recommended = tags.first()
     Box {
@@ -251,7 +251,12 @@ private fun ImageTagPicker(tags: List<String>, selectedTag: String?, onSelect: (
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             for (tag in tags) {
                 DropdownMenuItem(
-                    text = { Text(if (tag == recommended) "$tag (recommended)" else tag, style = MonoStyle) },
+                    text = {
+                        Column(Modifier.padding(vertical = 6.dp)) {
+                            Text(tag, style = MonoStyle)
+                            MutedText(note(tag))
+                        }
+                    },
                     onClick = {
                         open = false
                         onSelect(tag)

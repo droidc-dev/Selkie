@@ -45,6 +45,20 @@ data class TunedVariant(
     val tagChoices: List<String>
         get() = ref?.let { listOf(it.substringAfterLast(':')) + alternateTags }.orEmpty()
 
+    /** The same image without the droidc overlay: signed with the same key, and not made for Selkie. */
+    val plainTag: String?
+        get() = PinnipedOs.BASE.takeIf {
+            signed && ref?.startsWith("${PinnipedOs.REGISTRY}/") == true && ref.endsWith(":${PinnipedOs.BASE}-${PinnipedOs.PLATFORM}")
+        }
+
+    /** What the picker says about [tag]. */
+    fun tagNote(tag: String): String = when {
+        tag == ref?.substringAfterLast(':') -> "Recommended. Built for Selkie."
+        tag == plainTag -> "The plain image. Signed, but not tuned; some things won't start."
+        Regex("(^|\\D)\\d{8}(\\D|$)").containsMatchIn(tag) -> "Stays on one build, without updates."
+        else -> "Another version built for Selkie."
+    }
+
     fun refForTag(tag: String?): String? {
         val recommended = ref ?: return null
         if (tag == null) return recommended
@@ -52,7 +66,7 @@ data class TunedVariant(
         val historical = tag == "45-${PinnipedOs.PLATFORM}" && alternateTags.isEmpty() &&
             recommended.startsWith("${PinnipedOs.REGISTRY}/") &&
             recommended.endsWith(":${PinnipedOs.BASE}-${PinnipedOs.PLATFORM}")
-        return if (tag in tagChoices || historical) "$repo:$tag" else null
+        return if (tag in tagChoices || tag == plainTag || historical) "$repo:$tag" else null
     }
 
     /** An explicit address must still be offered unchanged before the picker can submit it. */
