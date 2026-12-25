@@ -17,7 +17,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import io.github.keplersj.selkie.service.DesktopState
 import io.github.keplersj.selkie.service.SessionService
 import io.github.keplersj.selkie.ui.DesktopScreen
 import io.github.keplersj.selkie.ui.LocalFold
@@ -55,6 +58,17 @@ class DesktopWindowActivity : ComponentActivity() {
                             setTaskDescription(
                                 if (android.os.Build.VERSION.SDK_INT >= 33) ActivityManager.TaskDescription.Builder().setLabel(label).build()
                                 else @Suppress("DEPRECATION") ActivityManager.TaskDescription(label))
+                        }
+                        // A desktop that was here and is now stopped (Stop, or its ended session dismissed
+                        // from Selkie's own window) leaves nothing to show. The wait lets a restart,
+                        // which passes through stopped, keep the window.
+                        var wasActive by remember { mutableStateOf(false) }
+                        LaunchedEffect(state.desktop) {
+                            if (leavesWindowEmpty(wasActive, state.desktop)) {
+                                kotlinx.coroutines.delay(RESTART_GRACE_MS)
+                                finishAndRemoveTask()
+                            }
+                            if (state.desktop !is DesktopState.Stopped) wasActive = true
                         }
                         // Android's own bars stay: in a window there is nothing to hide them from.
                         DesktopScreen(service, immersive = false,
@@ -108,3 +122,10 @@ class DesktopWindowActivity : ComponentActivity() {
         }
     }
 }
+
+/** How long a stopped desktop may stay stopped before its window closes: a restart is back sooner. */
+private const val RESTART_GRACE_MS = 600L
+
+/** Whether the desktop window has nothing left to show: its desktop ran or ended here and is now stopped. */
+internal fun leavesWindowEmpty(wasActive: Boolean, desktop: DesktopState): Boolean =
+    wasActive && desktop is DesktopState.Stopped
