@@ -65,6 +65,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.keplersj.selkie.engine.SessionChoice
 import io.github.keplersj.selkie.engine.AppEntry
 import io.github.keplersj.selkie.engine.unavailableDescription
 import io.github.keplersj.selkie.service.DesktopState
@@ -159,8 +160,17 @@ internal fun tvBigApps(apps: List<AppEntry>, max: Int = 4): List<TvAppRef> =
 internal fun tvAppLine(container: String, app: AppEntry, inputs: TvInputs, open: Boolean = false): String =
     if (open) "$container · running" else if (bigScreen(app) || inputs.pointer) "$container · ready" else "$container · needs a pointer"
 
+/** Whether the selected container's desktop is made for a TV, by what its session says, so a remote is enough. */
+internal fun tvDesktop(state: ServiceState): Boolean =
+    SessionChoice.choose(state.graphicalSessions, state.graphical?.id, state.sessionPick)?.formFactors.orEmpty().contains("tv")
+
 internal fun tvFeatured(state: ServiceState, containers: List<ContainerSummary>): ContainerSummary? =
     containers.firstOrNull { it.desktop } ?: containers.firstOrNull { it.name == state.container } ?: containers.firstOrNull()
+
+/** Whether container [name] uses an image made for a TV. Only the selected container's sessions have been read. */
+private fun tvImage(state: ServiceState, name: String): Boolean =
+    summaries(state).firstOrNull { it.name == name }?.imageRef
+        ?.let { ImageCatalog.tunedForRef(it) }?.fits.orEmpty().contains(DeviceClass.Tv)
 
 /** The line under a container's name on TV: its image and what runs in it. */
 internal fun tvStateLine(c: ContainerSummary, starting: Boolean): String {
@@ -409,7 +419,7 @@ private fun TvAppsRow(
             }
             if (desktop != null) item(key = "desktop") {
                 TvCard(desktop.name?.let { "$it desktop" } ?: "Desktop",
-                    if (inputs.pointer) container else "$container · needs a pointer", onClick = onOpenDesktop,
+                    if (inputs.pointer || tvDesktop(state)) container else "$container · needs a pointer", onClick = onOpenDesktop,
                     selected = running && state.desktopApp == null)
             }
             item(key = "terminal") {
@@ -421,7 +431,7 @@ private fun TvAppsRow(
                 TvCard(app.name, if (open) "$name · running" else name, onClick = { onOpenAppOf(name, app.id) }, selected = open)
             }
             items(otherDesktops, key = { "desktop of ${it.first}" }) { (name, desktop) ->
-                TvCard(if (desktop == "Desktop") desktop else "$desktop desktop", if (inputs.pointer) name else "$name · needs a pointer",
+                TvCard(if (desktop == "Desktop") desktop else "$desktop desktop", if (inputs.pointer || tvImage(state, name)) name else "$name · needs a pointer",
                     onClick = { onOpenDesktopOf(name) }, selected = state.desktopContainer == name && state.desktopApp == null)
             }
         }
