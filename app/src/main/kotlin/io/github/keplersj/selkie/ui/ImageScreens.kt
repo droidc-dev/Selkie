@@ -159,7 +159,7 @@ fun NewContainerScreen(
     var editedCustom by rememberSaveable { mutableStateOf<String?>(null) }
     val custom = editedCustom ?: if (initial == ImageSelection.Custom) initialRef.orEmpty() else ""
     var pending by rememberSaveable(stateSaver = ImageConfirmationSaver) { mutableStateOf<ImageCatalog.Resolved?>(null) }
-    val trimmed = name.trim()
+    val trimmed = typedName(name)
     val problem = if (fixedName != null) null else containerNameProblem(trimmed, existing)
     val resolved = ImageCatalog.resolve(selection, custom, variants)
     val canCreate = resolved != null && trimmed.isNotEmpty() && problem == null
@@ -179,7 +179,10 @@ fun NewContainerScreen(
             }
             if (fixedName == null) {
                 OutlinedTextField(
-                    value = name, onValueChange = { name = it.lowercase() }, singleLine = true,
+                    // Shown in lower case, not rewritten: changing what the keyboard sent while it is still
+                    // composing a word makes it lose its place, and letters land in the wrong spot.
+                    value = name, onValueChange = { name = it }, singleLine = true,
+                    visualTransformation = LowerCaseShown,
                     label = { Text("Name") }, isError = problem != null, modifier = Modifier.fillMaxWidth(),
                     shape = MaterialTheme.shapes.small,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
@@ -368,4 +371,19 @@ fun ChangeImageScreen(
             )
         }
     }
+}
+
+/** The container name for what was typed: without the spaces around it, in lower case. */
+internal fun typedName(typed: String): String = typed.trim().lowercase(java.util.Locale.ROOT)
+
+/** Shows a field's text in lower case; a letter whose lower case is longer is left as typed, so offsets stay put. */
+internal fun lowerCaseShown(text: String): String = buildString(text.length) {
+    for (c in text) append(c.lowercase(java.util.Locale.ROOT).singleOrNull() ?: c)
+}
+
+private val LowerCaseShown = androidx.compose.ui.text.input.VisualTransformation { text ->
+    androidx.compose.ui.text.input.TransformedText(
+        androidx.compose.ui.text.AnnotatedString(lowerCaseShown(text.text)),
+        androidx.compose.ui.text.input.OffsetMapping.Identity,
+    )
 }
