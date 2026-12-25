@@ -115,7 +115,7 @@ class ProotCommandBuilder(
         // The guest's adb talks to its server on a socket in /run, never TCP 5037 on the localhost every app
         // shares (as `droidc adb` does). Unless the image sets its own.
         putIfAbsent("ADB_SERVER_SOCKET", ADB_SERVER_SOCKET)
-        put("PROOT_LOADER", env.prootLoader.path)
+        putAll(env.prootLoaderEnv)
         put("PROOT_TMP_DIR", env.prootTmp.path)
         put("PROOT_L2S_DIR", env.prootL2s.path)
         put("PROOT_HOSTNAME", env.hostname)
@@ -292,11 +292,12 @@ class ProotCommandBuilder(
         linkedMapOf(
             "HOME" to env.filesDir.path, "TMPDIR" to env.cacheDir.path, "PATH" to "/system/bin",
             // The launcher it starts is proot, which needs these as every other proot does.
-            "PROOT_LOADER" to env.prootLoader.path, "PROOT_TMP_DIR" to env.prootTmp.path,
+            "PROOT_TMP_DIR" to env.prootTmp.path,
             "PROOT_L2S_DIR" to env.prootL2s.path, "PROOT_HOSTNAME" to env.hostname,
             "PROOT_EVDEV" to env.gamepadDir.path,
             "PROOT_FAIL_LOG" to env.prootFailLog.path,
         ).apply {
+            putAll(env.prootLoaderEnv)
             putAll(env.droidcLaunchEnv)
             if (ask) put(SPAWNER_ASK_ENV, "1")
         },

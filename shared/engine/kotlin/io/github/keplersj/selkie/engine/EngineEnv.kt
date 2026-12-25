@@ -141,6 +141,13 @@ data class EngineEnv(
     val prootFailLog: File get() = File(gpuDir, "proot-fail.log")
     val prootBin: File get() = File(nativeLibDir, "libproot.so")
     val prootLoader: File get() = File(nativeLibDir, "libproot-loader.so")
+    /** proot's loader for 32-bit x86 programs (Steam's client, Wine); built for x86_64 only. */
+    val prootLoader32: File get() = File(nativeLibDir, "libproot-loader32.so")
+    /** The loaders as every proot needs them in its environment. */
+    val prootLoaderEnv: Map<String, String> get() = buildMap {
+        put("PROOT_LOADER", prootLoader.path)
+        if (prootLoader32.isFile) put("PROOT_LOADER_32", prootLoader32.path)
+    }
 
     /** droidc `--root`. */
     val droidcRoot: File get() = File(filesDir, "droidc")

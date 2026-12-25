@@ -45,7 +45,7 @@ case $ABI in
     [[ -x $CC ]] || { echo "missing $CC" >&2; exit 1; }
     EXTRA_CPP="-DARG_MAX=131072 -Wno-error=implicit-function-declaration"
     TALLOC_EXTRA=""
-    OUT_PROOT=libproot.so; OUT_LOADER=libproot-loader.so
+    OUT_PROOT=libproot.so; OUT_LOADER=libproot-loader.so; OUT_LOADER32=libproot-loader32.so
     ;;
   host)
     # the loader link uses --rosegment, which GNU ld lacks: wrap gcc to use lld
@@ -68,7 +68,7 @@ SHIM
     # first, in hosted C only (not the freestanding loader).
     printf '#if !defined(__ASSEMBLER__) && __STDC_HOSTED__\n#include <signal.h>\n#endif\n' > "$WORK/shim/selkie-host-pre.h"
     EXTRA_CPP="$EXTRA_CPP -I$WORK/shim -include $WORK/shim/selkie-host-pre.h"
-    OUT_PROOT=proot; OUT_LOADER=proot-loader
+    OUT_PROOT=proot; OUT_LOADER=proot-loader; OUT_LOADER32=proot-loader32
     ;;
   *) usage ;;
 esac
@@ -186,6 +186,11 @@ PATH="$WORK/bin:$PATH" make -C "$PROOT_DIR/src" -j"$JOBS" \
 install -m755 "$PROOT_DIR/src/proot" "$OUTDIR/$OUT_PROOT"
 install -m755 "$PROOT_DIR/src/loader/loader" "$OUTDIR/$OUT_LOADER"
 "$STRIP" --strip-unneeded "$OUTDIR/$OUT_PROOT" "$OUTDIR/$OUT_LOADER"
+# x86_64 runs i386 programs too (Steam's client, Wine). arm64 images have no 32-bit ARM programs.
+if [[ $ABI == x86_64 || ( $ABI == host && $(uname -m) == x86_64 ) ]]; then
+  install -m755 "$PROOT_DIR/src/loader/loader-m32" "$OUTDIR/$OUT_LOADER32"
+  "$STRIP" --strip-unneeded "$OUTDIR/$OUT_LOADER32"
+fi
 
 # --- checks ----------------------------------------------------------------
 grep -q '^#define HAVE_SECCOMP_FILTER' "$PROOT_DIR/src/build.h" || { echo "ERROR: built without seccomp acceleration" >&2; exit 1; }

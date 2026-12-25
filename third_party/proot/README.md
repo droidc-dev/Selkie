@@ -20,6 +20,7 @@ with proot. The patched proot is distributed as its own GPL-2 work.
 |-----------------------|-----------------|-------|
 | `libproot.so`         | `proot`         | the proot tracer, statically linked talloc |
 | `libproot-loader.so`  | `proot-loader`  | the tiny static loader proot injects; pass its path via `PROOT_LOADER` |
+| `libproot-loader32.so` | `proot-loader32` | the same for 32-bit x86 programs, x86_64 only; pass its path via `PROOT_LOADER_32` |
 
 `build.sh <outdir> <arm64-v8a|x86_64|host>` (NDK r27c, API 26 for Android ABIs;
 `host` is a gcc/glibc build used for experiments, see `docs/systemd-user-spike.md`).
