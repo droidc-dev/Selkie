@@ -721,6 +721,31 @@ impl State {
         t.xdg_surface.configure(serial);
     }
 
+    /// Asks a session that came up at another size for the output's again. wlroots drops the size in
+    /// the first configure, which reaches it before its output is enabled, and starts at 1280x720.
+    /// Asked once per map, so a client that can't have the size isn't asked forever.
+    fn ask_size_again(&mut self, id: &ObjectId) {
+        let Some(surf) = self.surfaces.get(id) else {
+            return;
+        };
+        let Some(content) = &surf.content else { return };
+        let scale = surf.buffer_scale.max(1);
+        let size = surf
+            .vp_dst
+            .unwrap_or((content.width as i32 / scale, content.height as i32 / scale));
+        if size == scene::logical_size(self.width, self.height, self.output_scale()) {
+            return;
+        }
+        let toplevel = surf.toplevel.clone();
+        if let Some(i) = self
+            .toplevels
+            .iter()
+            .position(|t| Some(t.toplevel.id()) == toplevel)
+        {
+            self.configure(i);
+        }
+    }
+
     /// Shows the current frame on the sink and completes the waiting frame callbacks.
     fn show(&mut self) {
         let (Some(sink), Some(frame)) = (self.sink.as_mut(), self.frame.as_ref()) else {
@@ -897,6 +922,7 @@ impl State {
                 }
             }
             self.set_focus(Some(id.clone()));
+            self.ask_size_again(id);
         }
         if unmapped && self.focus.as_ref() == Some(id) {
             let next = self
