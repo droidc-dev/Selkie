@@ -92,7 +92,7 @@ fun summaries(state: ServiceState): List<ContainerSummary> = state.containers.ma
         desktop = state.desktopContainer == c.name &&
             (state.desktop is DesktopState.Running || state.desktop is DesktopState.Starting),
         update = (c.current?.id?.ifEmpty { null } ?: state.status?.current?.manifestDigest?.takeIf { selected })
-            .let { state.news[ref]?.differsFrom(it) == true },
+            .let { state.news[ref]?.differsFrom(it, state.status?.current?.deployedAt?.takeIf { selected }) == true },
         insecure = if (selected && state.status?.current != null) state.status.current.insecure
             else state.trustLoaded && state.trustMembers.any { it.name == c.name && it.trusted == false },
     )
@@ -846,7 +846,7 @@ private fun Updates(state: ServiceState, a: DetailActions) {
     val busy = state.operation is Operation.Running
     val news = cur?.let { state.news[it.imageRef] }
 
-    if (cur != null && news?.differsFrom(cur.manifestDigest) == true) SelkieCard(Modifier.fillMaxWidth(), tone = CardTone.Selected) {
+    if (cur != null && news?.differsFrom(cur.manifestDigest, cur.deployedAt) == true) SelkieCard(Modifier.fillMaxWidth(), tone = CardTone.Selected) {
         Text("Update available", style = MaterialTheme.typography.titleLarge)
         Text("${imageTitle(cur.imageRef)} published a newer version" + (shortDate(news.published.created)?.let { " on $it" } ?: "") +
             ". Your files and settings are kept. If something breaks you can go back to the version you have now.")
@@ -887,10 +887,12 @@ private fun Updates(state: ServiceState, a: DetailActions) {
                     state.checkingUpdates -> "Asking the registry…"
                     '@' in cur.imageRef -> "This image is pinned to one version, so it never changes"
                     news == null -> "Not checked yet"
-                    else -> (if (news.differsFrom(cur.manifestDigest)) "" else "You have the newest version · ") +
+                    else -> (if (news.differsFrom(cur.manifestDigest, cur.deployedAt)) "" else "You have the newest version · ") +
                         "last checked ${whenText(news.checkedAt).replaceFirstChar { it.lowercase() }}"
                 },
                 leading = { Icon(SelkieIcons.Upgrade, contentDescription = null) },
+                // the whole row checks, not only the small button at its end
+                onClick = a.onCheck.takeIf { !state.checkingUpdates && '@' !in cur.imageRef }, onClickLabel = "Check now",
                 trailing = {
                     if (state.checkingUpdates) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
                     else TextButton(onClick = a.onCheck, enabled = '@' !in cur.imageRef) { Text("Check now") }
@@ -900,7 +902,7 @@ private fun Updates(state: ServiceState, a: DetailActions) {
                 leading = { Icon(SelkieIcons.Bell, contentDescription = null) },
                 checked = a.backgroundChecks, onCheckedChange = a.onBackgroundChecks)
             // Works without a check too: a registry that couldn't be asked, or an engine that knows better.
-            if (news?.differsFrom(cur.manifestDigest) != true) GroupItem("Update anyway",
+            if (news?.differsFrom(cur.manifestDigest, cur.deployedAt) != true) GroupItem("Update anyway",
                 supporting = "Asks the registry again and installs what it has. Your files are kept, and you can go back.",
                 leading = { Icon(SelkieIcons.Download, contentDescription = null) },
                 trailing = { TextButton(onClick = a.onUpgrade, enabled = !busy) { Text("Update") } })
