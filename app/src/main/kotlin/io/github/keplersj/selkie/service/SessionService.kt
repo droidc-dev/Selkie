@@ -1608,6 +1608,8 @@ class SessionService : Service() {
 
     /** Stops the session (proot `--kill-on-exit` takes the guest processes with it) and the compositor. */
     fun stopDesktop() {
+        // Who asked: a session that ends without a tap on Stop can then be told from one Selkie ended.
+        if (desktop != null) android.util.Log.i(TAG, "stopping the desktop of ${_state.value.desktopContainer}, asked by ${asker()}")
         resumeDesktop()
         // Selkie stopping the first app stops the ones beside it: they share its container's services.
         besideRuns.keys.toList().forEach(::closeBeside)
@@ -1971,6 +1973,9 @@ class SessionService : Service() {
         /** Root mode: `su` and the file with the keeper's root process id, which ending [keeper] doesn't reach. */
         val rootKeeper: Pair<String, File>? = null) {
         val alive: Boolean get() = keeper?.isAlive != false && spawner?.process?.isAlive != false
+        /** Which of them is gone, for the log. */
+        fun ended(): String = listOfNotNull("keeper".takeIf { keeper?.isAlive == false },
+            "root requests".takeIf { spawner?.process?.isAlive == false }).joinToString(" and ").ifEmpty { "none" }
     }
     /** By container; guarded by itself, since sessions start on IO threads. */
     private val services = HashMap<String, ContainerServices>()
@@ -2491,6 +2496,7 @@ class SessionService : Service() {
             // One of them died (an image without a bus, say): start it again, so the next session has it. A
             // spawner that still runs stays: a new one would have to stop the root commands it started (#236).
             val spawner = cur?.spawner?.takeIf { it.process.isAlive }
+            if (cur != null) android.util.Log.i(TAG, "${env.container}: services ended on their own (${cur.ended()}); starting them again, asked by ${asker()}")
             cur?.let { stopServices(it, wait = true, keepSpawner = spawner != null) }
             // What a root-mode container left in Selkie's /run and /tmp is root's: only root removes it.
             val rootKeeper = File(env.rootSessions, "keeper.pid").takeIf { env.useRoot }
@@ -2767,6 +2773,10 @@ class SessionService : Service() {
         val reap = { procs.forEach { if (!it.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) it.endNow() } }
         if (wait) reap() else endLater(s.container, reap)
     }
+
+    /** The first callers outside this class's own plumbing, for the log. */
+    private fun asker(): String = Throwable().stackTrace.drop(2).take(3)
+        .joinToString(" < ") { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" }
 
     fun dismissDesktopError() {
         if (_state.value.desktop.let { it is DesktopState.Failed || it is DesktopState.Ended }) {
