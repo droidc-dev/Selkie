@@ -1,5 +1,6 @@
 package io.github.keplersj.selkie.audio
 
+import io.github.keplersj.selkie.platform.endNow
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
@@ -33,7 +34,7 @@ class GuestAudio(private val inv: Invocation, private val log: File) {
         stopped = true
         process?.let { p ->
             p.destroy()
-            Thread { if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly() }.start()
+            Thread { if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) p.endNow() }.start()
         }
         thread?.interrupt()
         thread = null

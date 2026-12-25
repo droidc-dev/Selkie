@@ -1,5 +1,6 @@
 package io.github.keplersj.selkie.service
 
+import io.github.keplersj.selkie.platform.endNow
 import io.github.keplersj.selkie.platform.Gamepads
 import io.github.keplersj.selkie.platform.Gamepads.Reply
 import android.app.ActivityManager
@@ -1316,7 +1317,7 @@ class SessionService : Service() {
 
     private fun stopInside(run: Pair<Process, File?>) {
         run.first.destroy()
-        Thread { if (!run.first.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) run.first.destroyForcibly() }.start()
+        Thread { if (!run.first.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) run.first.endNow() }.start()
         stopRootFile(run.second)
     }
 
@@ -1598,7 +1599,7 @@ class SessionService : Service() {
         run.job?.cancel()
         run.process?.let { p ->
             p.destroy()
-            Thread { if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly() }.start()
+            Thread { if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) p.endNow() }.start()
         }
         stopRootFile(run.rootPid)
         run.compositor?.stop(); run.compositor = null
@@ -1619,7 +1620,7 @@ class SessionService : Service() {
         if (p != null) {
             p.destroy()
             endLater(_state.value.desktopContainer ?: _state.value.container) {
-                if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly()
+                if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) p.endNow()
             }
         }
         stopInside()
@@ -2647,15 +2648,56 @@ class SessionService : Service() {
 
     private fun takeServices(container: String): ContainerServices? = synchronized(services) { services.remove(container) }
 
-    /** Stops the services of containers with no running terminal, no desktop and no terminal on its way. */
-    private fun stopIdleServices() {
+    /** The containers with a running terminal, a desktop, an app beside it, or a terminal on its way. */
+    private fun busyContainers(): Set<String> {
         val busy = terminals.values.filter { it.session.isRunning }.mapTo(HashSet()) { it.container }
         _state.value.desktopContainer?.let { busy += it }
         _state.value.besideApps.filter { it.state is DesktopState.Running || it.state is DesktopState.Starting }
             .forEach { busy += it.container }
         busy += starting.keys
+        return busy
+    }
+
+    /**
+     * Whether nothing of [container] is open, starting, or kept by its services. Asked off the main
+     * thread too, where a list changing underneath counts as "not stopped".
+     */
+    private fun stopped(container: String): Boolean = runCatching {
+        container !in busyContainers() && synchronized(services) { services[container] } == null
+    }.getOrDefault(false)
+
+    private val containerProcesses by lazy { ContainerProcesses(self = android.os.Process.myPid()) }
+    private val sweeping = java.util.concurrent.atomic.AtomicBoolean()
+
+    /**
+     * Ends what still runs of the containers Selkie shows as stopped, once ending their keeper has had its
+     * time. Only processes that were there when this was called, of a container still stopped afterwards.
+     */
+    private fun sweepStopped() {
+        if (destroying || !sweeping.compareAndSet(false, true)) return
+        Thread({
+            try {
+                val seen = containerProcesses.find().filterKeys(::stopped)
+                if (seen.isEmpty()) return@Thread
+                Thread.sleep(SWEEP_MS)
+                for ((container, processes) in seen) {
+                    if (destroying || !stopped(container)) continue
+                    val left = containerProcesses.remaining(container, processes)
+                    if (left.isEmpty()) continue
+                    android.util.Log.w(TAG, "$container: ${left.size} process(es) outlived its stop; ending them")
+                    left.forEach { runCatching { android.os.Process.killProcess(it.pid) } }
+                }
+            } catch (_: Exception) {
+            } finally { sweeping.set(false) }
+        }, "selkie-sweep").apply { isDaemon = true; start() }
+    }
+
+    /** Stops the services of containers with no running terminal, no desktop and no terminal on its way. */
+    private fun stopIdleServices() {
+        val busy = busyContainers()
         val idle = synchronized(services) { services.keys.filter { it !in busy }.map { services.remove(it)!! } }
         idle.forEach { stopServices(it, wait = false) }
+        sweepStopped()
         // "Until everything stops" ends here.
         if (busy.isEmpty() && StateAccess.endThisTime(prefs)) { applyStateAccess(); androidStateWatcher?.accessChanged() }
         stopLinkWatchersIfIdle()
@@ -2721,7 +2763,7 @@ class SessionService : Service() {
             if (wait) kill() else endLater(s.container, kill)
         }
         procs.forEach { it.destroy() }
-        val reap = { procs.forEach { if (!it.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) it.destroyForcibly() } }
+        val reap = { procs.forEach { if (!it.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) it.endNow() } }
         if (wait) reap() else endLater(s.container, reap)
     }
 
@@ -3212,6 +3254,8 @@ class SessionService : Service() {
         private const val CPU_GROUP_REFRESH_MS = 5_000L
         /** Longer than the three seconds a process gets to end by itself. */
         private const val ENDING_MS = 5_000L
+        /** How long ending a container's keeper gets (three seconds, then it is killed) before a sweep. */
+        private const val SWEEP_MS = 4_000L
         /** The operations [OperationNotifications] shows as Live Updates. */
         private val LIVE_KINDS = setOf(OpKind.SWITCH, OpKind.UPGRADE, OpKind.ROLLBACK, OpKind.PULL)
         /** Bytes between two updates of a backup's progress. */

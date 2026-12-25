@@ -1,5 +1,6 @@
 package io.github.keplersj.selkie.audio
 
+import io.github.keplersj.selkie.platform.endNow
 import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
@@ -35,7 +36,7 @@ class GuestMic(private val inv: Invocation, private val log: File) {
         stopped = true
         process?.let { p ->
             runCatching { p.outputStream.close() }
-            Thread { if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly() }.start()
+            Thread { if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) p.endNow() }.start()
         }
         thread?.interrupt()
         thread = null

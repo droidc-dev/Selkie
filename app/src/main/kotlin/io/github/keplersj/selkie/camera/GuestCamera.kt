@@ -1,5 +1,6 @@
 package io.github.keplersj.selkie.camera
 
+import io.github.keplersj.selkie.platform.endNow
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.ImageFormat
@@ -50,7 +51,7 @@ class GuestCamera(private val context: Context, private val inv: Invocation, pri
         send(false)
         process?.let { p ->
             runCatching { p.outputStream.close() }
-            Thread { if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly() }.start()
+            Thread { if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) p.endNow() }.start()
         }
         thread?.interrupt()
         thread = null

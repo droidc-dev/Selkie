@@ -1,5 +1,6 @@
 package io.github.keplersj.selkie.screen
 
+import io.github.keplersj.selkie.platform.endNow
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -74,7 +75,7 @@ class GuestScreen(private val inv: Invocation, private val log: File, private va
         out = null
         process?.let { p ->
             runCatching { p.outputStream.close() }
-            Thread { if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly() }.start()
+            Thread { if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) p.endNow() }.start()
         }
         handler.post {
             runCatching { reader?.close() }
