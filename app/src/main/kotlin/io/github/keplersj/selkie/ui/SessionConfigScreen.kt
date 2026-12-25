@@ -22,6 +22,9 @@ private data class Example(val label: String, val name: String, val renderer: St
  * that file system through FUSE, which an Android app doesn't have, so the first start unpacks it into the
  * home directory (a few gigabytes) and points FEX at the copy. The empty `etc/ld.so.preload` in it keeps the
  * x86 loader from reading the guest's list of arm64 shims.
+ *
+ * Steam brings its own bubblewrap, which hangs without user namespaces. The two BWRAP variables name droidc's
+ * stand-in instead; with them Steam's own check of its requirements passes (seen on x86_64, not on arm64).
  */
 internal val GAME_MODE_EXEC = "[\"sh\",\"-c\",\"" +
     "m=\$(uname -m); d=/usr/share/vulkan/icd.d; v=\$d/virtio_icd.\$m.json; set -- steam -gamepadui -steamos3; " +
@@ -32,6 +35,7 @@ internal val GAME_MODE_EXEC = "[\"sh\",\"-c\",\"" +
     "v=\$d/virtio_icd.x86_64.json:\$d/virtio_icd.i686.json; set -- FEXBash -c 'steam -gamepadui -steamos3'; fi; " +
     "VK_DRIVER_FILES=\$d/lvp_icd.\$m.json exec gamescope --backend wayland -W {width} -H {height} -f --steam -- " +
     "env DISABLE_GAMESCOPE_WSI=1 MESA_VK_WSI_DEBUG=sw VN_DEBUG=vtest VTEST_SOCKET_NAME=\$SELKIE_VENUS_SOCKET " +
+    "PRESSURE_VESSEL_BWRAP=/usr/bin/bwrap BWRAP=/usr/bin/bwrap " +
     "VK_DRIVER_FILES=\$v \\\"\$@\\\"" +
     "\"]"
 

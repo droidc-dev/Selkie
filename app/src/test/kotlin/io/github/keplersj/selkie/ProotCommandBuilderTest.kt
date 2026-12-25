@@ -114,6 +114,8 @@ class ProotCommandBuilderTest {
         assertTrue(gamescope.contains("VK_DRIVER_FILES=\$d/lvp_icd.\$m.json exec gamescope") && !gamescope.contains("VN_DEBUG"))
         assertTrue(game.contains("VN_DEBUG=vtest") && game.contains("VTEST_SOCKET_NAME=\$SELKIE_VENUS_SOCKET") &&
             game.contains("VK_DRIVER_FILES=\$v") && game.contains("MESA_VK_WSI_DEBUG=sw") && game.contains("DISABLE_GAMESCOPE_WSI=1"))
+        // Steam's own bubblewrap needs user namespaces, so it gets droidc's stand-in.
+        assertTrue(game.contains(" PRESSURE_VESSEL_BWRAP=/usr/bin/bwrap BWRAP=/usr/bin/bwrap "))
         // Steam is an x86 program: on arm64 it starts under FEX with the x86 Venus driver files.
         assertTrue(gamescope.contains("set -- FEXBash -c 'steam -gamepadui -steamos3'") &&
             gamescope.contains("v=\$d/virtio_icd.x86_64.json:\$d/virtio_icd.i686.json") &&

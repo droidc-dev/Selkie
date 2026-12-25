@@ -134,7 +134,8 @@ object ImageCatalog {
     // Harbor, Monk and Hooded are Pinniped OS's droidc overlays, all published and signed with its cosign key,
     // which the droidc pinned in droidc.digest trusts by default (droidc-dev/droidc#148). Hooded's Phosh needs
     // droidc 0.22.1 (droidc-dev/droidc#349) and proot's patch 0021 (#359) to stay up. The rest have no Pinniped OS
-    // image yet, so their refs stay null.
+    // image yet, so their refs stay null. Each is described as Pinniped OS plans it: Weddell is its Lomiri image
+    // (Pinniped-OS/factory#179), and there is none of its own for headsets, which Harbor serves.
     val tuned: List<TunedVariant> = listOf(
         TunedVariant("Harbor", "Pinniped OS with GNOME", "Tablet, desktop window, XR panels, parked car",
             setOf(DeviceClass.Foldable, DeviceClass.Tablet, DeviceClass.Desktop, DeviceClass.Xr, DeviceClass.Car),
@@ -149,7 +150,8 @@ object ImageCatalog {
         TunedVariant("Elephant", "Plasma Bigscreen", "TV", setOf(DeviceClass.Tv), ref = null),
         TunedVariant("Leopard", "Steam game mode", "TV, handheld", setOf(DeviceClass.Tv), ref = null),
         TunedVariant("Baikal", "A watch-sized system", "Watch", setOf(DeviceClass.Watch), ref = null),
-        TunedVariant("Weddell", "Immersive apps", "XR headset", setOf(DeviceClass.Xr), ref = null),
+        TunedVariant("Weddell", "Lomiri, from Ubuntu Touch", "Phone, tablet, desktop window",
+            setOf(DeviceClass.Phone, DeviceClass.Foldable, DeviceClass.Tablet, DeviceClass.Desktop), ref = null),
     )
 
     val known: List<KnownImage> = listOf(
