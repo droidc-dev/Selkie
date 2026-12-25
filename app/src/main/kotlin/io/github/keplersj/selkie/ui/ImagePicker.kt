@@ -152,20 +152,14 @@ fun ImagePicker(
 
         val featured = ImageCatalog.featuredFor(device, arch)
         if (!open) Group {
+            // What can be chosen comes first, and the line is short: on a phone and in a narrow window it
+            // was cut off after the names of images that can't be chosen.
             GroupItem("More images",
-                supporting = listOfNotNull(
-                    groups.notReady.takeIf { it.isNotEmpty() }
-                        ?.let { "Not ready yet: " + ImageCatalog.shortNames(it.map(TunedVariant::name)) },
-                    if (featured.isEmpty()) null else "Pocketblue and TunaOS",
-                    ImageCatalog.known.joinToString { it.title }, "or any address").joinToString(" · "),
+                supporting = ImageCatalog.moreLine(featured.isNotEmpty(), groups.notReady.size),
                 leading = { Icon(SelkieIcons.Images, contentDescription = null) },
                 trailing = { Icon(SelkieIcons.Chevron, contentDescription = null) },
                 onClick = { opened = true }, onClickLabel = "Show more images")
         } else {
-            if (groups.notReady.isNotEmpty()) {
-                PickerHeading("Pinniped OS, not ready yet", "Can't be chosen")
-                Grid(cols, groups.notReady) { card(it) }
-            }
             if (featured.isNotEmpty()) {
                 PickerHeading("Featured distros", "Pocketblue and TunaOS")
                 Grid(cols, featured) { k -> KnownCard(k, selection, onSelect, fits = device in k.fits, size = sizes[k.ref]) }
@@ -176,6 +170,12 @@ fun ImagePicker(
 
             SectionTitle("Any other image", Modifier.padding(top = 8.dp))
             AnyImage(selection, onSelect, customRef, onCustomRef)
+
+            // Last: what can't be chosen yet doesn't stand between the person and what can.
+            if (groups.notReady.isNotEmpty()) {
+                PickerHeading("Pinniped OS, not ready yet", "Can't be chosen")
+                Grid(cols, groups.notReady) { card(it) }
+            }
         }
     }
 }
