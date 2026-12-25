@@ -112,6 +112,7 @@ class GraphicalSessionTest {
             KeyMap.androidHandles(android.view.KeyEvent.KEYCODE_VOLUME_UP, false),
             KeyMap.androidHandles(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, false),
             KeyMap.androidHandles(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, true)))
+        assertEquals("a remote's OK is Enter", 28, KeyMap.evdev(android.view.KeyEvent.KEYCODE_DPAD_CENTER, 353))
         assertEquals(125, KeyMap.evdev(android.view.KeyEvent.KEYCODE_META_LEFT))
         assertEquals(28, KeyMap.evdev(android.view.KeyEvent.KEYCODE_ENTER))
         assertEquals(88, KeyMap.evdev(android.view.KeyEvent.KEYCODE_F12))

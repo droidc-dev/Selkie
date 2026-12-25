@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -44,10 +45,12 @@ import io.github.keplersj.selkie.engine.EngineEnv
 // Choosing an image asks once, then creates a container named after it.
 
 /**
- * What a TV still lacks for an image: a terminal-only image needs a keyboard, a desktop needs a pointer. Null when
+ * What a TV still lacks for an image: a terminal-only image needs a keyboard, a desktop needs a pointer, unless it is made
+ * for a TV ([forTv]). Null when
  * [inputs] already has it.
  */
-internal fun tvImageNeed(terminalOnly: Boolean, inputs: TvInputs): String? = when {
+internal fun tvImageNeed(terminalOnly: Boolean, inputs: TvInputs, forTv: Boolean = false): String? = when {
+    forTv -> null
     terminalOnly -> "Needs a keyboard".takeIf { !inputs.keyboard }
     else -> "Needs a pointer".takeIf { !inputs.pointer }
 }
@@ -57,6 +60,9 @@ internal fun tvTunedRows(variants: List<TunedVariant> = ImageCatalog.tuned): Pai
     ImageCatalog.orderedFor(DeviceClass.Tv, variants).partition {
         DeviceClass.Tv in it.fits || it.ready && (it.anyDevice || DeviceClass.Desktop in it.fits)
     }
+
+/** The most images side by side in the TV picker. */
+private const val TV_ROW = 5
 
 /** "Ringed, Baikal and Weddell are for other devices". */
 internal fun tvMoreLine(names: List<String>): String = when (names.size) {
@@ -119,25 +125,30 @@ fun TvNewContainerScreen(
             MutedText("${formatBytes(free)} free")
         }
 
-        TvPickerSection("Pinniped OS") {
-            for (v in tuned) {
-                TvImage(v.name, v.summary, Modifier.weight(1f).then(focus(v.name == start)),
-                    enabled = v.ready, outlined = !v.ready,
-                    onClick = { if (v.alternateTags.isEmpty()) chosenRef = v.ref else chooseTagFor = v.name }) {
-                    if (DeviceClass.Tv in v.fits) StatusChip("Fits this TV", tone = ChipTone.Ok)
-                    if (!v.ready) PlannedChip("Coming later")
-                    else {
-                        tvImageNeed(v.terminalOnly, inputs)?.let { StatusChip(it) }
-                        if (!v.signed) StatusChip("Unsigned", tone = ChipTone.Bad)
+        // At most [TV_ROW] cards in a row, so that names fit on them. Null is the "More" card.
+        val rows = (tuned + if (other.isEmpty()) emptyList() else listOf(null)).chunked(TV_ROW)
+        rows.forEachIndexed { i, row ->
+            TvPickerSection("Pinniped OS".takeIf { i == 0 }) {
+                for (v in row) {
+                    // Not a button: nothing on this TV can be done with them.
+                    if (v == null) Column(Modifier.weight(1f).fillMaxHeight()
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, TV_CARD).padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("More", style = MaterialTheme.typography.titleMedium)
+                        MutedText(tvMoreLine(other.map { it.name }))
+                    } else TvImage(v.name, v.summary, Modifier.weight(1f).then(focus(v.name == start)),
+                        enabled = v.ready, outlined = !v.ready,
+                        onClick = { if (v.alternateTags.isEmpty()) chosenRef = v.ref else chooseTagFor = v.name }) {
+                        if (DeviceClass.Tv in v.fits) StatusChip("Fits this TV", tone = ChipTone.Ok)
+                        if (!v.ready) PlannedChip("Coming later")
+                        else {
+                            tvImageNeed(v.terminalOnly, inputs, DeviceClass.Tv in v.fits)?.let { StatusChip(it) }
+                            if (!v.signed) StatusChip("Unsigned", tone = ChipTone.Bad)
+                        }
                     }
                 }
-            }
-            // Not a button: nothing on this TV can be done with them.
-            if (other.isNotEmpty()) Column(Modifier.weight(1f).fillMaxHeight()
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, TV_CARD).padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("More", style = MaterialTheme.typography.titleMedium)
-                MutedText(tvMoreLine(other.map { it.name }))
+                // Keeps a short last row's cards as wide as the rows above.
+                if (rows.size > 1) repeat(TV_ROW - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
 
@@ -234,9 +245,9 @@ internal fun TvAddressEntry(
 private val TV_CARD = RoundedCornerShape(20.dp)
 
 @Composable
-private fun TvPickerSection(title: String, cards: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+private fun TvPickerSection(title: String?, cards: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium,
+        if (title != null) Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp),
             content = cards)

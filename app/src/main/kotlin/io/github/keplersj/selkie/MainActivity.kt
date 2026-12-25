@@ -301,7 +301,7 @@ class MainActivity : ComponentActivity() {
         val showDesktop: () -> Unit = {
             // Where Android shows windows side by side, the desktop gets one of its own, beside Selkie's.
             if (!full && !tv && DesktopWindowActivity.wanted(this@MainActivity)) DesktopWindowActivity.open(this@MainActivity)
-            else showCompositor(true)
+            else showCompositor(!io.github.keplersj.selkie.ui.tvDesktop(state))
         }
         val openDesktop: () -> Unit = { service.prepareDesktop(); showDesktop() }
         // A desktop notification tapped in the shade: tell its app, and show what it came from.

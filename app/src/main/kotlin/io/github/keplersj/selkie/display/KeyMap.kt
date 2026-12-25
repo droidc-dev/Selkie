@@ -37,6 +37,12 @@ object KeyMap {
         put(KeyEvent.KEYCODE_F11, 87); put(KeyEvent.KEYCODE_F12, 88)
     }
 
+    /**
+     * A remote's OK button, as Enter. Its scan code is often KEY_SELECT, which is past what a keymap can name.
+     * Apart from [keyCodes] so that a layout is still read from the Enter key.
+     */
+    private val remoteCodes = mapOf(KeyEvent.KEYCODE_DPAD_CENTER to 28)
+
     /** Each Android key code this maps, with its evdev code. */
     fun entries(): Set<Map.Entry<Int, Int>> = keyCodes.entries
 
@@ -59,7 +65,8 @@ object KeyMap {
     }
 
     /** evdev code for a key event, or null if unknown. */
-    fun evdev(keyCode: Int, scanCode: Int = 0): Int? = keyCodes[keyCode] ?: scanCode.takeIf { it > 0 } ?: mediaCodes[keyCode]
+    fun evdev(keyCode: Int, scanCode: Int = 0): Int? =
+        keyCodes[keyCode] ?: remoteCodes[keyCode] ?: scanCode.takeIf { it > 0 } ?: mediaCodes[keyCode]
 
     // Each shifted symbol is on the key of the unshifted one at the same index.
     private const val SHIFTED = "~!@#\$%^&*()_+{}|:\"<>?"

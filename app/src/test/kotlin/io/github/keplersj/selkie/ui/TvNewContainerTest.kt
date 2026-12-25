@@ -1,7 +1,11 @@
 package io.github.keplersj.selkie.ui
 
 import io.github.keplersj.selkie.engine.EngineEnv
+import io.github.keplersj.selkie.engine.SessionEntry
+import io.github.keplersj.selkie.engine.SessionPick
+import io.github.keplersj.selkie.service.ServiceState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -10,7 +14,7 @@ class TvNewContainerTest {
     @Test fun theRowsHoldWhatATvCanUse() {
         val (tuned, other) = tvTunedRows()
         assertEquals(listOf("Elephant", "Leopard", "Monk", "Harbor"), tuned.map { it.name })
-        assertEquals("Hooded, Harp, Ringed, Ribbon, Baikal and Weddell are for other devices", tvMoreLine(other.map { it.name }))
+        assertEquals("Hooded, Ribbon, Harp, Ringed, Baikal and Weddell are for other devices", tvMoreLine(other.map { it.name }))
         assertEquals(setOf("Pocketblue", "TunaOS"),
             tvFamilies(ImageCatalog.featuredFor(DeviceClass.Tv, Arch.AARCH64)).keys)
     }
@@ -20,6 +24,17 @@ class TvNewContainerTest {
         assertEquals("Needs a pointer", tvImageNeed(terminalOnly = false, TvInputs(keyboard = true)))
         assertEquals(null, tvImageNeed(terminalOnly = false, TvInputs(pointer = true)))
         assertTrue(ImageCatalog.tuned.first { it.name == "Monk" }.terminalOnly)
+        assertEquals("a remote is enough", null, tvImageNeed(terminalOnly = false, TvInputs(), forTv = true))
+    }
+
+    @Test fun onlyADesktopMadeForATvOpensWithARemoteAlone() {
+        val big = SessionEntry("big", formFactors = listOf("tv"), runnable = true)
+        val plasma = SessionEntry("plasma", formFactors = listOf("tablet", "desktop"), runnable = true)
+        fun state(vararg s: SessionEntry) = ServiceState(graphicalSessions = s.toList(), sessionPick = SessionPick(formFactor = "tv"))
+        assertTrue(tvDesktop(state(plasma, big)))
+        assertFalse(tvDesktop(state(plasma)))
+        assertFalse(tvDesktop(state(SessionEntry("any", runnable = true))))
+        assertFalse(tvDesktop(state()))
     }
 
     @Test fun containerNamesAreValidAndFree() {

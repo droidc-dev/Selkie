@@ -22,7 +22,7 @@ class ImageCatalogTest {
             names(DeviceClass.Tablet),
         )
         assertEquals(
-            listOf("Harbor", "Monk", "Hooded", "Harp", "Ringed", "Ribbon", "Elephant", "Leopard", "Baikal", "Weddell"),
+            listOf("Harbor", "Monk", "Hooded", "Ribbon", "Harp", "Ringed", "Elephant", "Leopard", "Baikal", "Weddell"),
             names(DeviceClass.Xr),
         )
         assertEquals(
@@ -53,13 +53,14 @@ class ImageCatalogTest {
             "Harbor" to "ghcr.io/pinniped-os/harbor:fedora-droidc",
             "Monk" to "ghcr.io/pinniped-os/monk:fedora-droidc",
             "Hooded" to "ghcr.io/pinniped-os/hooded:fedora-droidc",
+            "Ribbon" to "ghcr.io/pinniped-os/ribbon:fedora-droidc",
         ), refs)
         assertTrue(ImageCatalog.tuned.filter { it.ref != null }.all { it.ready })
     }
 
     @Test fun anImageWhoseSessionDoesNotStartIsNotPreselected() {
         val broken = ImageCatalog.tuned.map { if (it.name == "Hooded") it.copy(starts = false) else it }
-        assertEquals(ImageSelection.Tuned("Monk"), ImageCatalog.defaultSelection(DeviceClass.Phone, broken))
+        assertEquals(ImageSelection.Tuned("Ribbon"), ImageCatalog.defaultSelection(DeviceClass.Phone, broken))
     }
 
     @Test fun anUnpublishedVariantResolvesToNothing() {
@@ -71,7 +72,7 @@ class ImageCatalogTest {
     @Test fun selectionForCurrentImage() {
         assertEquals(ImageSelection.Known("centos"), ImageCatalog.selectionFor(Images.CENTOS, DeviceClass.Phone))
         assertEquals(ImageSelection.Custom, ImageCatalog.selectionFor("ghcr.io/example/x:1", DeviceClass.Phone))
-        for (name in listOf("Harbor", "Monk", "Hooded")) {
+        for (name in listOf("Harbor", "Monk", "Hooded", "Ribbon")) {
             val image = name.lowercase()
             for (tag in listOf("fedora-droidc", "45-droidc")) {
                 val ref = "ghcr.io/pinniped-os/$image:$tag"
@@ -152,7 +153,7 @@ class ImageCatalogTest {
 
     @Test fun publishedPinnipedOsImagesAreSigned() {
         assertEquals(ImageCatalog.tuned.filter { it.ref != null }, ImageCatalog.tuned.filter { it.signed })
-        for (name in listOf("Harbor", "Monk", "Hooded")) {
+        for (name in listOf("Harbor", "Monk", "Hooded", "Ribbon")) {
             assertTrue(ImageCatalog.resolve(ImageSelection.Tuned(name), "")!!.signed)
         }
     }

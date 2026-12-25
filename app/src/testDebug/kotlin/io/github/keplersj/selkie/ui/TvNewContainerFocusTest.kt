@@ -42,12 +42,17 @@ class TvNewContainerFocusTest {
 
     private val created = mutableListOf<Triple<String, String, Boolean>>()
 
-    private fun show(existing: List<String> = emptyList()) = compose.setContent {
+    // Every image published, as the online list will have them, which takes a second row.
+    private val published = ImageCatalog.tuned.map { v ->
+        if (v.name in setOf("Leopard", "Baikal")) v else v.copy(ref = PinnipedOs.droidcRef(v.name.lowercase()), signed = true)
+    }
+
+    private fun show(existing: List<String> = emptyList(), variants: List<TunedVariant> = ImageCatalog.tuned) = compose.setContent {
         CompositionLocalProvider(LocalInputModeManager provides remote) {
             SelkieTheme(dark = true, dynamicColor = false) {
                 Surface {
                     TvNewContainerScreen(existing, { n, r, i -> created += Triple(n, r, i) }, free = 40L shl 30,
-                        arch = Arch.AARCH64)
+                        arch = Arch.AARCH64, variants = variants)
                 }
             }
         }
@@ -67,14 +72,17 @@ class TvNewContainerFocusTest {
     }
 
     @Test fun focusStartsOnTheFirstInstallableImageAndFollowsTheDpad() {
-        show()
-        card("Monk").assertIsFocused()
+        show(variants = published)
+        card("Elephant").assertIsFocused()
         press(Key.DirectionRight)
-        card("Harbor").assertIsFocused()
-        press(Key.DirectionLeft)
+        // Leopard, between them, can't be installed yet.
         card("Monk").assertIsFocused()
+        press(Key.DirectionLeft)
+        card("Elephant").assertIsFocused()
         press(Key.DirectionDown)
-        // The second row; which card depends on how the rows line up.
+        card("Weddell").assertIsFocused()
+        press(Key.DirectionDown)
+        // The other images; which card depends on how the rows line up.
         val second = ImageCatalog.known.map { it.title } + listOf("Pocketblue", "TunaOS")
         assertTrue(second.any { title ->
             runCatching { card(title).assertIsFocused() }.isSuccess
