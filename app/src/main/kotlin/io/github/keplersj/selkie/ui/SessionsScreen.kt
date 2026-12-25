@@ -2,12 +2,10 @@ package io.github.keplersj.selkie.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -49,7 +47,7 @@ fun SessionsScreen(
     val shape = shapeName(pick.formFactor)
     val (fits, others) = SessionChoice.split(sessions, pick.formFactor)
     val cannot = sessions.filter { !it.runnable }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+    Column(Modifier.fillMaxSize().pageScroll().padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Sessions in $container", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))

@@ -129,7 +129,7 @@ object Fixtures {
         ),
         status = StatusData(current = centos), statusLoaded = true,
         sessions = listOf(SessionInfo("1", "bash", true), SessionInfo("2", "bash", true, container = "dev")),
-        graphical = gnome, desktop = DesktopState.Running(2560, 1600), desktopContainer = "default",
+        graphical = gnome, desktop = DesktopState.Running(2560, 1600), desktopContainer = "default", desktopNames = mapOf("default" to "GNOME"),
     )
     val homeInsecure = ServiceState(status = StatusData(current = centos), statusLoaded = true, graphical = noSession)
     /** Nothing installed anywhere: the first run, or after the last container was removed. */

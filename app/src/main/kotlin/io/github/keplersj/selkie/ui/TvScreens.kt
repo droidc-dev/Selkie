@@ -287,6 +287,8 @@ fun TvHome(
     clock: () -> Long = SystemClock::elapsedRealtime,
     /** The session as it last looked, or null before it was seen. */
     preview: androidx.compose.ui.graphics.ImageBitmap? = null,
+    /** Opens the desktop of a container other than the selected one. */
+    onOpenDesktopOf: (String) -> Unit = {},
 ) {
     val containers = summaries(state)
     val featured = tvFeatured(state, containers)
@@ -325,7 +327,9 @@ fun TvHome(
         if (containers.isNotEmpty()) TvAppsRow(state, inputs, appMessage,
             onOpenApp = { app -> appMessage = onOpenApp(app) },
             onOpenDesktop = { appMessage = null; onOpenDesktop() },
-            onOpenTerminal = { appMessage = null; onOpenTerminal() })
+            onOpenTerminal = { appMessage = null; onOpenTerminal() },
+            otherDesktops = containers.filter { it.name != state.container }.mapNotNull { c -> desktopOffered(state, c.name)?.let { c.name to it } },
+            onOpenDesktopOf = { appMessage = null; onOpenDesktopOf(it) })
 
         if (containers.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Containers", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
@@ -366,6 +370,9 @@ private fun TvAppsRow(
     onOpenApp: (AppEntry) -> Unit,
     onOpenDesktop: () -> Unit,
     onOpenTerminal: () -> Unit,
+    /** Container and desktop name, for the containers that aren't selected. */
+    otherDesktops: List<Pair<String, String>>,
+    onOpenDesktopOf: (String) -> Unit,
 ) {
     val container = state.container
     val apps = state.apps?.apps?.let(::tvApps)
@@ -396,6 +403,10 @@ private fun TvAppsRow(
             item(key = "terminal") {
                 TvCard("Terminal", if (inputs.keyboard) container else "$container · needs a keyboard",
                     onClick = onOpenTerminal)
+            }
+            items(otherDesktops, key = { "desktop of ${it.first}" }) { (name, desktop) ->
+                TvCard(if (desktop == "Desktop") desktop else "$desktop desktop", if (inputs.pointer) name else "$name · needs a pointer",
+                    onClick = { onOpenDesktopOf(name) }, selected = state.desktopContainer == name && state.desktopApp == null)
             }
         }
         message?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }

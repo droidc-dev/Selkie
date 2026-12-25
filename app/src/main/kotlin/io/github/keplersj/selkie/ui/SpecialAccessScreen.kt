@@ -10,8 +10,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -70,7 +68,7 @@ fun SpecialAccessContent(
     var asking by remember { mutableStateOf(false) }
     var askingNotified by remember { mutableStateOf(false) }
     var askingDnd by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Column(Modifier.fillMaxSize().pageScroll().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Column(Modifier.widthIn(max = 840.dp).fillMaxWidth().align(Alignment.CenterHorizontally),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -211,7 +209,7 @@ internal object SpecialAccessText {
 
 internal const val DND_ASK_TITLE = "Let Linux turn Do Not Disturb on and off?"
 internal const val DND_ASK_BODY = "A Linux program that writes off, priority, alarms or silent to " +
-    "/run/android/dnd/mode will set the phone's Do Not Disturb. A desktop's own Do Not Disturb switch doesn't do this yet."
+    "/run/android/dnd/mode will set the phone's Do Not Disturb. GNOME's own Do Not Disturb switch sets it too."
 
 @Composable
 fun SpecialAccessScreen(service: SessionService, connected: Boolean, onBack: () -> Unit) {

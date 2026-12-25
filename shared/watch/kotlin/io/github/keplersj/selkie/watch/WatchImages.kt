@@ -5,7 +5,7 @@ package io.github.keplersj.selkie.watch
  * Everything here is signed with a key the engine trusts by default: the watch has no screen to
  * weigh an unsigned image on, so it installs none.
  */
-data class WatchImage(val name: String, val note: String, val ref: String?)
+data class WatchImage(val name: String, val note: String, val ref: String?, val arm64Only: Boolean = false)
 
 /**
  * What a watch can install by itself (the canvas's "New container on a watch"). The phone's picker
@@ -22,9 +22,17 @@ object WatchImages {
         WatchImage("Bluefin LTS", "Its terminal only", "ghcr.io/projectbluefin/bluefin-lts:stable"),
     )
 
+    /** The featured distro whose signature the engine can check. A watch has only its terminal, so one stands for all of them. */
+    val featured: List<WatchImage> = listOf(
+        WatchImage("Pocketblue Phosh", "Fedora, terminal only", "quay.io/pocketblue/xiaomi-nabu-phosh:45", arm64Only = true),
+    )
+
+    /** Every image in the list. */
+    val all: List<WatchImage> get() = tuned + others + featured
+
     /** The name to show for [ref]: the list's, or the last part of the address. */
     fun nameOf(ref: String): String =
-        (tuned + others).firstOrNull { it.ref == ref }?.name
+        all.firstOrNull { it.ref == ref }?.name
             ?: ref.substringBefore('@').substringAfterLast('/').substringBefore(':').ifEmpty { ref }
 
     private val ADDRESS = Regex("[a-z0-9]+(?:[._-][a-z0-9]+)*(?::[0-9]+)?(?:/[a-z0-9]+(?:[._-]+[a-z0-9]+)*)+(?::[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?(?:@sha256:[0-9a-f]{64})?")

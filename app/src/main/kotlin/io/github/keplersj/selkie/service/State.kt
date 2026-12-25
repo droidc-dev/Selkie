@@ -154,6 +154,8 @@ data class ServiceState(
     val rootMessage: String? = null,
     /** Guest commands waiting for the person to allow them as root, oldest first. */
     val rootRequests: List<RootRequest> = emptyList(),
+    /** The desktop each container was last seen to have, by container; one that has none, or was never read, is absent. */
+    val desktopNames: Map<String, String> = emptyMap(),
     /** What the registries said last about the installed images, by address. */
     val news: Map<String, ImageNews> = emptyMap(),
     val checkingUpdates: Boolean = false,

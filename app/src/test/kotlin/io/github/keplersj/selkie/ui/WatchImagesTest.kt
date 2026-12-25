@@ -9,11 +9,16 @@ import org.junit.Test
 class WatchImagesTest {
     @Test fun `every image the watch offers is one the phone lists as signed`() {
         val phone = ImageCatalog.tuned.filter { it.signed }.mapNotNull { v -> v.ref?.let { v.name to it } } +
-            ImageCatalog.known.filter { it.signed }.map { it.title to it.ref }
-        for (image in WatchImages.tuned + WatchImages.others) {
+            ImageCatalog.listed.filter { it.signed }.map { it.title to it.ref }
+        for (image in WatchImages.all) {
             val ref = image.ref ?: continue
             assertTrue("${image.name} isn't a signed image of the phone's picker", (image.name to ref) in phone)
         }
+    }
+
+    @Test fun `an image for one architecture says so on the watch too`() {
+        for (image in WatchImages.featured)
+            assertEquals(image.name, setOf(Arch.AARCH64) == ImageCatalog.featured.first { it.ref == image.ref }.arches, image.arm64Only)
     }
 
     @Test fun `Baikal waits on both`() {

@@ -119,6 +119,8 @@ fun HomeScreen(
     state: ServiceState,
     onOpenTerminal: () -> Unit,
     onOpenDesktop: () -> Unit,
+    /** Opens the desktop of a container other than the shown one. */
+    onOpenDesktopOf: (String) -> Unit = {},
     /** Opens an app inside the desktop; returns why it can't, or null. */
     onOpenInside: (AppEntry) -> String? = { null },
     onConfigureDesktop: () -> Unit,
@@ -224,7 +226,7 @@ fun HomeScreen(
         val wide = maxWidth >= LIST_DETAIL_WIDTH
         val listPane: @Composable (Modifier, Boolean) -> Unit = { m, w ->
             ContainerList(list, state, wide = w, free = free, error = removeError,
-                onOpen = open, onTerminal = terminal, onDesktop = onOpenDesktop, onNew = onNewContainer,
+                onOpen = open, onTerminal = terminal, onDesktop = { n -> if (n == state.container) onOpenDesktop() else onOpenDesktopOf(n) }, onNew = onNewContainer,
                 onRemove = remove, onStop = { stopping = it }, onSetUpDesktop = onConfigureDesktop,
                 searchRequest = searchRequest, newButton = newInList, note = listNote, modifier = m, used = used)
         }
@@ -320,6 +322,16 @@ private class DetailActions(
 internal fun desktopElsewhere(state: ServiceState): String? =
     state.desktopContainer?.takeIf { it != state.container && state.desktop !is DesktopState.Stopped }
 
+/**
+ * The desktop [name]'s card offers to open, or null: the shown container's as just read, another's as it was last
+ * seen. None while a different container's desktop is open.
+ */
+internal fun desktopOffered(state: ServiceState, name: String): String? {
+    if (state.desktop !is DesktopState.Stopped && state.desktopContainer.let { it != null && it != name }) return null
+    if (name != state.container || !state.statusLoaded) return state.desktopNames[name]
+    return state.graphical?.takeIf { it.configured }?.let { it.name ?: "Desktop" }
+}
+
 // ---------------------------------------------------------------- list
 
 @Composable
@@ -331,7 +343,7 @@ private fun ContainerList(
     error: String?,
     onOpen: (String) -> Unit,
     onTerminal: (String) -> Unit,
-    onDesktop: () -> Unit,
+    onDesktop: (String) -> Unit,
     onNew: () -> Unit,
     onRemove: (String) -> Unit,
     onStop: (String) -> Unit,
@@ -383,7 +395,7 @@ private fun ContainerList(
             if (shown.isEmpty()) MutedText("No container matches \"$query\".", Modifier.padding(horizontal = 4.dp))
             for (c in shown) {
                 ContainerCard(c, state, highlighted = wide && c.name == state.container,
-                    onOpen = { onOpen(c.name) }, onTerminal = { onTerminal(c.name) }, onDesktop = onDesktop,
+                    onOpen = { onOpen(c.name) }, onTerminal = { onTerminal(c.name) }, onDesktop = { onDesktop(c.name) },
                     onRemove = { onRemove(c.name) }, onStop = { onStop(c.name) }, onSetUpDesktop = onSetUpDesktop,
                     sharedWith = list.filter { it.name != c.name && it.imageRef == c.imageRef }.map { it.name })
             }
@@ -415,10 +427,10 @@ private fun ContainerCard(
     /** The other containers made from the same image. */
     sharedWith: List<String>,
 ) {
-    // Desktop details are only known for the selected container, so only its card offers the desktop.
     val graphical = state.graphical.takeIf { c.name == state.container && state.statusLoaded }
-    val canDesktop = graphical?.configured == true && desktopElsewhere(state) == null
-    val terminalFirst = state.sessionPick.chosen == SessionChoice.TERMINAL
+    val offered = desktopOffered(state, c.name)
+    val canDesktop = offered != null
+    val terminalFirst = c.name == state.container && state.sessionPick.chosen == SessionChoice.TERMINAL
     val canSetUp = graphical?.configured == false
     val shape = MaterialTheme.shapes.extraLarge
     var menu by remember { mutableStateOf(false) }
@@ -448,7 +460,7 @@ private fun ContainerCard(
             if (c.running) StatusChip("Running", tone = ChipTone.Ok) else StatusChip("Stopped")
         }
         val chips = buildList {
-            if (c.desktop) add(Triple(graphical?.name ?: "Desktop", SelkieIcons.Desktop, ChipTone.Neutral))
+            if (c.desktop) add(Triple(graphical?.name ?: state.desktopNames[c.name] ?: "Desktop", SelkieIcons.Desktop, ChipTone.Neutral))
             if (c.terminals > 0) add(Triple(plural(c.terminals, "terminal"), SelkieIcons.Terminal, ChipTone.Neutral))
             if (c.update) add(Triple("Update available", SelkieIcons.Upgrade, ChipTone.Secondary))
             if (c.insecure) add(Triple("Unsigned image", SelkieIcons.Warn, ChipTone.Bad))
@@ -464,8 +476,8 @@ private fun ContainerCard(
                     Icon(SelkieIcons.Desktop, contentDescription = null, Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp)); Text("Desktop")
                 }
-                if (terminalFirst) FilledTonalButton(onClick = onDesktop, Modifier.weight(1f).testTag(OPEN_DESKTOP_TAG), shape = shape, content = label)
-                else Button(onClick = onDesktop, Modifier.weight(1f).testTag(OPEN_DESKTOP_TAG), shape = shape, content = label)
+                if (terminalFirst) FilledTonalButton(onClick = onDesktop, Modifier.weight(1f).then(if (c.name == state.container) Modifier.testTag(OPEN_DESKTOP_TAG) else Modifier), shape = shape, content = label)
+                else Button(onClick = onDesktop, Modifier.weight(1f).then(if (c.name == state.container) Modifier.testTag(OPEN_DESKTOP_TAG) else Modifier), shape = shape, content = label)
             }
             val terminalLabel: @Composable RowScope.() -> Unit = {
                 Icon(SelkieIcons.Terminal, contentDescription = null, Modifier.size(20.dp))

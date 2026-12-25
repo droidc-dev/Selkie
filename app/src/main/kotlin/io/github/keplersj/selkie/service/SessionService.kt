@@ -210,7 +210,9 @@ class SessionService : Service() {
             packageManager.hasSystemFeature("android.software.xr.api.spatial")
         }.takeIf { it.start() }
         refreshRootSession()
-        _state.update { it.copy(news = ImageNews.decode(prefs.getString(ImageNews.KEY, null)),
+        _state.update { it.copy(desktopNames = prefs.all.entries.mapNotNull { (k, v) ->
+                if (k.startsWith(KEY_DESKTOP_OF) && v is String) k.removePrefix(KEY_DESKTOP_OF) to v else null }.toMap(),
+            news = ImageNews.decode(prefs.getString(ImageNews.KEY, null)),
             history = History.decode(prefs.getString(History.KEY, null))) }
         noticeRestart()
         io.github.keplersj.selkie.transfer.SettingsMemo.restore(memoPrefs, prefs)
@@ -345,6 +347,7 @@ class SessionService : Service() {
                 if (_state.value.container != container) return@launch
                 _state.update { it.copy(graphical = parsed?.session, graphicalSessions = parsed?.sessions.orEmpty(),
                     sessionPick = SessionChoice.read(prefs, container, formFactor())) }
+                if (parsed != null) rememberDesktop(container, parsed.session?.takeIf { it.configured }?.let { it.name ?: "Desktop" })
                 val apps = withContext(Dispatchers.IO) { c.apps() }
                 if (_state.value.container != container) return@launch
                 val parsedApps = (apps as? DroidcOutcome.Success)?.let { runCatching { it.apps() } }
@@ -365,6 +368,12 @@ class SessionService : Service() {
                 _state.update { it.copy(graphical = null, graphicalSessions = emptyList(), apps = null, appsError = null) }
             }
         }
+    }
+
+    /** So a container's card can offer its desktop without the container being opened first. */
+    private fun rememberDesktop(container: String, desktop: String?) {
+        prefs.edit().apply { if (desktop == null) remove(KEY_DESKTOP_OF + container) else putString(KEY_DESKTOP_OF + container, desktop) }.apply()
+        _state.update { it.copy(desktopNames = if (desktop == null) it.desktopNames - container else it.desktopNames + (container to desktop)) }
     }
 
     // ---------------- containers ----------------
@@ -427,6 +436,7 @@ class SessionService : Service() {
                 io.github.keplersj.selkie.files.ContainerDocuments.setShown(this@SessionService, name, true)
                 setRootModeEnabled(this@SessionService, name, false)
                 SessionChoice.forget(prefs, name)
+                rememberDesktop(name, null)
                 ShapeChange.forget(prefs, name)
                 SharedStorage.forget(prefs, name)
                 AppShortcuts.removeContainer(this@SessionService, name)
@@ -3200,6 +3210,7 @@ class SessionService : Service() {
         private const val NOTIF_ID = NotificationIds.SESSION
         internal const val PREFS = "selkie"
         internal const val KEY_CONTAINER = "container"
+        private const val KEY_DESKTOP_OF = "desktop_of."
         /** What ran, as [encodeRunRecords] writes it; left behind when Android ends the process. */
         internal const val KEY_RUNNING = "running"
         /** When the camera was last on for a container, followed by its name. */

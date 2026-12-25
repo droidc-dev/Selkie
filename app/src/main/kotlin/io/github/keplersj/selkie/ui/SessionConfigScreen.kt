@@ -1,8 +1,6 @@
 package io.github.keplersj.selkie.ui
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -73,7 +71,7 @@ fun SessionConfigScreen(
     var saving by remember { mutableStateOf(false) }
     val mono = TextStyle(fontFamily = FontFamily.Monospace)
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+    Column(Modifier.fillMaxSize().pageScroll().padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Desktop session", style = MaterialTheme.typography.headlineSmall)
         Text(when (current?.source) {
