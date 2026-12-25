@@ -283,7 +283,7 @@ fn run(
         1,
         (),
     );
-    dh.create_global::<State, zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1, ()>(3, ());
+    dh.create_global::<State, zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1, ()>(4, ());
     dh.create_global::<State, zwp_pointer_constraints_v1::ZwpPointerConstraintsV1, ()>(1, ());
     dh.create_global::<State, zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1, ()>(
         1,
@@ -1878,16 +1878,21 @@ fn send_output(o: &wl_output::WlOutput, width: u32, height: u32, scale: i32, phy
     }
 }
 
-/// The keymap as a sealed memfd (with the trailing NUL the protocol expects).
-fn keymap_fd(keymap: &str) -> Option<(OwnedFd, u32)> {
-    let fd = rustix::fs::memfd_create("selkie-keymap", rustix::fs::MemfdFlags::CLOEXEC).ok()?;
-    let mut data = keymap.as_bytes().to_vec();
-    data.push(0);
+/// A memfd holding `data`, for a client to map.
+fn memfd(name: &str, data: &[u8]) -> Option<OwnedFd> {
+    let fd = rustix::fs::memfd_create(name, rustix::fs::MemfdFlags::CLOEXEC).ok()?;
     let mut off = 0;
     while off < data.len() {
         off += rustix::io::write(&fd, &data[off..]).ok()?;
     }
-    Some((fd, data.len() as u32))
+    Some(fd)
+}
+
+/// The keymap as a memfd (with the trailing NUL the protocol expects).
+fn keymap_fd(keymap: &str) -> Option<(OwnedFd, u32)> {
+    let mut data = keymap.as_bytes().to_vec();
+    data.push(0);
+    Some((memfd("selkie-keymap", &data)?, data.len() as u32))
 }
 
 // ---- globals ----

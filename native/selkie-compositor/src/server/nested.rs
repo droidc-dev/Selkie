@@ -1,7 +1,7 @@
 //! What a nested session compositor asks of its host beyond the core protocol: gamescope and KWin
 //! refuse to start without `wp_presentation`, `wp_single_pixel_buffer_manager_v1`,
-//! `zwp_pointer_constraints_v1` and `zwp_relative_pointer_manager_v1`, and gamescope hands over its
-//! frames as `zwp_linux_dmabuf_v1` buffers only.
+//! `zwp_pointer_constraints_v1` and `zwp_relative_pointer_manager_v1`, and both hand over their
+//! frames as `zwp_linux_dmabuf_v1` buffers only (KWin 6.8 wants version 4, with feedback).
 //!
 //! dma-bufs are read through `mmap`, like `wl_shm` pools: that works for any buffer whose memory
 //! the exporter lets be mapped (Android hardware buffers, udmabuf, memfds in tests), and costs one
@@ -9,10 +9,10 @@
 
 use super::{BufferInfo, State};
 use std::collections::HashMap;
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsFd, OwnedFd};
 use std::sync::Arc;
 use wayland_protocols::wp::linux_dmabuf::zv1::server::{
-    zwp_linux_buffer_params_v1, zwp_linux_dmabuf_v1,
+    zwp_linux_buffer_params_v1, zwp_linux_dmabuf_feedback_v1, zwp_linux_dmabuf_v1,
 };
 use wayland_protocols::wp::pointer_constraints::zv1::server::{
     zwp_confined_pointer_v1, zwp_locked_pointer_v1, zwp_pointer_constraints_v1,
@@ -45,6 +45,10 @@ const FORMATS: [u32; 4] = [
     DRM_FORMAT_ABGR8888,
     DRM_FORMAT_XBGR8888,
 ];
+
+/// Linear, and the implicit modifier for drivers without modifier support: such a buffer is read
+/// as linear.
+const MODIFIERS: [u64; 2] = [DRM_FORMAT_MOD_INVALID, DRM_FORMAT_MOD_LINEAR];
 
 /// What `wp_presentation_feedback.presented` reports as the time to the next refresh: 60 Hz, as
 /// `wl_output.mode` says.
@@ -319,11 +323,13 @@ impl GlobalDispatch<zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1, ()> for State {
         di: &mut DataInit<'_, Self>,
     ) {
         let d = di.init(r, ());
+        if d.version() >= 4 {
+            // Such a client asks for a feedback object instead.
+            return;
+        }
         for f in FORMATS {
             if d.version() >= 3 {
-                // The implicit modifier too, for drivers without modifier support: such a buffer
-                // is read as linear.
-                for m in [DRM_FORMAT_MOD_INVALID, DRM_FORMAT_MOD_LINEAR] {
+                for m in MODIFIERS {
                     d.modifier(f, (m >> 32) as u32, m as u32);
                 }
             } else {
@@ -343,10 +349,65 @@ impl Dispatch<zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1, ()> for State {
         _: &DisplayHandle,
         di: &mut DataInit<'_, Self>,
     ) {
-        if let zwp_linux_dmabuf_v1::Request::CreateParams { params_id } = req {
-            let p = di.init(params_id, ());
-            st.nested.params.insert(p.id(), Params::default());
+        match req {
+            zwp_linux_dmabuf_v1::Request::CreateParams { params_id } => {
+                let p = di.init(params_id, ());
+                st.nested.params.insert(p.id(), Params::default());
+            }
+            // Every surface is read the same way.
+            zwp_linux_dmabuf_v1::Request::GetDefaultFeedback { id }
+            | zwp_linux_dmabuf_v1::Request::GetSurfaceFeedback { id, .. } => {
+                send_feedback(&di.init(id, ()));
+            }
+            _ => {}
         }
+    }
+}
+
+/// The formats as `zwp_linux_dmabuf_feedback_v1.format_table` lays them out.
+fn format_table() -> Vec<u8> {
+    let mut table = Vec::new();
+    for f in FORMATS {
+        for m in MODIFIERS {
+            table.extend(f.to_ne_bytes());
+            table.extend([0; 4]);
+            table.extend(m.to_ne_bytes());
+        }
+    }
+    table
+}
+
+/// Says which buffers can be read, from which device: none (`dev_t` 0), as they are read by the
+/// CPU. KWin takes that for its software renderer, whose `/dev/udmabuf` droidc's bufshim replaces
+/// with a plain file; Mesa takes it for "not known".
+fn send_feedback(f: &zwp_linux_dmabuf_feedback_v1::ZwpLinuxDmabufFeedbackV1) {
+    let table = format_table();
+    // A `dev_t` is 64 bits wide on every platform the guests have.
+    let no_device = 0u64.to_ne_bytes().to_vec();
+    let Some(fd) = super::memfd("selkie-dmabuf-formats", &table) else {
+        f.done();
+        return;
+    };
+    f.format_table(fd.as_fd(), table.len() as u32);
+    f.main_device(no_device.clone());
+    f.tranche_target_device(no_device);
+    f.tranche_flags(zwp_linux_dmabuf_feedback_v1::TrancheFlags::empty());
+    let entries = (table.len() / 16) as u16;
+    f.tranche_formats((0..entries).flat_map(u16::to_ne_bytes).collect());
+    f.tranche_done();
+    f.done();
+}
+
+impl Dispatch<zwp_linux_dmabuf_feedback_v1::ZwpLinuxDmabufFeedbackV1, ()> for State {
+    fn request(
+        _: &mut Self,
+        _: &Client,
+        _: &zwp_linux_dmabuf_feedback_v1::ZwpLinuxDmabufFeedbackV1,
+        _: zwp_linux_dmabuf_feedback_v1::Request,
+        _: &(),
+        _: &DisplayHandle,
+        _: &mut DataInit<'_, Self>,
+    ) {
     }
 }
 

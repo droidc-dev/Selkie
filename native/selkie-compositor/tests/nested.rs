@@ -13,7 +13,7 @@ use wayland_client::protocol::{
 };
 use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle};
 use wayland_protocols::wp::linux_dmabuf::zv1::client::{
-    zwp_linux_buffer_params_v1, zwp_linux_dmabuf_v1,
+    zwp_linux_buffer_params_v1, zwp_linux_dmabuf_feedback_v1, zwp_linux_dmabuf_v1,
 };
 use wayland_protocols::wp::pointer_constraints::zv1::client::{
     zwp_locked_pointer_v1, zwp_pointer_constraints_v1,
@@ -38,6 +38,8 @@ struct Client {
     presentation: Option<wp_presentation::WpPresentation>,
     pixels: Option<wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1>,
     dmabuf: Option<zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1>,
+    dmabuf_name: u32,
+    feedback: Feedback,
     constraints: Option<zwp_pointer_constraints_v1::ZwpPointerConstraintsV1>,
     relative: Option<zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1>,
     acked: u32,
@@ -84,7 +86,10 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Client {
                 "wp_viewporter" => c.viewporter = Some(r.bind(name, 1, qh, ())),
                 "wp_presentation" => c.presentation = Some(r.bind(name, 1, qh, ())),
                 "wp_single_pixel_buffer_manager_v1" => c.pixels = Some(r.bind(name, 1, qh, ())),
-                "zwp_linux_dmabuf_v1" => c.dmabuf = Some(r.bind(name, 3, qh, ())),
+                "zwp_linux_dmabuf_v1" => {
+                    c.dmabuf = Some(r.bind(name, 3, qh, ()));
+                    c.dmabuf_name = name;
+                }
                 "zwp_pointer_constraints_v1" => c.constraints = Some(r.bind(name, 1, qh, ())),
                 "zwp_relative_pointer_manager_v1" => c.relative = Some(r.bind(name, 1, qh, ())),
                 _ => {}
@@ -182,6 +187,58 @@ impl Dispatch<zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1, ()> for Client {
                 format,
                 u64::from(modifier_hi) << 32 | u64::from(modifier_lo),
             ));
+        }
+    }
+}
+
+/// What a `zwp_linux_dmabuf_feedback_v1` said.
+#[derive(Default)]
+struct Feedback {
+    table: Vec<(u32, u64)>,
+    main_device: Vec<u8>,
+    target_device: Vec<u8>,
+    formats: Vec<u16>,
+    tranches: u32,
+    done: u32,
+}
+
+impl Dispatch<zwp_linux_dmabuf_feedback_v1::ZwpLinuxDmabufFeedbackV1, ()> for Client {
+    fn event(
+        c: &mut Self,
+        _: &zwp_linux_dmabuf_feedback_v1::ZwpLinuxDmabufFeedbackV1,
+        e: zwp_linux_dmabuf_feedback_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        use zwp_linux_dmabuf_feedback_v1::Event as E;
+        let f = &mut c.feedback;
+        match e {
+            E::FormatTable { fd, size } => {
+                let mut bytes = vec![0; size as usize];
+                std::os::unix::fs::FileExt::read_exact_at(&std::fs::File::from(fd), &mut bytes, 0)
+                    .unwrap();
+                f.table = bytes
+                    .chunks_exact(16)
+                    .map(|e| {
+                        (
+                            u32::from_ne_bytes(e[..4].try_into().unwrap()),
+                            u64::from_ne_bytes(e[8..].try_into().unwrap()),
+                        )
+                    })
+                    .collect();
+            }
+            E::MainDevice { device } => f.main_device = device,
+            E::TrancheTargetDevice { device } => f.target_device = device,
+            E::TrancheFormats { indices } => {
+                f.formats = indices
+                    .chunks_exact(2)
+                    .map(|i| u16::from_ne_bytes(i.try_into().unwrap()))
+                    .collect()
+            }
+            E::TrancheDone => f.tranches += 1,
+            E::Done => f.done += 1,
+            _ => {}
         }
     }
 }
@@ -317,6 +374,7 @@ struct Session {
     q: EventQueue<Client>,
     qh: QueueHandle<Client>,
     c: Client,
+    registry: wl_registry::WlRegistry,
     _dir: tempfile::TempDir,
 }
 
@@ -328,7 +386,7 @@ fn connect(width: u32, height: u32) -> Session {
     let conn = Connection::from_socket(UnixStream::connect(&socket).unwrap()).unwrap();
     let mut q = conn.new_event_queue();
     let qh = q.handle();
-    conn.display().get_registry(&qh, ());
+    let registry = conn.display().get_registry(&qh, ());
     let mut c = Client::default();
     q.roundtrip(&mut c).unwrap();
     q.roundtrip(&mut c).unwrap();
@@ -338,6 +396,7 @@ fn connect(width: u32, height: u32) -> Session {
         q,
         qh,
         c,
+        registry,
         _dir: dir,
     }
 }
@@ -445,6 +504,46 @@ fn a_nested_compositor_finds_the_globals_it_requires() {
             assert!(c.modifiers.contains(&(format, modifier)));
         }
     }
+    s.h.stop();
+}
+
+#[test]
+fn dmabuf_feedback_offers_the_same_formats_and_no_device() {
+    let mut s = connect(64, 48);
+    s.c.modifiers.clear();
+    let name = s.c.dmabuf_name;
+    let dmabuf: zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1 = s.registry.bind(name, 4, &s.qh, ());
+    dmabuf.get_default_feedback(&s.qh, ());
+    until(&mut s.q, &mut s.c, "the default feedback", |c| {
+        c.feedback.done == 1
+    });
+    let f = std::mem::take(&mut s.c.feedback);
+    assert_eq!(f.table.len(), 8);
+    for format in [
+        server::DRM_FORMAT_ARGB8888,
+        server::DRM_FORMAT_XRGB8888,
+        server::DRM_FORMAT_ABGR8888,
+        server::DRM_FORMAT_XBGR8888,
+    ] {
+        assert!(f.table.contains(&(format, server::DRM_FORMAT_MOD_LINEAR)));
+        assert!(f.table.contains(&(format, server::DRM_FORMAT_MOD_INVALID)));
+    }
+    assert_eq!(f.formats, (0..8).collect::<Vec<u16>>());
+    assert_eq!(f.tranches, 1);
+    // KWin looks this up among its render devices; its software one has a `dev_t` of 0 there.
+    assert_eq!(f.main_device, [0; 8]);
+    assert_eq!(f.target_device, [0; 8]);
+    assert!(
+        s.c.modifiers.is_empty(),
+        "no modifier events from version 4"
+    );
+
+    let surface = s.c.compositor.clone().unwrap().create_surface(&s.qh, ());
+    dmabuf.get_surface_feedback(&surface, &s.qh, ());
+    until(&mut s.q, &mut s.c, "a surface's feedback", |c| {
+        c.feedback.done == 1
+    });
+    assert_eq!(s.c.feedback.table, f.table);
     s.h.stop();
 }
 
