@@ -65,4 +65,13 @@ class PulledTest {
         assertTrue(downloadedText(Pulled.parse(note())!!).endsWith(" downloaded · Signed by pinniped-os"))
         assertTrue(downloadedText(Pulled("a/b", digest, 0, null)).startsWith("Signature checked"))
     }
+
+    @Test fun theSignatureListIsResetBeforeAnythingThatChecksOne() {
+        for (args in listOf(DroidcArgs.pull("r"), DroidcArgs.switch("r", insecure = false), listOf("upgrade"))) {
+            assertTrue(args.toString(), DroidcArgs.verifies(args))
+        }
+        for (args in listOf(listOf("status"), DroidcArgs.gcPulled, listOf("rollback"), emptyList())) {
+            assertFalse(args.toString(), DroidcArgs.verifies(args))
+        }
+    }
 }

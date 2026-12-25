@@ -28,6 +28,9 @@ data class ImageNews(val published: Published, val checkedAt: Long) {
                 f[4].toLongOrNull() ?: return@mapNotNull null)
         }.toMap()
 
+        /** [news] without the answer for [ref], once that image was updated. */
+        fun without(news: Map<String, ImageNews>, ref: String?): Map<String, ImageNews> = news - setOfNotNull(ref)
+
         /** Containers, their image and version, for a check made while Selkie isn't running. */
         fun encodeInstalled(l: List<Triple<String, String, String>>): String = l.joinToString("\n") { "${it.first}\t${it.second}\t${it.third}" }
         fun decodeInstalled(s: String?): List<Triple<String, String, String>> =

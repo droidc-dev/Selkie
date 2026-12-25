@@ -24,6 +24,13 @@ class RingBuffer(private val capacity: Int = 60) {
 
 /** Builds droidc argv. Separate from the process plumbing so it is trivially unit-testable. */
 object DroidcArgs {
+    /**
+     * Whether [args] checks an image's signature. Before these the client removes `policy.json`, and droidc
+     * writes its built-in list again: Selkie has no way to add a publisher, and outside root mode a
+     * container can reach the file, so a list changed from inside one must not be the one used.
+     */
+    fun verifies(args: List<String>): Boolean = args.firstOrNull() in setOf("pull", "switch", "upgrade")
+
     /** Download and check an image without changing any container. */
     fun pull(ref: String): List<String> = listOf("pull", ref)
     /** `gc` that also forgets the images [pull] downloaded. */
@@ -109,6 +116,7 @@ class DroidcClient internal constructor(
         // Created by the app, so the root droidc hands what it makes back to the app uid.
         env.droidcRoot.mkdirs()
         env.cacheDir.mkdirs()
+        if (DroidcArgs.verifies(args)) File(env.droidcRoot, "policy.json").delete()
         tail.snapshot() // keep previous run until new lines arrive
         val su = env.su
         if (asRoot && su == null) {

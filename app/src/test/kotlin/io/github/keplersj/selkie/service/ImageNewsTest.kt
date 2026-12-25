@@ -27,6 +27,12 @@ class ImageNewsTest {
         assertEquals(emptyMap<String, ImageNews>(), ImageNews.decode("ghcr.io/a/b:c\tx\ty"))
     }
 
+    @Test fun an_update_forgets_the_answer_it_was_made_on() {
+        val m = mapOf("a" to news, "b" to news)
+        assertEquals(setOf("b"), ImageNews.without(m, "a").keys)
+        assertEquals(m, ImageNews.without(m, null))
+    }
+
     @Test fun each_new_version_is_told_once() {
         val here = listOf(Triple("default", "a", "cd".repeat(8)), Triple("dev", "a", "ab".repeat(8)), Triple("lab", "b", "cd".repeat(8)))
         assertEquals(listOf("default"), ImageNews.fresh(here, mapOf("a" to news)))

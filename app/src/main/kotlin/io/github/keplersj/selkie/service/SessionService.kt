@@ -494,6 +494,16 @@ class SessionService : Service() {
         }
     }
 
+    /**
+     * Drops what a registry said about [ref] before an update of it: the update may have brought a version
+     * published since, which the old answer would show as one more update to make.
+     */
+    private fun forgetNews(ref: String?) {
+        val news = ImageNews.without(_state.value.news, ref)
+        prefs.edit().putString(ImageNews.KEY, ImageNews.encode(news)).apply()
+        _state.update { it.copy(news = news) }
+    }
+
     fun backgroundUpdateChecks(): Boolean = UpdateCheckJob.enabled(prefs)
 
     fun setBackgroundUpdateChecks(on: Boolean) {
@@ -692,6 +702,8 @@ class SessionService : Service() {
                 if (r?.ok == true) {
                     onSuccess()
                     if (creating) fillNew(container)
+                    // What was just installed is the newest there is, whatever an earlier check found.
+                    if (kind == OpKind.UPGRADE) forgetNews(ref)
                 }
                 _state.update {
                     it.copy(operation = if (r?.ok == true) Operation.Done(kind, "${kind.label} finished", container, creating)
