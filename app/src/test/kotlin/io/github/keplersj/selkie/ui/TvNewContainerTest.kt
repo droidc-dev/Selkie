@@ -13,8 +13,8 @@ import org.junit.Test
 class TvNewContainerTest {
     @Test fun theRowsHoldWhatATvCanUse() {
         val (tuned, other) = tvTunedRows()
-        assertEquals(listOf("Elephant", "Leopard", "Monk", "Harbor"), tuned.map { it.name })
-        assertEquals("Hooded, Ribbon, Harp, Ringed, Baikal and Weddell are for other devices", tvMoreLine(other.map { it.name }))
+        assertEquals(listOf("Elephant", "Leopard", "Monk", "Harbor", "Ringed", "Weddell"), tuned.map { it.name })
+        assertEquals("Hooded, Harp, Ribbon and Baikal are for other devices", tvMoreLine(other.map { it.name }))
         assertEquals(setOf("Pocketblue", "TunaOS"),
             tvFamilies(ImageCatalog.featuredFor(DeviceClass.Tv, Arch.AARCH64)).keys)
     }

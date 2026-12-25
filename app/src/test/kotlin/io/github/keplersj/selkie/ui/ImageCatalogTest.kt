@@ -18,11 +18,11 @@ class ImageCatalogTest {
 
     @Test fun tabletAndXrOrder() {
         assertEquals(
-            listOf("Harbor", "Ringed", "Ribbon", "Weddell", "Monk", "Hooded", "Harp", "Elephant", "Leopard", "Baikal"),
+            listOf("Harbor", "Harp", "Ringed", "Ribbon", "Weddell", "Monk", "Hooded", "Elephant", "Leopard", "Baikal"),
             names(DeviceClass.Tablet),
         )
         assertEquals(
-            listOf("Harbor", "Monk", "Hooded", "Ribbon", "Harp", "Ringed", "Elephant", "Leopard", "Baikal", "Weddell"),
+            listOf("Harbor", "Monk", "Hooded", "Harp", "Ringed", "Ribbon", "Elephant", "Weddell", "Leopard", "Baikal"),
             names(DeviceClass.Xr),
         )
         assertEquals(
@@ -34,7 +34,7 @@ class ImageCatalogTest {
     @Test fun theFittingSignedImageIsPreselected() {
         assertEquals(ImageSelection.Tuned("Hooded"), ImageCatalog.defaultSelection(DeviceClass.Phone))
         assertEquals(ImageSelection.Tuned("Harbor"), ImageCatalog.defaultSelection(DeviceClass.Tablet))
-        assertEquals(ImageSelection.Tuned("Monk"), ImageCatalog.defaultSelection(DeviceClass.Tv))
+        assertEquals(ImageSelection.Tuned("Elephant"), ImageCatalog.defaultSelection(DeviceClass.Tv))
     }
 
     @Test fun withNoSignedTunedImageTheSignedBluefinIsPreselected() {
@@ -53,18 +53,22 @@ class ImageCatalogTest {
             "Harbor" to "ghcr.io/pinniped-os/harbor:fedora-droidc",
             "Monk" to "ghcr.io/pinniped-os/monk:fedora-droidc",
             "Hooded" to "ghcr.io/pinniped-os/hooded:fedora-droidc",
+            "Harp" to "ghcr.io/pinniped-os/harp:fedora-droidc",
             "Ribbon" to "ghcr.io/pinniped-os/ribbon:fedora-droidc",
+            "Ringed" to "ghcr.io/pinniped-os/ringed:fedora-droidc",
+            "Elephant" to "ghcr.io/pinniped-os/elephant:fedora-droidc",
+            "Weddell" to "ghcr.io/pinniped-os/weddell:debian-droidc",
         ), refs)
         assertTrue(ImageCatalog.tuned.filter { it.ref != null }.all { it.ready })
     }
 
     @Test fun anImageWhoseSessionDoesNotStartIsNotPreselected() {
         val broken = ImageCatalog.tuned.map { if (it.name == "Hooded") it.copy(starts = false) else it }
-        assertEquals(ImageSelection.Tuned("Ribbon"), ImageCatalog.defaultSelection(DeviceClass.Phone, broken))
+        assertEquals(ImageSelection.Tuned("Harp"), ImageCatalog.defaultSelection(DeviceClass.Phone, broken))
     }
 
     @Test fun anUnpublishedVariantResolvesToNothing() {
-        assertNull(ImageCatalog.resolve(ImageSelection.Tuned("Ringed"), ""))
+        assertNull(ImageCatalog.resolve(ImageSelection.Tuned("Leopard"), ""))
         assertEquals("ghcr.io/pinniped-os/hooded:fedora-droidc",
             ImageCatalog.resolve(ImageSelection.Tuned("Hooded"), "")?.ref)
     }
@@ -72,7 +76,7 @@ class ImageCatalogTest {
     @Test fun selectionForCurrentImage() {
         assertEquals(ImageSelection.Known("centos"), ImageCatalog.selectionFor(Images.CENTOS, DeviceClass.Phone))
         assertEquals(ImageSelection.Custom, ImageCatalog.selectionFor("ghcr.io/example/x:1", DeviceClass.Phone))
-        for (name in listOf("Harbor", "Monk", "Hooded", "Ribbon")) {
+        for (name in listOf("Harbor", "Monk", "Hooded", "Harp", "Ribbon", "Ringed", "Elephant")) {
             val image = name.lowercase()
             for (tag in listOf("fedora-droidc", "45-droidc")) {
                 val ref = "ghcr.io/pinniped-os/$image:$tag"
@@ -83,7 +87,7 @@ class ImageCatalogTest {
                 assertEquals(name, imageTitle(ref, ImageCatalog.tuned))
             }
         }
-        for (ref in listOf("ghcr.io/pinniped-os/ringed:45-droidc", "ghcr.io/pinniped-os/monk:46-droidc",
+        for (ref in listOf("ghcr.io/pinniped-os/leopard:45-droidc", "ghcr.io/pinniped-os/weddell:45-droidc", "ghcr.io/pinniped-os/monk:46-droidc",
             "ghcr.io/example/monk:45-droidc", "ghcr.io/pinniped-os/monk:45")) {
             assertEquals(ImageSelection.Custom, ImageCatalog.selectionFor(ref, DeviceClass.Phone))
         }
@@ -96,7 +100,7 @@ class ImageCatalogTest {
         assertEquals("fedora", monk.plainTag)
         val ref = "ghcr.io/pinniped-os/monk:fedora"
         assertEquals(ImageCatalog.Resolved("Monk", ref, true), ImageCatalog.resolve(ImageSelection.Tuned("Monk", ref), ""))
-        assertNull(ImageCatalog.tuned.first { it.name == "Ringed" }.plainTag)
+        assertNull(ImageCatalog.tuned.first { it.name == "Leopard" }.plainTag)
         assertNull(monk.copy(signed = false).plainTag)
         assertNull(monk.copy(ref = "ghcr.io/example/monk:fedora-droidc").plainTag)
         assertTrue(monk.tagNote("fedora").startsWith("The plain image."))
@@ -153,7 +157,7 @@ class ImageCatalogTest {
 
     @Test fun publishedPinnipedOsImagesAreSigned() {
         assertEquals(ImageCatalog.tuned.filter { it.ref != null }, ImageCatalog.tuned.filter { it.signed })
-        for (name in listOf("Harbor", "Monk", "Hooded", "Ribbon")) {
+        for (name in listOf("Harbor", "Monk", "Hooded", "Harp", "Ribbon", "Ringed", "Elephant")) {
             assertTrue(ImageCatalog.resolve(ImageSelection.Tuned(name), "")!!.signed)
         }
     }

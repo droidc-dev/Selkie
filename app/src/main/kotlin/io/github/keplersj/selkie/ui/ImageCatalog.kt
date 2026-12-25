@@ -13,8 +13,11 @@ object PinnipedOs {
     const val BASE = "fedora"
     const val PLATFORM = "droidc"
 
+    /** The base of Weddell alone, since only Debian packages Lomiri. */
+    const val DEBIAN = "debian"
+
     /** The floating droidc overlay of [image], such as `ghcr.io/pinniped-os/monk:fedora-droidc`. */
-    fun droidcRef(image: String): String = "$REGISTRY/$image:$BASE-$PLATFORM"
+    fun droidcRef(image: String, base: String = BASE): String = "$REGISTRY/$image:$base-$PLATFORM"
 }
 
 /**
@@ -131,7 +134,7 @@ sealed interface ImageSelection {
 }
 
 object ImageCatalog {
-    // Harbor, Monk, Hooded and Ribbon are Pinniped OS's droidc overlays, all published and signed with its cosign
+    // All but Leopard and Baikal are Pinniped OS's droidc overlays, all published and signed with its cosign
     // key, which the droidc pinned in droidc.digest trusts by default (droidc-dev/droidc#148). Hooded's Phosh needs
     // droidc 0.22.1 (droidc-dev/droidc#349) and proot's patch 0021 (#359) to stay up. The rest have no Pinniped OS
     // image yet, so their refs stay null. Each is described as Pinniped OS plans it: Weddell is its Lomiri image
@@ -144,15 +147,19 @@ object ImageCatalog {
             ref = PinnipedOs.droidcRef("monk"), signed = true, anyDevice = true, terminalOnly = true),
         TunedVariant("Hooded", "Pinniped OS with Phosh", "Phone", setOf(DeviceClass.Phone, DeviceClass.Foldable),
             ref = PinnipedOs.droidcRef("hooded"), signed = true),
-        TunedVariant("Harp", "Plasma Mobile", "Phone", setOf(DeviceClass.Phone, DeviceClass.Foldable), ref = null),
-        TunedVariant("Ringed", "KDE Plasma desktop", "Tablet, desktop window", setOf(DeviceClass.Tablet, DeviceClass.Desktop), ref = null),
+        TunedVariant("Harp", "Pinniped OS with Plasma Mobile", "Phone, tablet", setOf(DeviceClass.Phone, DeviceClass.Foldable, DeviceClass.Tablet),
+            ref = PinnipedOs.droidcRef("harp"), signed = true),
+        TunedVariant("Ringed", "Pinniped OS with KDE Plasma", "Tablet, desktop window", setOf(DeviceClass.Tablet, DeviceClass.Desktop),
+            ref = PinnipedOs.droidcRef("ringed"), signed = true),
         TunedVariant("Ribbon", "Pinniped OS with GNOME Mobile", "Phone, tablet", setOf(DeviceClass.Phone, DeviceClass.Foldable, DeviceClass.Tablet),
             ref = PinnipedOs.droidcRef("ribbon"), signed = true),
-        TunedVariant("Elephant", "Plasma Bigscreen", "TV", setOf(DeviceClass.Tv), ref = null),
+        TunedVariant("Elephant", "Pinniped OS with Plasma Bigscreen", "TV", setOf(DeviceClass.Tv),
+            ref = PinnipedOs.droidcRef("elephant"), signed = true),
         TunedVariant("Leopard", "Steam game mode", "TV, handheld", setOf(DeviceClass.Tv), ref = null),
         TunedVariant("Baikal", "A watch-sized system", "Watch", setOf(DeviceClass.Watch), ref = null),
-        TunedVariant("Weddell", "Lomiri, from Ubuntu Touch", "Phone, tablet, desktop window",
-            setOf(DeviceClass.Phone, DeviceClass.Foldable, DeviceClass.Tablet, DeviceClass.Desktop), ref = null),
+        TunedVariant("Weddell", "Pinniped OS with Lomiri, from Ubuntu Touch", "Phone, tablet, desktop window",
+            setOf(DeviceClass.Phone, DeviceClass.Foldable, DeviceClass.Tablet, DeviceClass.Desktop),
+            ref = PinnipedOs.droidcRef("weddell", PinnipedOs.DEBIAN), signed = true),
     )
 
     val known: List<KnownImage> = listOf(
