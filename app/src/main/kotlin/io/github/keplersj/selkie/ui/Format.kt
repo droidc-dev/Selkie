@@ -13,6 +13,19 @@ fun freeBytes(): Long {
     return remember { runCatching { StatFs(ctx.filesDir.path).availableBytes }.getOrDefault(0L) }
 }
 
+/**
+ * Whether [need] bytes may not fit in [free]. False when either is unknown (zero or less), so a
+ * device whose free space couldn't be read gets no warning rather than a wrong one.
+ */
+internal fun mayNotFit(need: Long?, free: Long): Boolean = need != null && need > 0 && free in 1 until need
+
+/**
+ * What a new version of an image can take on disk: as much as the one in use, which stays so the
+ * person can go back. Without that figure, twice the download, since layers arrive compressed.
+ */
+internal fun updateNeeds(installedBytes: Long?, downloadBytes: Long?): Long? =
+    installedBytes?.takeIf { it > 0 } ?: downloadBytes?.takeIf { it > 0 }?.let { it * 2 }
+
 fun formatBytes(b: Long): String {
     if (b < 1024) return "$b B"
     val units = arrayOf("KB", "MB", "GB", "TB")
