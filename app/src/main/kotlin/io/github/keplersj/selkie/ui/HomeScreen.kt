@@ -892,7 +892,7 @@ private fun Updates(state: ServiceState, a: DetailActions) {
             GroupItem("Check every day",
                 supporting = "For every container, on Wi-Fi. Selkie tells you, and never updates by itself.",
                 leading = { Icon(SelkieIcons.Bell, contentDescription = null) },
-                trailing = { Switch(checked = a.backgroundChecks, onCheckedChange = a.onBackgroundChecks) })
+                checked = a.backgroundChecks, onCheckedChange = a.onBackgroundChecks)
             // Works without a check too: a registry that couldn't be asked, or an engine that knows better.
             if (news?.differsFrom(cur.manifestDigest) != true) GroupItem("Update anyway",
                 supporting = "Asks the registry again and installs what it has. Your files are kept, and you can go back.",
@@ -1007,8 +1007,8 @@ private fun Settings(state: ServiceState, a: DetailActions) {
                 else (a.androidAppCount?.takeIf { a.androidApps }?.let { "$it Android apps get" } ?: "Each Android app gets") + " an entry in this container's desktop that opens it. Needs Selkie connected " +
                     "to Android; changes when the container next starts.",
             leading = { Icon(SelkieIcons.Apps, contentDescription = null) },
-            trailing = { androidx.compose.material3.Switch(checked = a.androidApps && (!state.rootMode || state.rootSession),
-                onCheckedChange = a.onAndroidApps, enabled = !state.rootMode || state.rootSession) })
+            checked = a.androidApps && (!state.rootMode || state.rootSession),
+            onCheckedChange = a.onAndroidApps, enabled = !state.rootMode || state.rootSession)
         GroupItem("Start with the phone",
             supporting = when {
                 state.rootMode && !state.rootSession -> "Not in root mode"
@@ -1017,8 +1017,8 @@ private fun Settings(state: ServiceState, a: DetailActions) {
                 else -> "After the phone starts and is unlocked, a terminal opens in the background so this container's services run"
             },
             leading = { Icon(SelkieIcons.Device, contentDescription = null) },
-            trailing = { androidx.compose.material3.Switch(checked = a.startAtBoot && (!state.rootMode || state.rootSession),
-                onCheckedChange = a.onStartAtBoot, enabled = !state.rootMode || state.rootSession) })
+            checked = a.startAtBoot && (!state.rootMode || state.rootSession),
+            onCheckedChange = a.onStartAtBoot, enabled = !state.rootMode || state.rootSession)
     }
     SectionTitle("Administrator (root)")
     Group {

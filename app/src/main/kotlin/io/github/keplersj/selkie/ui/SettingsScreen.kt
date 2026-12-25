@@ -183,11 +183,11 @@ fun SettingsContent(
                     supporting = "Experimental. The desktop is frozen while Selkie is off the screen, so Android has " +
                         "less reason to close it. Terminals keep running; music from a Linux app stops.",
                     leading = { Icon(SelkieIcons.Device, contentDescription = null) },
-                    trailing = { androidx.compose.material3.Switch(checked = pauseDesktop, onCheckedChange = onPauseDesktop) })
+                    checked = pauseDesktop, onCheckedChange = onPauseDesktop)
                 if (rootConfirm != null) GroupItem("Confirm root with your screen lock",
                     supporting = "Fingerprint, face or PIN before a container's command runs as root",
                     leading = { Icon(SelkieIcons.Root, contentDescription = null) },
-                    trailing = { androidx.compose.material3.Switch(checked = rootConfirm, onCheckedChange = onRootConfirm) })
+                    checked = rootConfirm, onCheckedChange = onRootConfirm)
             }
 
             SectionTitle("Android", Modifier.padding(top = 8.dp))

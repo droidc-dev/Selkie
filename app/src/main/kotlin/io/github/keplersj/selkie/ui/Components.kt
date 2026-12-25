@@ -3,6 +3,7 @@ package io.github.keplersj.selkie.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -153,12 +154,20 @@ fun GroupItem(
     muted: Boolean = false,
     onClick: (() -> Unit)? = null,
     onClickLabel: String? = null,
+    /** On or off, for a row that is a switch: the whole row toggles, and TalkBack reads its text as the switch's name. */
+    checked: Boolean? = null,
+    onCheckedChange: (Boolean) -> Unit = {},
+    enabled: Boolean = true,
 ) {
     val cs = MaterialTheme.colorScheme
     val bg = if (highlighted) cs.secondaryContainer else cs.surfaceContainer
     val fg = if (highlighted) cs.onSecondaryContainer else cs.onSurface
     val sub = if (highlighted) cs.onSecondaryContainer else cs.onSurfaceVariant
-    val clickable = if (onClick != null) Modifier.clickable(onClickLabel = onClickLabel, onClick = onClick) else Modifier
+    val clickable = when {
+        checked != null -> Modifier.toggleable(checked, enabled = enabled, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onCheckedChange)
+        onClick != null -> Modifier.clickable(onClickLabel = onClickLabel, onClick = onClick)
+        else -> Modifier
+    }
     Row(
         modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(bg).then(clickable)
             .defaultMinSize(minHeight = 64.dp).padding(horizontal = 16.dp, vertical = 12.dp),
@@ -171,6 +180,7 @@ fun GroupItem(
             if (supporting != null) Text(supporting, style = MaterialTheme.typography.bodyMedium, color = sub)
         }
         if (trailing != null) CompositionLocalProvider(LocalContentColor provides sub) { trailing() }
+        if (checked != null) androidx.compose.material3.Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
 

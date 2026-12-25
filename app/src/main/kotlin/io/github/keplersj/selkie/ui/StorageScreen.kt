@@ -13,7 +13,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -107,7 +106,7 @@ fun StorageContent(
                 GroupItem("Show drives in /run/media", supporting = "Internal storage and any SD card or USB drive, " +
                     "as Linux mounts a drive",
                     leading = { Icon(SelkieIcons.Storage, contentDescription = null) },
-                    trailing = { Switch(settings.volumes, { onChange(settings.copy(volumes = it)) }) })
+                    checked = settings.volumes, onCheckedChange = { onChange(settings.copy(volumes = it)) })
                 if (settings.volumes) for (b in layout.binds.filter { it.guest.startsWith("/run/media/") }) {
                     val v = volumes.firstOrNull { it.path == b.host }
                     GroupItem(v?.label?.ifBlank { null } ?: b.host, supporting = b.guest, muted = true)
@@ -122,10 +121,10 @@ fun StorageContent(
                     Column {
                         GroupItem(USER_DIR_NAMES[key] ?: key,
                             supporting = folder?.let { "Internal storage › $it" } ?: "Kept in the container",
-                            trailing = { Switch(folder != null, { on ->
+                            checked = folder != null, onCheckedChange = { on ->
                                 onChange(settings.copy(userDirs = if (on) settings.userDirs + (key to suggestedFolder(key))
                                     else settings.userDirs - key))
-                            }, enabled = settings.volumes) })
+                            }, enabled = settings.volumes)
                         if (folder != null && settings.volumes) FolderField(folder) { f ->
                             onChange(settings.copy(userDirs = settings.userDirs + (key to f)))
                         }
