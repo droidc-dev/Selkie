@@ -209,7 +209,7 @@ internal object SpecialAccessText {
 
 internal const val DND_ASK_TITLE = "Let Linux turn Do Not Disturb on and off?"
 internal const val DND_ASK_BODY = "A Linux program that writes off, priority, alarms or silent to " +
-    "/run/android/dnd/mode will set the phone's Do Not Disturb. A desktop's own Do Not Disturb switch doesn't do this yet."
+    "/run/android/dnd/mode will set the phone's Do Not Disturb. GNOME's own Do Not Disturb switch sets it too."
 
 @Composable
 fun SpecialAccessScreen(service: SessionService, connected: Boolean, onBack: () -> Unit) {
