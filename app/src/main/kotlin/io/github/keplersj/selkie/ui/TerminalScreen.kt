@@ -139,8 +139,13 @@ data class TerminalTab(val container: String, val title: String, val home: Boole
     val label: String get() = "$container · ${if (ended) "ended" else title}".take(32)
 }
 
-/** Which of the open terminals, by their [containers], the screen starts on for [home]: its first, or none. */
-internal fun firstTerminalOf(home: String, containers: List<String?>): Int? = containers.indexOf(home).takeIf { it >= 0 }
+/**
+ * Which of the open terminals, by their [containers], the screen starts on for [home]: its first whose
+ * shell still runs, or none. An ended tab takes no typing, so a Terminal button that landed on one
+ * would look broken; with only ended ones a new shell is opened.
+ */
+internal fun firstTerminalOf(home: String, containers: List<String?>, running: List<Boolean> = containers.map { true }): Int? =
+    containers.indices.firstOrNull { containers[it] == home && running.getOrElse(it) { true } }
 
 @Composable
 fun TerminalScreen(service: SessionService, onBack: () -> Unit, initialSession: String? = null,
@@ -155,7 +160,8 @@ fun TerminalScreen(service: SessionService, onBack: () -> Unit, initialSession: 
     // Activity opens a terminal by its id; everywhere else starts on the shown container's first, and opens
     // one below when it has none: another container's tab is not what its Terminal button was asked for.
     var current by remember { mutableStateOf<TerminalSession?>(initialSession?.let { service.terminalSession(it) }
-        ?: firstTerminalOf(service.state.value.container, sessions.map(service::containerOf))?.let(sessions::get)) }
+        ?: firstTerminalOf(service.state.value.container, sessions.map(service::containerOf),
+            sessions.map { it.isRunning })?.let(sessions::get)) }
     var ctrlOn by remember { mutableStateOf(false) }
     var altOn by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }

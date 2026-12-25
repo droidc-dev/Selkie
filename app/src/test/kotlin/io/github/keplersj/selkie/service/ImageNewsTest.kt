@@ -60,4 +60,13 @@ class ImageNewsTest {
         assertNull(History.of(Operation.Cancelled(OpKind.SWITCH), 5))
         assertEquals("Android closed default", History.of(Closed("default", 3, desktop = true), 5).title)
     }
+
+    @Test fun `an answer from before the version was installed is not an update`() {
+        val news = ImageNews(io.github.keplersj.selkie.engine.Published("sha256:" + "a".repeat(64), 1), checkedAt = 1_000_000)
+        val have = "sha256:" + "b".repeat(64)
+        org.junit.Assert.assertTrue(news.differsFrom(have))
+        org.junit.Assert.assertTrue(news.differsFrom(have, "1970-01-01T00:10:00Z"))   // installed before the check
+        org.junit.Assert.assertFalse(news.differsFrom(have, "1970-01-01T00:20:00Z"))  // installed after it
+        org.junit.Assert.assertTrue(news.differsFrom(have, "not a date"))
+    }
 }

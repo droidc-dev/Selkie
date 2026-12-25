@@ -5,8 +5,14 @@ import io.github.keplersj.selkie.engine.Published
 /** What a registry said last about the image an address names; see [io.github.keplersj.selkie.engine.ImageRegistry]. */
 data class ImageNews(val published: Published, val checkedAt: Long) {
     /** Whether a container whose version is [id] (a digest, or droidc's short form of one) has another one than this. */
-    fun differsFrom(id: String?): Boolean {
+    /**
+     * With [deployedAt] (RFC 3339), an answer from before that version was installed says nothing: the
+     * container may have been updated past it, from a terminal or by another check's Update.
+     */
+    fun differsFrom(id: String?, deployedAt: String? = null): Boolean {
         val have = id?.removePrefix("sha256:")?.takeIf { it.length >= 12 } ?: return false
+        val installed = deployedAt?.let { runCatching { java.time.OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull() }
+        if (installed != null && installed > checkedAt) return false
         return !published.manifest.removePrefix("sha256:").startsWith(have)
     }
 
