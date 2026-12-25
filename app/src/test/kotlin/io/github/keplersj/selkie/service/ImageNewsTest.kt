@@ -33,6 +33,12 @@ class ImageNewsTest {
         assertEquals(m, ImageNews.without(m, null))
     }
 
+    @Test fun the_terminal_screen_starts_on_the_shown_containers_tab() {
+        assertEquals(1, io.github.keplersj.selkie.ui.firstTerminalOf("harbor", listOf("monk", "harbor", "harbor")))
+        // None of its own: a new one is opened instead of showing another container's.
+        assertNull(io.github.keplersj.selkie.ui.firstTerminalOf("harbor", listOf("monk", null)))
+    }
+
     @Test fun each_new_version_is_told_once() {
         val here = listOf(Triple("default", "a", "cd".repeat(8)), Triple("dev", "a", "ab".repeat(8)), Triple("lab", "b", "cd".repeat(8)))
         assertEquals(listOf("default"), ImageNews.fresh(here, mapOf("a" to news)))

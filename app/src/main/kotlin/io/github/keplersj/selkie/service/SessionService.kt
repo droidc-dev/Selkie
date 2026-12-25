@@ -2239,6 +2239,7 @@ class SessionService : Service() {
         prefs.edit().putString(ImageNews.KEY_INSTALLED, ImageNews.encodeInstalled(
             listed.mapNotNull { c -> c.current?.let { d -> d.imageRef?.let { Triple(c.name, it, d.id) } } })).apply()
         UpdateCheckJob.schedule(this, prefs)
+        UpdateCheckJob.retell(this, prefs, _state.value.news)
         val installed = listed.mapNotNull { c -> c.current?.imageRef?.let {
             ContainerMemo.Entry(c.name, it, io.github.keplersj.selkie.transfer.ContainerChoices.read(prefs, c.name)) } }
         io.github.keplersj.selkie.transfer.SettingsMemo.save(prefs, memoPrefs)
