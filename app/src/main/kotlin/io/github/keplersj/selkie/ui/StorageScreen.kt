@@ -19,6 +19,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +60,10 @@ fun StorageContent(
     onAllow: () -> Unit,
     onChange: (StorageSettings) -> Unit,
     onBack: () -> Unit,
+    /** The containers whose unsigned image keeps shared storage out of every container; see `Trust`. */
+    lowering: List<String> = emptyList(),
+    /** Opens the container's home in Android's Files app; null where it isn't listed there. */
+    onOpenHome: (() -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val layout = SharedStorage.layout(settings, volumes, "selkie", granted = true)
@@ -68,6 +73,24 @@ fun StorageContent(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Android files", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
                 TextButton(onClick = onBack) { Text("Done") }
+            }
+            if (onOpenHome != null) {
+                SectionTitle("From Android into Linux")
+                Group {
+                    GroupItem("The container's home folder", supporting = "Listed in Android's Files app, where other apps can " +
+                        "open and save in it too",
+                        leading = { Icon(SelkieIcons.Open, contentDescription = null) },
+                        trailing = { TextButton(onClick = onOpenHome) { Text("Open in Files") } })
+                    GroupItem("Share and Open with", supporting = "Send a file to Selkie from any Android app. It goes in as a copy.",
+                        leading = { Icon(SelkieIcons.Download, contentDescription = null) })
+                }
+                SectionTitle("From Linux into Android", Modifier.padding(top = 8.dp))
+            }
+            if (lowering.isNotEmpty()) SelkieCard(Modifier.fillMaxWidth(), tone = CardTone.Error) {
+                Text("Not shared with your containers", style = MaterialTheme.typography.titleMedium)
+                Text("${TrustText.names(lowering)} ${if (lowering.size == 1) "has" else "have"} an image Selkie can't vouch " +
+                    "for, and every container can reach the others. No container sees your phone's files until " +
+                    "${if (lowering.size == 1) "it is" else "they are"} removed or changed to a trusted image.")
             }
             MutedText("Linux apps in this container see your phone's files where a Linux desktop keeps them. " +
                 "Changes apply the next time the container starts.")
@@ -169,8 +192,12 @@ fun StorageScreen(service: SessionService, container: String, onBack: () -> Unit
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         granted = StorageAccess.granted(ctx)
     }
+    val state by service.state.collectAsState()
     StorageContent(granted, StorageAccess.usesSettingsPage, settings, volumes,
+        lowering = io.github.keplersj.selkie.trust.Trust.lowering(state.trustMembers).map { it.name },
         onAllow = { if (!StorageAccess.openSettings(ctx)) ask.launch(StorageAccess.LEGACY_PERMISSIONS) },
         onChange = { s -> settings = s; service.setStorage(container, s) },
+        onOpenHome = if (io.github.keplersj.selkie.files.ContainerDocuments.shown(ctx, container))
+            ({ io.github.keplersj.selkie.files.ContainerDocuments.open(ctx, container) }) else null,
         onBack = onBack)
 }

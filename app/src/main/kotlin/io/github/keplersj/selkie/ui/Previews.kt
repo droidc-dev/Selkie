@@ -1,7 +1,9 @@
 package io.github.keplersj.selkie.ui
 
+import io.github.keplersj.selkie.trust.Trust
 import android.content.res.Configuration
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -54,6 +56,10 @@ import io.github.keplersj.selkie.service.SessionInfo
     uiMode = Configuration.UI_MODE_NIGHT_YES or Configuration.UI_MODE_TYPE_NORMAL)
 annotation class PhonePreviews
 
+/** A flip phone's cover screen, at about the size makers give it. */
+@Preview(name = "cover", device = "spec:width=360dp,height=374dp", showBackground = true)
+annotation class CoverPreview
+
 /** Galaxy Tab S11, landscape. */
 @Preview(name = "tablet", device = "spec:width=1280dp,height=800dp,dpi=240", showBackground = true)
 annotation class TabletPreview
@@ -66,6 +72,11 @@ private fun PreviewFrame(content: @Composable () -> Unit) {
 }
 
 object Fixtures {
+    /** Two containers on one image, and a version one of them could go back to. */
+    val keptVersions get() = listOf(
+        io.github.keplersj.selkie.storage.KeptVersion("default", true, bluefin, 2_147_483_648),
+        io.github.keplersj.selkie.storage.KeptVersion("work", true, bluefin, 2_147_483_648),
+        io.github.keplersj.selkie.storage.KeptVersion("default", false, bluefin.copy(id = "d1", manifestDigest = "sha256:00"), 2_147_483_648))
     val bluefin = Deployment(
         id = "d2",
         imageRef = Images.BLUEFIN,
@@ -270,7 +281,19 @@ fun HomeAppsPreview() = Home(Fixtures.homeApps, detail = true, tab = ContainerTa
 
 @PhonePreviews
 @Composable
-fun AppSheetPreview() = PreviewFrame { AppSheetContent("default", Fixtures.textEditor, onOpen = {}) }
+fun AppSheetPreview() = PreviewFrame { AppSheetContent("default", Fixtures.textEditor, onOpen = {}, onPin = {}, onInside = {}) }
+
+@Preview(name = "Phone app starting", widthDp = 412, heightDp = 732)
+@Composable
+fun AppStartingPreview() = PreviewFrame {
+    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize(), androidx.compose.ui.Alignment.Center) {
+        AppStarting("Text Editor", "default", AppStartStep.Services)
+    }
+}
+
+@Preview(name = "Phone app controls", widthDp = 412, heightDp = 300)
+@Composable
+fun AppPillPreview() = PreviewFrame { AppPill("Text Editor", "default", {}, {}, {}) }
 
 @PhonePreviews @TabletPreview
 @Composable
@@ -296,36 +319,44 @@ private val unsignedVariants = ImageCatalog.tuned.map { it.copy(signed = false) 
 @PhonePreviews @TabletPreview
 @Composable
 fun NewContainerPreview() = PreviewFrame {
-    NewContainerScreen(existing = listOf("default"), onCreate = { _, _, _ -> }, onClose = noop, free = 96_636_764_160,
+    NewContainerScreen(existing = listOf("default"), onCreate = { _, _, _, _ -> }, onClose = noop, free = 96_636_764_160,
         device = deviceClassForWidth(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp))
 }
 
 @PhonePreviews @TabletPreview
 @Composable
 fun NewContainerUnsignedPreview() = PreviewFrame {
-    NewContainerScreen(existing = listOf("default"), onCreate = { _, _, _ -> }, onClose = noop, free = 96_636_764_160,
+    NewContainerScreen(existing = listOf("default"), onCreate = { _, _, _, _ -> }, onClose = noop, free = 96_636_764_160,
         device = deviceClassForWidth(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp),
         variants = unsignedVariants)
 }
 
 @PhonePreviews
 @Composable
+fun NewContainerMobileDataPreview() = PreviewFrame {
+    NewContainerScreen(existing = listOf("default"), onCreate = { _, _, _, _ -> }, onClose = noop, free = 96_636_764_160,
+        initialName = "work", device = DeviceClass.Phone, metered = true, connected = true,
+        sizes = mapOf(PinnipedOs.droidcRef("monk") to 412_000_000L, PinnipedOs.droidcRef("harbor") to 1_900_000_000L))
+}
+
+@PhonePreviews
+@Composable
 fun FirstContainerPreview() = PreviewFrame {
-    NewContainerScreen(existing = emptyList(), initialName = "default", onCreate = { _, _, _ -> }, onClose = noop,
+    NewContainerScreen(existing = emptyList(), initialName = "default", onCreate = { _, _, _, _ -> }, onClose = noop,
         free = 48_318_382_080, device = DeviceClass.Phone)
 }
 
 @PhonePreviews @TabletPreview
 @Composable
 fun ChangeImagePreview() = PreviewFrame {
-    ChangeImageScreen("default", Images.BLUEFIN, onChange = { _, _ -> }, onBack = noop,
+    ChangeImageScreen("default", Images.BLUEFIN, onChange = { _, _, _ -> }, onBack = noop,
         device = deviceClassForWidth(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp))
 }
 
 @PhonePreviews
 @Composable
 fun ChangeImageCustomPreview() = PreviewFrame {
-    ChangeImageScreen("dev", "ghcr.io/example/my-bootc:latest", onChange = { _, _ -> }, onBack = noop,
+    ChangeImageScreen("dev", "ghcr.io/example/my-bootc:latest", onChange = { _, _, _ -> }, onBack = noop,
         device = DeviceClass.Phone)
 }
 
@@ -334,7 +365,7 @@ fun ChangeImageCustomPreview() = PreviewFrame {
 @PhonePreviews
 @Composable
 fun SessionConfigNonePreview() = PreviewFrame {
-    SessionConfigScreen(Fixtures.noSession, onSave = { _, _, _, _, _ -> }, onClear = noop, onBack = noop)
+    SessionConfigScreen(Fixtures.noSession, onSave = { _, _, _, _, _, _ -> }, onClear = noop, onBack = noop)
 }
 
 @PhonePreviews
@@ -342,7 +373,7 @@ fun SessionConfigNonePreview() = PreviewFrame {
 fun SessionConfigOverridePreview() = PreviewFrame {
     SessionConfigScreen(Fixtures.gnome.copy(source = "override",
         services = listOf(listOf("pipewire"), listOf("wireplumber"))),
-        onSave = { _, _, _, _, _ -> }, onClear = noop, onBack = noop)
+        onSave = { _, _, _, _, _, _ -> }, onClear = noop, onBack = noop)
 }
 
 @PhonePreviews
@@ -388,6 +419,11 @@ fun ProgressSignatureFailedPreview() = Progress(Fixtures.signatureFailed)
 
 @PhonePreviews
 @Composable
+fun ProgressUpdateSignatureFailedPreview() = Progress(Fixtures.signatureFailed.copy(kind = OpKind.UPGRADE, ref = Images.BLUEFIN,
+    error = DroidcError(ErrorKind.SIGNATURE, "identity does not match policy: certificate subject")))
+
+@PhonePreviews
+@Composable
 fun ProgressStorageFailedPreview() = Progress(Fixtures.storageFailed)
 
 @PhonePreviews
@@ -406,12 +442,12 @@ fun ProgressCancelledPreview() = Progress(Fixtures.cancelled)
 
 @PhonePreviews
 @Composable
-fun PhantomRestrictedPreview() = PreviewFrame { PhantomScreen(stillRestricted = true, onRecheck = noop, onContinueAnyway = noop) }
+fun PhantomRestrictedPreview() = PreviewFrame { PhantomScreen(stillRestricted = true, onRecheck = noop, onContinueAnyway = noop, developer = true, manufacturer = "Google") }
 
 @PhonePreviews
 @Composable
 fun PhantomUnverifiedPreview() = PreviewFrame {
-    PhantomScreen(stillRestricted = true, unverified = true, onRecheck = noop, onContinueAnyway = noop)
+    PhantomScreen(stillRestricted = true, unverified = true, onRecheck = noop, onContinueAnyway = noop, developer = false, manufacturer = "samsung")
 }
 
 // --- About ---
@@ -434,10 +470,10 @@ private val previewTabs = listOf(
 )
 
 @Composable
-private fun Terminal(error: String? = null) = TerminalLayout(
+private fun Terminal(error: String? = null, rootAsker: String? = null) = TerminalLayout(
     tabs = previewTabs, selected = 0, onSelect = {}, onBack = noop, onNew = noop, onClose = noop, onPaste = noop,
     onShowKeyboard = noop, error = error, ctrlOn = true, altOn = false, onCtrl = noop, onAlt = noop, send = {},
-    appCursor = { false },
+    appCursor = { false }, rootAsker = rootAsker,
 ) { m ->
     val t = SelkieTheme.terminal
     Text(
@@ -555,10 +591,17 @@ fun ReshapeDialogPreview() = PreviewFrame {
         onKeep = {}, onSwitch = noop)
 }
 
+/** A display plugged in under Phosh, with Plasma Desktop made for one. */
+@PhonePreviews
+@Composable
+fun DisplayDialogPreview() = PreviewFrame {
+    DisplayDialog("pocket", "Phosh", Fixtures.pocketSessions.first { it.id == "plasma" }, onLater = noop, onChoose = { _, _ -> })
+}
+
 @PhonePreviews @TabletPreview
 @Composable
 fun ShapeSettingsPreview() = PreviewFrame {
-    ShapeSettingsContent(io.github.keplersj.selkie.engine.OnShapeChange.Ask, kept = listOf("work"),
+    ShapeSettingsContent(io.github.keplersj.selkie.engine.OnShapeChange.Ask, kept = listOf("work"), onSessions = noop,
         onChoose = {}, onBack = noop)
 }
 
@@ -581,6 +624,54 @@ fun StoragePreview() = PreviewFrame {
         onAllow = noop, onChange = {}, onBack = noop)
 }
 
+/** What a phone on Wi-Fi and its charger shows under `/run/android`. */
+private val androidStateFixture: Map<String, String?> =
+    io.github.keplersj.selkie.link.AndroidState.battery(level = 82, scale = 100,
+        status = android.os.BatteryManager.BATTERY_STATUS_CHARGING, health = android.os.BatteryManager.BATTERY_HEALTH_GOOD,
+        temperatureTenths = 312, plugged = android.os.BatteryManager.BATTERY_PLUGGED_USB, timeToFullMs = 1_860_000) +
+    io.github.keplersj.selkie.link.AndroidState.powerSaver(false) +
+    io.github.keplersj.selkie.link.AndroidState.haptics +
+    io.github.keplersj.selkie.link.AndroidState.thermal(android.os.PowerManager.THERMAL_STATUS_NONE) +
+    io.github.keplersj.selkie.link.AndroidState.network(
+        io.github.keplersj.selkie.link.NetworkState.of(validated = true, portal = false, notMetered = true, wifi = true),
+        signalDbm = -58) +
+    io.github.keplersj.selkie.link.AndroidState.display(brightness = 96, rotation = 0, refreshRate = 120f, hdr = true,
+        densityDpi = 420, cutout = true) +
+    io.github.keplersj.selkie.link.AndroidState.doNotDisturb(android.app.NotificationManager.INTERRUPTION_FILTER_ALL) +
+    io.github.keplersj.selkie.link.AndroidState.REFUSED.associateWith { null }
+
+@PhonePreviews @TabletPreview
+@Composable
+fun AndroidStatePreview() = PreviewFrame {
+    AndroidStateContent(container = "default", shared = true, values = androidStateFixture, onBack = noop)
+}
+
+@PhonePreviews
+@Composable
+fun AndroidStateUnsignedPreview() = PreviewFrame {
+    AndroidStateContent(container = "default", shared = false, values = androidStateFixture, onBack = noop)
+}
+
+@PhonePreviews @TabletPreview
+@Composable
+fun SpacePreview() = PreviewFrame {
+    SpaceContent(
+        use = io.github.keplersj.selkie.storage.StorageUse(
+            containers = listOf(
+                io.github.keplersj.selkie.storage.ContainerUse("default", yourFiles = 6_657_199_308, system = 3_865_470_566, versions = 2),
+                io.github.keplersj.selkie.storage.ContainerUse("work", yourFiles = 1_503_238_553, system = 5_046_586_572, versions = 1)),
+            downloads = 1_288_490_188, linked = 912_680_550),
+        freeBytes = 103_079_215_104, cleaning = false, cleanError = null,
+        onCleanUp = noop, onOpenContainer = {}, onBack = noop, kept = Fixtures.keptVersions)
+}
+
+@PhonePreviews
+@Composable
+fun SpaceMeasuringPreview() = PreviewFrame {
+    SpaceContent(use = null, freeBytes = 103_079_215_104, cleaning = false, cleanError = null,
+        onCleanUp = noop, onOpenContainer = {}, onBack = noop)
+}
+
 // --- Images, Activity and Settings ---
 
 @Composable
@@ -598,8 +689,17 @@ fun ImagesPreview() = InSection(Section.Images) { rail -> ImagesScreen(imagesSta
 
 @PhonePreviews
 @Composable
+fun ImagesDownloadedPreview() = InSection(Section.Images) { rail ->
+    ImagesScreen(imagesState.copy(canPull = true, pulled = listOf(io.github.keplersj.selkie.engine.Pulled(
+        "ghcr.io/pinniped-os/monk:latest", "sha256:" + "ab".repeat(32), 412_000_000, "https://github.com/pinniped-os/monk/.github/workflows/build.yml@refs/heads/main"))),
+        rail, onNewContainer = {}, onCleanUp = {})
+}
+
+@PhonePreviews
+@Composable
 fun ImagesEmptyPreview() = InSection(Section.Images) { rail -> ImagesScreen(Fixtures.homeEmpty, rail, onNewContainer = {}, onCleanUp = {}) }
 
+private const val HISTORY_AT = 0L
 private val activityState = Fixtures.homeInstalled.copy(sessions = listOf(
     SessionInfo("1", "bash", true), SessionInfo("2", "htop", true), SessionInfo("3", "kepler@dev: ~/src", true, container = "dev")))
 
@@ -612,6 +712,16 @@ private fun Activity(state: ServiceState) = InSection(Section.Activity) { rail -
 @PhonePreviews @TabletPreview
 @Composable
 fun ActivityPreview() = Activity(activityState)
+
+@PhonePreviews
+@Composable
+fun ActivityTasksPreview() = Activity(activityState.copy(
+    operation = io.github.keplersj.selkie.service.Operation.Running(io.github.keplersj.selkie.service.OpKind.SWITCH, Images.BLUEFIN,
+        "download", 2_200_000_000, 3_800_000_000, "bytes", container = "work", creating = true),
+    history = listOf(
+        io.github.keplersj.selkie.service.HistoryEntry(HISTORY_AT, "Couldn't create lab", "the signature check failed", false),
+        io.github.keplersj.selkie.service.HistoryEntry(HISTORY_AT, "Android closed default", "while Selkie was in the background", false),
+        io.github.keplersj.selkie.service.HistoryEntry(HISTORY_AT, "Created dev", "", true))))
 
 @PhonePreviews
 @Composable
@@ -630,6 +740,12 @@ fun RootRequestPreview() = PreviewFrame {
     RootRequestScreen(sudoRequest, image = "Bluefin LTS", waiting = 0, onAnswer = {}, awake = true)
 }
 
+@PhonePreviews @TabletPreview
+@Composable
+fun CameraAskPreview() = PreviewFrame {
+    CameraAskScreen("default", image = "Bluefin LTS", onAnswer = {}, awake = true)
+}
+
 @PhonePreviews
 @Composable
 fun RootRequestUnnamedPreview() = PreviewFrame {
@@ -645,8 +761,9 @@ fun ActivityDesktopFailedPreview() = Activity(Fixtures.homeEmpty.copy(
 @Composable
 private fun SettingsSection(phantom: PhantomProcessCheck.State, suFound: Boolean, notifications: Boolean = true) =
     InSection(Section.Settings) { rail ->
-        SettingsContent(rail, phantom, notifications, usedBytes = 19_756_849_152, freeBytes = FREE, suFound = suFound,
-            debugLogs = false, version = "0.2.0", onPhantomHelp = noop, onNotificationSettings = noop, onAbout = noop)
+        SettingsContent(rail, phantom, notifications, usedBytes = 19_756_849_152, freeBytes = FREE, suFound = suFound, rootConfirm = false,
+            debugLogs = false, version = "0.2.0", onPhantomHelp = noop, onNotificationSettings = noop, onAbout = noop,
+            tileContainer = "default", integration = "Connected")
     }
 
 @PhonePreviews @TabletPreview
@@ -656,6 +773,243 @@ fun SettingsPreview() = SettingsSection(PhantomProcessCheck.State.OK, suFound = 
 @PhonePreviews
 @Composable
 fun SettingsRestrictedPreview() = SettingsSection(PhantomProcessCheck.State.RESTRICTED, suFound = true, notifications = false)
+
+@PhonePreviews
+@Composable
+fun TerminalRootPreview() = PreviewFrame { Terminal(rootAsker = "sudo") }
+
+@PhonePreviews @TabletPreview
+@Composable
+fun LogsPreview() = PreviewFrame {
+    LogsContent("default", io.github.keplersj.selkie.service.ContainerLogs.Tab.Session,
+        text = listOf("compositor: 390x844 at 3.0", "user-services: 14 units started", "portal: file chooser ready",
+            "media: session registered", "gnome-shell: logging out", "gnome-session: all clients ended",
+            "session exited with status 0").joinToString("\n"),
+        onTab = {}, onCopy = noop, onShare = noop, onBack = noop)
+}
+
+@PhonePreviews
+@Composable
+fun LogsEmptyPreview() = PreviewFrame {
+    LogsContent("default", io.github.keplersj.selkie.service.ContainerLogs.Tab.Engine, text = "",
+        onTab = {}, onCopy = noop, onShare = noop, onBack = noop)
+}
+
+@PhonePreviews @TabletPreview
+@Composable
+fun SessionEndedPreview() = PreviewFrame {
+    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black),
+        contentAlignment = androidx.compose.ui.Alignment.Center) {
+        SessionEndedCard("GNOME", "default", at = 1_763_474_520_000,
+            logTail = "gnome-shell: logging out\ngnome-session: all clients ended\nsession exited with status 0",
+            terminals = 2, canChoose = true, onStartAgain = noop, onChoose = noop, onShowLog = noop, onBack = noop,
+            zone = java.time.ZoneOffset.UTC)
+    }
+}
+
+@PhonePreviews @TabletPreview
+@Composable
+fun TransferPreview() = PreviewFrame {
+    TransferContent(
+        missing = listOf(io.github.keplersj.selkie.transfer.ContainerMemo.Entry("work", Images.CENTOS)),
+        use = listOf(io.github.keplersj.selkie.storage.ContainerUse("default", yourFiles = 6_657_199_308, system = 3_865_470_566, versions = 2)),
+        onCreateAgain = {}, onForget = {}, onBack = noop,
+        backups = listOf(BackupRow("default", "Your files: 6.2 GB", enabled = true),
+            BackupRow("work", "Your files: 840 MB", enabled = true),
+            BackupRow("dev", "Your files: 1.1 GB · running", enabled = false)))
+}
+
+@PhonePreviews @TabletPreview
+@Composable
+fun ExportPreview() = PreviewFrame {
+    ExportContent("default", files = 6_657_199_308, free = 103_079_215_104, running = true, system = false,
+        onSystem = {}, onSave = {}, onBack = noop)
+}
+
+@PhonePreviews
+@Composable
+fun ExportCopyingPreview() = PreviewFrame {
+    ExportContent("default", files = 6_657_199_308, free = 103_079_215_104, running = false, system = true,
+        onSystem = {}, onSave = {}, onBack = noop,
+        copying = io.github.keplersj.selkie.transfer.Copying("Backing up default", 2_147_483_648, 6_657_199_308))
+}
+
+@PhonePreviews @TabletPreview
+@Composable
+fun ImageDetailPreview() = PreviewFrame {
+    ImageDetailContent(
+        ImageEntry(Images.BLUEFIN, "Bluefin LTS", listOf("default", "work"), "Signed by projectbluefin", unsigned = false),
+        publisher = io.github.keplersj.selkie.trust.Publishers.Entry("ghcr.io/projectbluefin/bluefin-lts",
+            keyless = io.github.keplersj.selkie.trust.Publishers.Keyless("https://token.actions.githubusercontent.com")),
+        use = mapOf(
+            "default" to io.github.keplersj.selkie.storage.ContainerUse("default", yourFiles = 6_657_199_308, system = 3_865_470_566, versions = 2),
+            "work" to io.github.keplersj.selkie.storage.ContainerUse("work", yourFiles = 1_000_000, system = 1_932_735_283, versions = 1)),
+        enabled = true, onOpenContainer = {}, onNewContainer = noop, onPublishers = noop, onBack = noop)
+}
+
+@PhonePreviews @TabletPreview
+@Composable
+fun ContainerAccessPreview() = PreviewFrame {
+    ContainerAccessContent("default", io.github.keplersj.selkie.trust.TrustLevel.Trusted, lowering = emptyList(),
+        chosen = setOf(io.github.keplersj.selkie.link.AndroidState.Access.Location),
+        granted = setOf(io.github.keplersj.selkie.link.AndroidState.Access.Location),
+        onIntegrations = noop, onPermissions = noop, onStorage = noop, onBack = noop)
+}
+
+@PhonePreviews
+@Composable
+fun ContainerAccessUnsignedPreview() = PreviewFrame {
+    ContainerAccessContent("default", io.github.keplersj.selkie.trust.TrustLevel.Unsigned, lowering = listOf("work"),
+        chosen = emptySet(), granted = emptySet(), onIntegrations = noop, onPermissions = noop, onStorage = noop, onBack = noop)
+}
+
+@PhonePreviews
+@Composable
+fun OpenWithSendBackPreview() = PreviewFrame {
+    io.github.keplersj.selkie.SendBack("notes.md", "default", problem = null, onSave = noop, onKeep = noop)
+}
+
+@PhonePreviews
+@Composable
+fun OpenWithPreview() = PreviewFrame {
+    OpenWithContent(name = "meeting-notes.md", kind = "text/markdown",
+        targets = listOf(
+            OpenWithTarget("default", AppEntry(id = "org.gnome.TextEditor.desktop", name = "Text Editor", comment = "Edit text files")),
+            OpenWithTarget("default", AppEntry(id = "dev.zed.Zed.desktop", name = "Zed", genericName = "Code editor"))),
+        busy = false, problem = null, onOpen = {}, onOpenSelkie = noop, onDone = noop,
+        line = "meeting-notes.md · 4 KB · from Files", defaults = mapOf("default" to "org.gnome.TextEditor.desktop"),
+        running = { it.app.name == "Text Editor" }, always = false)
+}
+
+@PhonePreviews
+@Composable
+fun SharePreview() = PreviewFrame {
+    ShareContent(what = "3 photos", targets = listOf(ShareTarget("default", "Pictures"), ShareTarget("work", "Pictures")),
+        busy = false, result = null, onSave = {}, onOpenSelkie = noop, onDone = noop,
+        line = "3 photos · 11 MB · from Gallery",
+        apps = listOf(OpenWithTarget("default", AppEntry(id = "org.gnome.Loupe.desktop", name = "Image Viewer"))))
+}
+
+@PhonePreviews
+@Composable
+fun ShareNonePreview() = PreviewFrame {
+    ShareContent(what = "1 file", targets = emptyList(), busy = false, result = null, onSave = {}, onOpenSelkie = noop, onDone = noop)
+}
+
+@PhonePreviews @TabletPreview
+@Composable
+fun PublishersPreview() = PreviewFrame {
+    val p = io.github.keplersj.selkie.trust.Publishers
+    val entries = listOf(
+        io.github.keplersj.selkie.trust.Publishers.Entry("ghcr.io/projectbluefin/bluefin-lts", keyless = io.github.keplersj.selkie.trust.Publishers.Keyless("https://token.actions.githubusercontent.com")),
+        io.github.keplersj.selkie.trust.Publishers.Entry("ghcr.io/ublue-os/*", keys = listOf("k")),
+        io.github.keplersj.selkie.trust.Publishers.Entry("ghcr.io/pinniped-os/*", keys = listOf("k")),
+        io.github.keplersj.selkie.trust.Publishers.Entry("quay.io/pocketblue/*", keys = listOf("k")))
+    val users = mapOf(Images.BLUEFIN to listOf("default"), Images.CENTOS to listOf("work"))
+    PublishersContent(p.view(entries, users.keys.toList()), users, onIntegrations = noop, onBack = noop)
+}
+
+@PhonePreviews
+@Composable
+fun StateAccessPreview() = PreviewFrame {
+    StateAccessContent(
+        chosen = setOf(io.github.keplersj.selkie.link.AndroidState.Access.Location, io.github.keplersj.selkie.link.AndroidState.Access.PhoneStatus),
+        granted = setOf(io.github.keplersj.selkie.link.AndroidState.Access.Location), lowered = false,
+        onChange = { _, _, _ -> }, onBack = noop)
+}
+
+@PhonePreviews
+@Composable
+fun SpecialAccessPreview() = PreviewFrame {
+    SpecialAccessContent(brightness = false, files = true, connected = true, onBrightness = noop, onFiles = noop, onBack = noop)
+}
+
+private val trustedPair = listOf(Trust.Member("default", true, signer = "ghcr.io/projectbluefin"),
+    Trust.Member("scratch", true, signer = "ghcr.io/pinniped-os"))
+
+@PhonePreviews @TabletPreview
+@Composable
+fun IntegrationsPreview() = PreviewFrame {
+    IntegrationsContent(trustedPair, Trust.Choices(group = true), loaded = true,
+        onConnect = { _, _ -> }, onOpenContainer = {}, onBack = noop)
+}
+
+/** Canvas: Phone-Integrations-Root. Every container sealed off in root mode, each on its own. */
+@PhonePreviews
+@Composable
+fun IntegrationsRootPreview() = PreviewFrame {
+    IntegrationsContent(listOf(Trust.Member("default", true, root = true), Trust.Member("scratch", true, root = true),
+        Trust.Member("dev", false, root = true)), Trust.Choices(root = setOf("default")), loaded = true,
+        onConnect = { _, _ -> }, onOpenContainer = {}, onBack = noop)
+}
+
+/** Canvas: Phone-SpecialAccess, with a sealed-off container given Android's notifications. */
+@PhonePreviews
+@Composable
+fun SpecialAccessRootPreview() = PreviewFrame {
+    SpecialAccessContent(brightness = true, files = false, connected = true, onBrightness = noop, onFiles = noop, onBack = noop,
+        eligible = listOf("default"), notified = "default", notificationAccess = true)
+}
+
+/** Canvas: Phone-Permission-Root, the camera's question. */
+@PhonePreviews
+@Composable
+fun CameraAskSealedPreview() = PreviewFrame { CameraAskScreen("default", "Bluefin LTS", onAnswer = {}, awake = true, sealed = true) }
+
+/** Canvas: Phone-AppPerms-Root. */
+@PhonePreviews
+@Composable
+fun ContainerAccessRootPreview() = PreviewFrame {
+    ContainerAccessContent("default", io.github.keplersj.selkie.trust.TrustLevel.Connected, lowering = emptyList(),
+        chosen = setOf(io.github.keplersj.selkie.link.AndroidState.Access.Location),
+        granted = setOf(io.github.keplersj.selkie.link.AndroidState.Access.Location),
+        onIntegrations = noop, onPermissions = noop, onStorage = noop, onBack = noop, sealed = true,
+        onConnect = {}, off = setOf(io.github.keplersj.selkie.trust.Bridge.Clipboard),
+        answered = mapOf(io.github.keplersj.selkie.link.AndroidState.Access.Microphone to "24 Nov"))
+}
+
+/** Canvas: Phone-Permission-Root. One sealed-off container's own answers. */
+@PhonePreviews
+@Composable
+fun StateAccessRootPreview() = PreviewFrame {
+    StateAccessContent(
+        chosen = setOf(io.github.keplersj.selkie.link.AndroidState.Access.Location),
+        granted = setOf(io.github.keplersj.selkie.link.AndroidState.Access.Location), lowered = false,
+        onChange = { _, _, _ -> }, onBack = noop, sealed = "default")
+}
+
+@PhonePreviews
+@Composable
+fun IntegrationsUnsignedPreview() = PreviewFrame {
+    IntegrationsContent(trustedPair + Trust.Member("dev", false), Trust.Choices(group = true), loaded = true,
+        onConnect = { _, _ -> }, onOpenContainer = {}, onBack = noop)
+}
+
+@PhonePreviews
+@Composable
+fun ConnectDialogPreview() = PreviewFrame {
+    ConnectDialog(listOf("default", "scratch"), root = false, onConnect = noop, onDismiss = noop)
+}
+
+@PhonePreviews
+@Composable
+fun SignerChangedDialogPreview() = PreviewFrame {
+    SignerChangedDialog(Trust.SignerChange("default", "ghcr.io/projectbluefin", "ghcr.io/ublue-os"), onReview = noop, onDismiss = noop)
+}
+
+@PhonePreviews
+@Composable
+fun UnsignedLowersDialogPreview() = PreviewFrame {
+    UnsignedDialog("CentOS Stream 10", onConfirm = noop, onDismiss = noop, lowers = listOf("default", "scratch"),
+        ref = "quay.io/centos-bootc/centos-bootc:stream10", container = "dev")
+}
+
+@PhonePreviews
+@Composable
+fun TileDialogPreview() = PreviewFrame {
+    TileDialog(containers = listOf("default", "work"), chosen = "default", canAdd = true,
+        onChoose = {}, onAdd = noop, onDismiss = noop)
+}
 
 // --- Settings: Engine ---
 
@@ -769,14 +1123,12 @@ fun TvNewContainerInputsPreview() = PreviewFrame {
     uiMode = Configuration.UI_MODE_NIGHT_YES or Configuration.UI_MODE_TYPE_CAR)
 annotation class CarPreview
 
-/** Parked: the tablet layout with what driving does, above the containers. */
+/** Parked: two columns of large cards, three destinations. */
 @CarPreview
 @Composable
 fun CarHomePreview() = PreviewFrame {
-    SectionScaffold(Section.Containers, onSection = {}, onNewContainer = noop) { rail ->
-        HomeScreen(Fixtures.homeContainers, onOpenTerminal = noop, onOpenDesktop = noop, onConfigureDesktop = noop,
-            onUpgrade = noop, onRollback = noop, onSwitch = noop, onRefresh = noop, newInList = !rail, free = FREE,
-            listNote = { CarParkedNote() })
+    SectionScaffold(Section.Containers, onSection = {}, onNewContainer = noop, sections = CAR_SECTIONS) {
+        CarHome(Fixtures.homeContainers, onDesktop = {}, onTerminal = {}, onStop = {}, onNewContainer = noop)
     }
 }
 
@@ -794,6 +1146,66 @@ fun CarDrivingRootRequestPreview() = PreviewFrame {
 @CarPreview
 @Composable
 fun CarNewContainerPreview() = PreviewFrame {
-    NewContainerScreen(existing = listOf("default"), onCreate = { _, _, _ -> }, onClose = {}, free = FREE,
+    NewContainerScreen(existing = listOf("default"), onCreate = { _, _, _, _ -> }, onClose = {}, free = FREE,
         device = DeviceClass.Car)
+}
+
+@CoverPreview
+@Composable
+fun CoverListPreview() = PreviewFrame {
+    CoverList(listOf(ContainerSummary("default", Images.BLUEFIN, terminals = 2, desktop = true),
+        ContainerSummary("dev", Images.BLUEFIN, terminals = 1, desktop = false)), onTerminal = {})
+}
+
+@CoverPreview
+@Composable
+fun CoverHiddenPreview() = PreviewFrame { CoverHidden("GNOME", onShow = noop, onBack = noop) }
+
+@CoverPreview
+@Composable
+fun CoverRootPreview() = PreviewFrame { CoverRoot("default", onDeny = noop) }
+
+/** A headset's panel, about the size the controls and questions take. */
+@Preview(name = "xr", device = "spec:width=520dp,height=460dp", showBackground = true)
+annotation class XrPanelPreview
+
+@Composable
+private fun XrPanelFrame(content: @Composable () -> Unit) = PreviewFrame {
+    Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) { content() }
+}
+
+@XrPanelPreview
+@Composable
+fun XrAskPreview() = XrPanelFrame { XrAskPanel("SteamVR", "games", onNotNow = noop, onStart = {}) }
+
+@XrPanelPreview
+@Composable
+fun XrControlsPreview() = XrPanelFrame { XrControlsPanel("SteamVR", "games", minutes = 12, onBack = noop, onStop = noop, onCarryOn = noop) }
+
+@XrPanelPreview
+@Composable
+fun XrCantStartPreview() = XrPanelFrame {
+    XrCantStartPanel("SteamVR", "It draws with something other than Vulkan or OpenGL, which are all Selkie can show from a container.",
+        log = emptyList(), onBack = noop)
+}
+
+@XrPanelPreview
+@Composable
+fun XrRunningRowPreview() = PreviewFrame { Column { XrRunningRow("hello_xr", minutes = 75, onReturn = noop, onStop = noop) } }
+
+// --- This phone as a trackpad and keyboard ---
+
+@PhonePreviews
+@Composable
+fun TrackpadPairPreview() = PreviewFrame {
+    TrackpadContent(io.github.keplersj.selkie.platform.PhoneHid.State.Waiting(listOf(
+        io.github.keplersj.selkie.platform.PhoneHid.Host("Living room TV", "00:11:22:33:44:55"))),
+        onAllow = noop, onFindable = noop, onConnect = {}, onDisconnect = noop, onBack = noop)
+}
+
+@PhonePreviews
+@Composable
+fun TrackpadPreview() = PreviewFrame {
+    TrackpadContent(io.github.keplersj.selkie.platform.PhoneHid.State.Connected("Living room TV"),
+        onAllow = noop, onFindable = noop, onConnect = {}, onDisconnect = noop, onBack = noop)
 }

@@ -70,7 +70,28 @@ class SelkieTerminalClient(private val context: Context) : TerminalViewClient, T
     override fun shouldUseCtrlSpaceWorkaround() = false
     override fun isTerminalViewSelected() = true
     override fun copyModeChanged(copyMode: Boolean) {}
-    override fun onKeyDown(keyCode: Int, e: KeyEvent, session: TerminalSession) = false
+    /** Ctrl+Shift+T, V and C, as terminals on a desktop: plain Ctrl keys belong to the shell. */
+    override fun onKeyDown(keyCode: Int, e: KeyEvent, session: TerminalSession): Boolean {
+        if (!e.isCtrlPressed || !e.isShiftPressed) return false
+        when (keyCode) {
+            KeyEvent.KEYCODE_T -> onNewTab()
+            KeyEvent.KEYCODE_V -> paste(session)
+            else -> return false
+        }
+        return true
+    }
+    var onNewTab: () -> Unit = {}
+
+    /** Ctrl with the scroll wheel changes the text size, one step a notch. */
+    fun onScroll(e: MotionEvent): Boolean {
+        if (e.actionMasked != MotionEvent.ACTION_SCROLL || e.metaState and KeyEvent.META_CTRL_ON == 0) return false
+        val by = e.getAxisValue(MotionEvent.AXIS_VSCROLL)
+        if (by != 0f) {
+            TerminalSettings.setSize(prefs, TerminalSettings.scaledSize(TerminalSettings.size(prefs), if (by > 0) 1.1f else 1 / 1.1f))
+            view?.setTextSize(initialSize())
+        }
+        return true
+    }
     override fun onKeyUp(keyCode: Int, e: KeyEvent) = false
     override fun onLongPress(event: MotionEvent) = false
     // Ctrl/Alt from the extra-keys row are one-shot: consumed when read.
@@ -113,7 +134,9 @@ class SelkieTerminalClient(private val context: Context) : TerminalViewClient, T
 data class TerminalTab(val container: String, val title: String, val home: Boolean)
 
 @Composable
-fun TerminalScreen(service: SessionService, onBack: () -> Unit, initialSession: String? = null) {
+fun TerminalScreen(service: SessionService, onBack: () -> Unit, initialSession: String? = null,
+                   /** Opens the root request that waits for this container's answer. */
+                   onRootRequest: (io.github.keplersj.selkie.service.RootRequest) -> Unit = {}) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val client = remember { SelkieTerminalClient(ctx) }
@@ -126,7 +149,9 @@ fun TerminalScreen(service: SessionService, onBack: () -> Unit, initialSession: 
     var altOn by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     client.onToggleChange = { ctrlOn = client.ctrl; altOn = client.alt }
-    val homeContainer = service.state.collectAsState().value.container
+    val state = service.state.collectAsState().value
+    val homeContainer = state.container
+    val asking = state.rootRequests.firstOrNull { it.container == current?.let(service::containerOf) }
     VisibleGuestSource(service, current?.let { service.containerOf(it) })
 
     DisposableEffect(service) {
@@ -139,7 +164,14 @@ fun TerminalScreen(service: SessionService, onBack: () -> Unit, initialSession: 
             sessions = service.terminalSessions(); current = s
         } catch (e: Exception) { error = e.message }
     }
+    client.onNewTab = { open() }
     LaunchedEffect(Unit) { if (current == null) open() }
+    // Shared files' paths, put at the prompt of the terminal that was opened for them.
+    LaunchedEffect(current) {
+        val s = current ?: return@LaunchedEffect
+        while (s.emulator == null) kotlinx.coroutines.delay(100)
+        service.takePaste(s)?.let { s.emulator.paste(it) }
+    }
 
     TerminalLayout(
         tabs = sessions.map { s ->
@@ -166,6 +198,7 @@ fun TerminalScreen(service: SessionService, onBack: () -> Unit, initialSession: 
         send = { seq -> current?.write(seq) },
         appCursor = { current?.emulator?.isCursorKeysApplicationMode == true },
         extraKeys = extraKeys,
+        rootAsker = asking?.via, onRootRequest = { asking?.let(onRootRequest) },
     ) { m ->
         AndroidView(
             modifier = m,
@@ -179,6 +212,7 @@ fun TerminalScreen(service: SessionService, onBack: () -> Unit, initialSession: 
                     v.setTextSize(client.initialSize())
                     v.setTypeface(terminalTypeface(c))
                     v.isFocusable = true; v.isFocusableInTouchMode = true
+                    v.setOnGenericMotionListener { _, e -> client.onScroll(e) }
                 }
             },
             update = { v ->
@@ -215,6 +249,9 @@ internal fun TerminalLayout(
     send: (String) -> Unit,
     appCursor: () -> Boolean,
     extraKeys: Set<String> = TerminalSettings.defaultKeys,
+    /** `sudo`, while a root request of this terminal's container waits for an answer. */
+    rootAsker: String? = null,
+    onRootRequest: () -> Unit = {},
     terminal: @Composable (Modifier) -> Unit,
 ) {
     val fold = LocalFold.current
@@ -235,6 +272,19 @@ internal fun TerminalLayout(
         }
     }
 
+    // Selkie's own card, outside the terminal: a program can draw one like it in there, but not here.
+    val asker: @Composable () -> Unit = {
+        if (rootAsker != null) SelkieCard(Modifier.fillMaxWidth().padding(8.dp), tone = CardTone.Tertiary) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text("$rootAsker is waiting for you", style = MaterialTheme.typography.titleMedium)
+                    MutedText("Selkie shows root requests on a screen of its own, never inside the terminal.")
+                }
+                FilledTonalButton(onClick = onRootRequest) { Text("See it") }
+            }
+        }
+    }
+
     if (fold?.tabletop == true) {
         HingePanes(fold,
             first = { term(Modifier.fillMaxSize()) },
@@ -244,7 +294,7 @@ internal fun TerminalLayout(
                         .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    bar(); err(); keys(true)
+                    bar(); err(); asker(); keys(true)
                     // The system keyboard opens over the rest of this half.
                     Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                         FilledTonalButton(onClick = onShowKeyboard) {
@@ -260,6 +310,7 @@ internal fun TerminalLayout(
             Box(Modifier.padding(horizontal = 4.dp)) { bar() }
             err()
             term(Modifier.weight(1f).fillMaxWidth())
+            asker()
             Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(8.dp)) { keys(full) }
         }
     }

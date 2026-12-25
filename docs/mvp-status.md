@@ -103,6 +103,23 @@ refused, so use the Developer options toggle.
   GNotification buttons and replies reach the app; dismissing one closes it in GNOME. Checked against a
   fake GNOME Shell on a test bus only, not yet on a device or watch. A notification closed inside
   GNOME stays on Android, and Android also shows them while the desktop is in front.
+- A container on the watch itself: the watch app carries the same engine (64-bit watches only; on
+  others it stays a remote) and installs one signed image (Monk, Bluefin LTS, or an address said,
+  typed or sent from the phone's picker), then opens its terminal full screen. One container, one
+  terminal, no desktop, no root mode, no bridges. Unit tests and screenshots only: it has not run on
+  a watch or a watch emulator, and Baikal, the watch-sized image, does not exist yet.
+- OpenXR apps on a headset: droidc's runtime in the container (`xrshim`) hands an app's session to
+  Selkie, which asks before every start, shows the app's frames on a picture that follows the head in
+  Full Space in place of the panels, brings its own controls up on the back (menu) button, and says
+  why with a log when an app can't start. Head pose only: no controllers, hands or cameras reach the
+  container. Apps that draw with Vulkan or OpenGL, on the CPU unless a Vulkan app is started on
+  the graphics chip as "GPU" in `architecture.md` says, and copied frame by frame, without
+  reprojection: expect it to be slow and to swim. The Vulkan side has run on a software driver only.
+  Inert until the pinned droidc release carries `libxrshim.so`, and not in root mode. Checked by
+  unit tests and screenshots of the panels; the runtime ran the stock `hello_xr` against a stand-in
+  host on a PC. Nothing of it has run on a headset or an emulator: the picture's placement and
+  size, the frame surface, passthrough and the head-tracking permission are written from the
+  libraries' signatures alone.
 - Android's shared storage, at Termux's level (#112): with "All files access" on, internal storage
   and any SD card or USB drive show at `/run/media/<user>/` (Internal, or the card's UUID), and Android's
   Download, Documents, Pictures, Music and Movies folders are the XDG user dirs, with a bookmark per

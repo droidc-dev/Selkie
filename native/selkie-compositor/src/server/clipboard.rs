@@ -7,7 +7,9 @@
 //! compositor thread, capped at [`MAX_TEXT`] and [`TIMEOUT`]) and handed to the sink. Text the
 //! platform sets becomes a selection served by the compositor itself.
 //!
-//! Text only for now: images, files and drag and drop come later (`start_drag` is cancelled).
+//! Text and PNG or JPEG images are carried. The platform can drop either onto a surface
+//! ([`State::platform_drop`]), and a drag a client starts is handed to the platform to carry
+//! (`start_drag`). Files come later.
 
 use super::State;
 use crate::ClipboardSink;
@@ -31,6 +33,20 @@ pub const TEXT_MIMES: [&str; 5] = [
     "STRING",
 ];
 
+/// Image types carried to and from the platform, best first. PNG is what Android apps paste.
+pub const IMAGE_MIMES: [&str; 2] = ["image/png", "image/jpeg"];
+
+/// Largest image carried either way.
+pub const MAX_IMAGE: usize = 16 << 20;
+
+/// The best image MIME type among `mimes`.
+pub fn image_mime(mimes: &[String]) -> Option<&'static str> {
+    IMAGE_MIMES
+        .iter()
+        .copied()
+        .find(|t| mimes.iter().any(|m| m.eq_ignore_ascii_case(t)))
+}
+
 /// Largest selection text handed to the platform (Android's clipboard goes through binder).
 pub const MAX_TEXT: usize = 1 << 20;
 
@@ -46,6 +62,8 @@ pub(super) enum Selection {
     Client(wl_data_source::WlDataSource),
     /// Text from the platform, served by the compositor.
     Platform(Arc<str>),
+    /// An image from the platform, served by the compositor under its one MIME type.
+    PlatformImage(Arc<str>, Arc<[u8]>),
 }
 
 /// Shared with the reader threads.
@@ -69,6 +87,9 @@ pub(super) struct Clipboard {
 pub(super) enum OfferData {
     Client(wl_data_source::WlDataSource),
     Platform(Arc<str>),
+    PlatformImage(Arc<[u8]>),
+    /// Something dropped from the platform: served whatever type is asked of those offered.
+    Drop(Arc<[u8]>),
 }
 
 /// The best text MIME type among `mimes`.
@@ -195,6 +216,10 @@ impl State {
                 OfferData::Platform(text.clone()),
                 TEXT_MIMES.iter().map(|m| (*m).to_string()).collect(),
             ),
+            Selection::PlatformImage(mime, bytes) => (
+                OfferData::PlatformImage(bytes.clone()),
+                vec![mime.to_string()],
+            ),
         };
         let Some(dh) = self.dh.as_ref() else { return };
         let Ok(offer) = client.create_resource::<wl_data_offer::WlDataOffer, OfferData, State>(
@@ -241,6 +266,29 @@ impl State {
             .map(Vec::as_slice)
             .unwrap_or_default();
         let Some(mime) = text_mime(mimes) else {
+            // No text: an image, if it offers one.
+            let Some(mime) = image_mime(mimes) else {
+                return;
+            };
+            let Ok((r, w)) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC) else {
+                return;
+            };
+            src.send(mime.to_string(), w.as_fd());
+            drop(w);
+            let shared = self.clipboard.shared.clone();
+            spawn("selkie-clipboard-image", move || {
+                let Some(bytes) = read_all(r, MAX_IMAGE, TIMEOUT) else {
+                    return;
+                };
+                if bytes.is_empty() {
+                    return;
+                }
+                let mut s = shared.lock().unwrap();
+                if let Some(sink) = s.sink.as_mut() {
+                    sink.copied_image(mime, bytes);
+                    s.last_copied = None;
+                }
+            });
             return;
         };
         let Ok((r, w)) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC) else {
@@ -276,12 +324,123 @@ impl State {
         }
     }
 
+    /// A client started a drag. The compositor doesn't run drags itself: text or an image is read
+    /// whole and handed to the platform, which carries it as its own drag (and may drop it back
+    /// here, see [`State::platform_drop`]). Either way the client's drag ends at once, so it never
+    /// waits; one with nothing the platform carries, or with no platform listening, just ends.
+    fn start_drag(&mut self, src: wl_data_source::WlDataSource) {
+        let mimes = self
+            .clipboard
+            .sources
+            .get(&src.id())
+            .cloned()
+            .unwrap_or_default();
+        let listening = self.clipboard.shared.lock().unwrap().sink.is_some();
+        let pick = text_mime(&mimes)
+            .map(|m| (m.to_string(), "text/plain", MAX_TEXT))
+            .or_else(|| image_mime(&mimes).map(|m| (m.to_string(), m, MAX_IMAGE)));
+        let (Some((ask, kind, max)), true) = (pick, listening) else {
+            return src.cancelled();
+        };
+        let Ok((r, w)) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC) else {
+            return src.cancelled();
+        };
+        src.send(ask, w.as_fd());
+        drop(w);
+        // Sent after the request to write, so the client still has its data when it hears.
+        src.cancelled();
+        let shared = self.clipboard.shared.clone();
+        spawn("selkie-drag-read", move || {
+            let Some(bytes) = read_all(r, max, TIMEOUT) else {
+                return;
+            };
+            if bytes.is_empty() {
+                return;
+            }
+            if let Some(sink) = shared.lock().unwrap().sink.as_mut() {
+                sink.dragged(kind, bytes);
+            }
+        });
+    }
+
+    /// A drop from the platform at output pixel (x, y), onto the surface there: the whole drag in
+    /// one go (offer, enter, motion, drop), since the platform only hands the data over when it is
+    /// dropped. Text is offered under every text type, an image under its own. The client reads it
+    /// through the offer like any drop. A nested session compositor ignores drags from its host, so
+    /// this reaches apps shown on their own.
+    pub(super) fn platform_drop(&mut self, x: f64, y: f64, mime: String, bytes: Vec<u8>) {
+        if bytes.is_empty() || bytes.len() > MAX_IMAGE {
+            return;
+        }
+        let mimes: Vec<String> = if mime.eq_ignore_ascii_case("text/plain") {
+            TEXT_MIMES.iter().map(|m| (*m).to_string()).collect()
+        } else if let Some(m) = image_mime(std::slice::from_ref(&mime)) {
+            vec![m.to_string()]
+        } else {
+            return;
+        };
+        let Some((surface, sx, sy)) = self.drop_target(x, y) else {
+            return;
+        };
+        let Some(client) = surface.client() else {
+            return;
+        };
+        let Some(dh) = self.dh.clone() else { return };
+        let devices: Vec<_> = self
+            .clipboard
+            .devices
+            .iter()
+            .filter(|d| d.client().is_some_and(|c| c.id() == client.id()))
+            .cloned()
+            .collect();
+        let data: Arc<[u8]> = bytes.into();
+        let t = self.time();
+        for d in devices {
+            let Ok(offer) = client.create_resource::<wl_data_offer::WlDataOffer, OfferData, State>(
+                &dh,
+                d.version(),
+                OfferData::Drop(data.clone()),
+            ) else {
+                continue;
+            };
+            d.data_offer(&offer);
+            for m in &mimes {
+                offer.offer(m.clone());
+            }
+            if offer.version() >= 3 {
+                offer.source_actions(wl_data_device_manager::DndAction::Copy);
+            }
+            let serial = self.next_serial();
+            d.enter(serial, &surface, sx, sy, Some(&offer));
+            d.motion(t, sx, sy);
+            if offer.version() >= 3 {
+                offer.action(wl_data_device_manager::DndAction::Copy);
+            }
+            d.drop();
+        }
+    }
+
+    /// An image from the platform's clipboard. One of a type clients aren't offered, an empty one
+    /// or one over [`MAX_IMAGE`] is dropped.
+    pub(super) fn platform_image(&mut self, mime: String, bytes: Vec<u8>) {
+        let Some(mime) = image_mime(std::slice::from_ref(&mime)) else {
+            return;
+        };
+        if bytes.is_empty() || bytes.len() > MAX_IMAGE {
+            return;
+        }
+        self.set_selection(Selection::PlatformImage(mime.into(), bytes.into()));
+    }
+
     /// Text from the platform's clipboard (`None`: it has no text, which leaves a client's
     /// selection alone).
     pub(super) fn platform_clipboard(&mut self, text: Option<String>) {
         match text {
             None => {
-                if matches!(self.clipboard.selection, Selection::Platform(_)) {
+                if matches!(
+                    self.clipboard.selection,
+                    Selection::Platform(_) | Selection::PlatformImage(..)
+                ) {
                     self.set_selection(Selection::None);
                 }
             }
@@ -293,7 +452,7 @@ impl State {
                         self.clipboard.shared.lock().unwrap().last_copied.as_deref()
                             == Some(t.as_str())
                     }
-                    Selection::None => false,
+                    Selection::None | Selection::PlatformImage(..) => false,
                 };
                 if !unchanged {
                     self.set_selection(Selection::Platform(t.into()));
@@ -396,11 +555,10 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for State {
             wl_data_device::Request::SetSelection { source, .. } => {
                 st.set_selection(source.map_or(Selection::None, Selection::Client));
             }
-            // Drag and drop isn't supported yet: end the drag at once so the client doesn't wait.
             wl_data_device::Request::StartDrag {
                 source: Some(source),
                 ..
-            } => source.cancelled(),
+            } => st.start_drag(source),
             _ => {}
         }
     }
@@ -438,6 +596,12 @@ impl Dispatch<wl_data_offer::WlDataOffer, OfferData> for State {
                     write_all(&fd, text.as_bytes(), TIMEOUT);
                 });
             }
+            OfferData::PlatformImage(bytes) | OfferData::Drop(bytes) => {
+                let bytes = bytes.clone();
+                spawn("selkie-clipboard-write", move || {
+                    write_all(&fd, &bytes, TIMEOUT);
+                });
+            }
         }
     }
 }
@@ -445,6 +609,17 @@ impl Dispatch<wl_data_offer::WlDataOffer, OfferData> for State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn picks_an_image_mime_only_from_the_carried_ones() {
+        let m = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            image_mime(&m(&["image/jpeg", "IMAGE/PNG"])),
+            Some("image/png")
+        );
+        assert_eq!(image_mime(&m(&["image/jpeg"])), Some("image/jpeg"));
+        assert_eq!(image_mime(&m(&["image/svg+xml", "text/plain"])), None);
+    }
 
     #[test]
     fn picks_the_best_text_mime() {

@@ -97,11 +97,58 @@ class RootModeTest {
             "--hostname", "selkie", "--",
             "/usr/bin/droidc", "supervise", "--", "/bin/bash", "-l"),
             b.enterArgs(listOf("/usr/bin/droidc", "supervise", "--", "/bin/bash", "-l")))
+        // Sealed, the same command with the flag, before the guest's own.
+        val sealed = EnterCommandBuilder(rootEnv, spec, seal = true).enterArgs(listOf("/bin/true"))
+        assertEquals(listOf("--hostname", "selkie", "--seal", "--", "/bin/true"), sealed.takeLast(5))
+        assertTrue("--seal" !in b.enterArgs(listOf("/bin/true")))
         val inv = b.interactiveShell(File("/cache/root-sessions/s1.pid"))
         assertEquals(listOf("/system/bin/su", "-c"), inv.argv.take(2))
         assertTrue(inv.argv[2], inv.argv[2].startsWith("echo $$ > /cache/root-sessions/s1.pid; umask 022; exec /system/bin/env -i "))
         assertEquals("xterm-256color", inv.env["TERM"])
         assertEquals("/system/bin:/system/xbin", inv.env["PATH"])
+    }
+
+    @Test fun aWholeSessionSharesOneRootContainer() {
+        val keeperPid = File("/cache/root-sessions/keeper.pid")
+        val b = io.github.keplersj.selkie.proot.ProotCommandBuilder(rootEnv, spec,
+            overlays = mapOf("/proc/filesystems" to File("/files/guest/generated/proc_filesystems")),
+            guestEnv = mapOf("TZ" to "Europe/Berlin", "LD_PRELOAD" to "/x.so"),
+            root = io.github.keplersj.selkie.proot.RootLauncher("/system/bin/su", keeperPid, seal = true))
+        // The keeper makes the container: Selkie's /run and /tmp, sealed, and its pid on file.
+        val keeper = b.userServices()
+        assertEquals(listOf("/system/bin/su", "-c"), keeper.argv.take(2))
+        val script = keeper.argv[2]
+        assertTrue(script, script.startsWith("echo $$ > /cache/root-sessions/keeper.pid; umask 022; exec /system/bin/env -i "))
+        for (part in listOf(" enter --bind /lib/libdroidc-guest.so:/usr/bin/droidc ",
+            " --bind /files/guest/run:/run --bind /files/guest/tmp:/tmp --hostname selkie --seal ",
+            " --env TZ=Europe/Berlin ", " -- /usr/bin/droidc user-services --systemd auto --stay")) {
+            assertTrue("$part in $script", part in script)
+        }
+        assertTrue(script, "--join" !in script && "LD_PRELOAD" !in script && "proot" !in script)
+        // Everything else joins it by that file, with nothing of its own to bind or seal.
+        val link = b.hostLink().argv[2]
+        assertTrue(link, link.startsWith("umask 022; exec /system/bin/env -i "))
+        assertTrue(link, " enter --join /cache/root-sessions/keeper.pid --env " in link)
+        assertTrue(link, link.endsWith(" -- /usr/bin/droidc supervise -- /usr/bin/droidc host-link"))
+        assertTrue(link, "--bind" !in link && "--seal" !in link && "DROIDC_USER_SERVICES_WAIT=" in link)
+        // A terminal records its own root pid, so closing it doesn't take the container along.
+        val shell = b.interactiveShell(File("/cache/root-sessions/s1.pid")).argv[2]
+        assertTrue(shell, shell.startsWith("echo $$ > /cache/root-sessions/s1.pid; umask 022; exec "))
+        assertTrue(shell, " enter --join /cache/root-sessions/keeper.pid " in shell)
+        // The desktop and apps join it too, in the runtime directory Selkie's compositor listens in.
+        val desktop = b.graphicalSession(1280, 800, pidFile = File("/cache/root-sessions/desktop.pid")).argv[2]
+        assertTrue(desktop, desktop.startsWith("echo $$ > /cache/root-sessions/desktop.pid; umask 022; exec "))
+        assertTrue(desktop, " --env XDG_RUNTIME_DIR=/run/user/${rootEnv.uid} " in desktop && " --env WAYLAND_DISPLAY=wayland-0 " in desktop)
+        assertTrue(desktop, " -- /usr/bin/droidc supervise --session --systemd auto --width 1280 --height 800 " in desktop)
+        val beside = b.app(listOf("gnome-text-editor"), display = "wayland-2").argv[2]
+        assertTrue(beside, " --env WAYLAND_DISPLAY=wayland-2 " in beside && beside.endsWith(" -- gnome-text-editor"))
+        assertTrue(script, " --env XDG_RUNTIME_DIR=/run/user/${rootEnv.uid} " in script)
+        // Unsealed where the engine can't: the same container, without the flag.
+        val plain = io.github.keplersj.selkie.proot.ProotCommandBuilder(rootEnv, spec,
+            root = io.github.keplersj.selkie.proot.RootLauncher("/system/bin/su", keeperPid, seal = false)).userServices().argv[2]
+        assertTrue(plain, "--seal" !in plain && " --hostname selkie " in plain)
+        assertEquals(listOf("/system/bin/su", "-c", "find /files/guest/run -mindepth 1 -delete; find '/files/a b/tmp' -mindepth 1 -delete"),
+            RootShell.clear("/system/bin/su", listOf(File("/files/guest/run"), File("/files/a b/tmp"))))
     }
 
     @Test fun downloadedEnterPassesLauncherEnvironment() {

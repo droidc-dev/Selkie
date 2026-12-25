@@ -59,4 +59,37 @@ class GuestClipboardTest {
         assertTrue(offers.wants(c, null))
         assertFalse(offers.wants(c, null))
     }
+
+    @org.junit.Rule @JvmField val tmp = org.junit.rules.TemporaryFolder()
+
+    @Test fun one_copied_image_is_kept_and_only_of_a_carried_type_and_size() {
+        val cache = tmp.newFolder("cache")
+        val png = GuestClipboard.saveImage(cache, "image/png", byteArrayOf(1, 2, 3))!!
+        assertEquals("clip.png", png.name)
+        val jpg = GuestClipboard.saveImage(cache, "image/jpeg", byteArrayOf(4))!!
+        assertEquals(listOf("clip.jpg"), jpg.parentFile!!.list()!!.toList())
+        assertNull(GuestClipboard.saveImage(cache, "image/svg+xml", byteArrayOf(1)))
+        assertNull(GuestClipboard.saveImage(cache, "image/png", ByteArray(0)))
+        assertNull(GuestClipboard.saveImage(cache, "image/png", ByteArray(GuestClipboard.MAX_IMAGE + 1)))
+    }
+
+    @Test fun reading_stops_at_the_limit() {
+        assertEquals(3, GuestClipboard.limited(byteArrayOf(1, 2, 3).inputStream(), 3)!!.size)
+        assertNull(GuestClipboard.limited(byteArrayOf(1, 2, 3, 4).inputStream(), 3))
+        assertNull(GuestClipboard.limited(ByteArray(0).inputStream(), 3))
+    }
+
+    @Test fun a_clip_with_an_image_names_the_type_selkie_carries() {
+        assertEquals("image/png", GuestClipboard.imageType(ClipDescription("x", arrayOf("image/png"))))
+        assertNull(GuestClipboard.imageType(ClipDescription("x", arrayOf("image/webp"))))
+        assertNull(GuestClipboard.imageType(null))
+    }
+
+    @Test fun a_drop_is_text_or_a_carried_image_or_nothing() {
+        assertEquals("text/plain", GuestClipboard.dropType(ClipDescription("x", arrayOf("text/plain"))))
+        assertEquals("text/plain", GuestClipboard.dropType(ClipDescription("x", arrayOf("text/html", "image/png"))))
+        assertEquals("image/jpeg", GuestClipboard.dropType(ClipDescription("x", arrayOf("image/jpeg"))))
+        assertNull(GuestClipboard.dropType(ClipDescription("x", arrayOf("application/pdf"))))
+        assertNull(GuestClipboard.dropType(null))
+    }
 }

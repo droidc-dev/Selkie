@@ -52,6 +52,7 @@ use wayland_server::{
 
 mod clipboard;
 mod nested;
+pub mod tablet;
 mod text_input;
 
 pub use nested::{
@@ -74,6 +75,18 @@ pub enum Command {
     ClipboardSink(Option<Box<dyn ClipboardSink>>),
     /// The platform clipboard's text, offered to clients as the selection (`None`: it has no text).
     Clipboard(Option<String>),
+    /// An image on the platform's clipboard, offered to clients under its MIME type.
+    ClipboardImage(String, Vec<u8>),
+    /// A stylus event from the platform (see [`tablet`]).
+    Stylus(tablet::Stylus),
+    /// Something dropped on the output from the platform at output pixel (x, y): text
+    /// (`text/plain`, UTF-8) or an image of a carried type.
+    Drop {
+        x: f64,
+        y: f64,
+        mime: String,
+        bytes: Vec<u8>,
+    },
     /// Where the focused text field's state goes (Android's keyboard); `None` stops sending it.
     TextInputSink(Option<Box<dyn TextInputSink>>),
     /// Composed text from the platform's input method, for the focused text field.
@@ -251,6 +264,11 @@ fn run(
     dh.create_global::<State, xdg_wm_base::XdgWmBase, ()>(5, ());
     dh.create_global::<State, wl_data_device_manager::WlDataDeviceManager, ()>(3, ());
     dh.create_global::<State, zwp_text_input_manager_v3::ZwpTextInputManagerV3, ()>(1, ());
+    dh.create_global::<
+        State,
+        wayland_protocols::wp::tablet::zv2::server::zwp_tablet_manager_v2::ZwpTabletManagerV2,
+        (),
+    >(1, ());
     dh.create_global::<State, wp_viewporter::WpViewporter, ()>(1, ());
     // Desktop sessions stay unscaled: they get no fractional scale to follow.
     if app.is_some() || phone.is_some() {
@@ -317,6 +335,9 @@ fn run(
                 Command::Input(i) => state.input(i),
                 Command::ClipboardSink(s) => state.set_clipboard_sink(s),
                 Command::Clipboard(t) => state.platform_clipboard(t),
+                Command::ClipboardImage(mime, bytes) => state.platform_image(mime, bytes),
+                Command::Drop { x, y, mime, bytes } => state.platform_drop(x, y, mime, bytes),
+                Command::Stylus(s) => state.stylus(s),
                 Command::TextInputSink(s) => state.set_text_input_sink(s),
                 Command::TextInput(u) => state.text_input_update(u),
                 Command::Keymap(l) => state.set_keymap(l),
@@ -516,6 +537,7 @@ pub struct State {
     /// For creating `wl_data_offer`s (set once the display exists).
     dh: Option<DisplayHandle>,
     clipboard: clipboard::Clipboard,
+    tablets: tablet::Tablets,
     text_inputs: text_input::TextInputs,
     nested: nested::Nested,
     /// Session mode: the last pointer position, in view pixels.
@@ -568,6 +590,7 @@ impl State {
             pointer_pos: (0.0, 0.0),
             dh: None,
             clipboard: clipboard::Clipboard::default(),
+            tablets: tablet::Tablets::default(),
             text_inputs: text_input::TextInputs::default(),
             nested: nested::Nested::default(),
             pointer_view: None,
@@ -1486,6 +1509,18 @@ impl State {
         }
         self.update_kb_focus();
         self.recompose();
+    }
+
+    /// The surface at output pixel (x, y) and the point in its own coordinates.
+    pub(super) fn drop_target(&self, x: f64, y: f64) -> Option<(wl_surface::WlSurface, f64, f64)> {
+        if let Some(scale) = self.app {
+            let (x, y) = (x / scale, y / scale);
+            let (_, (s, o)) = self.hit(x, y)?;
+            return Some((s, x - o.0, y - o.1));
+        }
+        let s = self.focused_surface()?;
+        let (x, y) = self.to_surface(x, y);
+        Some((s, x, y))
     }
 
     /// The surface under logical point (x, y), with its origin: popups top to bottom, then the

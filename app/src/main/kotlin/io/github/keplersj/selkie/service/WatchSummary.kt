@@ -11,7 +11,8 @@ internal fun watchContainers(state: ServiceState): List<WatchContainer> = state.
         is DesktopState.Running -> WatchDesktop.Running
         else -> WatchDesktop.None
     }
-    WatchContainer(c.name, desktop, state.sessions.count { it.container == c.name && it.running })
+    WatchContainer(c.name, desktop, state.sessions.count { it.container == c.name && it.running },
+        since = state.desktopStartedAt?.takeIf { desktop == WatchDesktop.Running } ?: 0)
 }
 
 /** Root requests waiting on the phone, for the watch to refuse or leave. */

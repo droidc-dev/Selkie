@@ -136,6 +136,13 @@ data class GuestNotification(
             else -> null
         }
 
+        /**
+         * Whether a notification may take the screen as Android's own alarms and calls do: an alarm
+         * or an incoming call, and only when the app marked it urgent.
+         */
+        fun fullScreen(category: String?, priority: String): Boolean =
+            priority == "urgent" && (category?.substringBefore('.') == "alarm" || category == "call.incoming" || category == "x-gnome.call.incoming")
+
         /** Which of the three desktop channels a priority goes to. */
         fun channelFor(priority: String): String = when (priority) {
             "low" -> CHANNEL_LOW
@@ -202,6 +209,12 @@ class GuestNotifier(private val context: Context, private val isVisible: (String
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
         PackageManager.PERMISSION_GRANTED
 
+    private fun isSilent(n: GuestNotification): Boolean =
+        n.priority == "low" || GuestNotification.splitScopedKey(n.key)?.first?.let(isVisible) == true
+
+    private fun canFullScreen(): Boolean = android.os.Build.VERSION.SDK_INT < 34 ||
+        context.getSystemService(NotificationManager::class.java)?.canUseFullScreenIntent() == true
+
     private fun serviceIntent(action: String, key: String, button: String? = null) =
         Intent(context, SessionService::class.java).setAction(action)
             .putExtra(EXTRA_KEY, key).apply { button?.let { putExtra(EXTRA_BUTTON, it) } }
@@ -250,7 +263,7 @@ class GuestNotifier(private val context: Context, private val isVisible: (String
         }
         val n = (item as GuestNotificationLimiter.Item.Guest).notification
         val tap = PendingIntent.getActivity(context, requestCode("tap", n.key),
-            Intent(context, MainActivity::class.java).setAction(ACTION_TAP).putExtra(EXTRA_KEY, n.key)
+            Intent(context, MainActivity::class.java).setAction(ACTION_TAP).putExtra(EXTRA_KEY, n.key).putExtra(EXTRA_APP, n.appId)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val dismissed = PendingIntent.getService(context, requestCode("dismissed", n.key),
@@ -264,6 +277,7 @@ class GuestNotifier(private val context: Context, private val isVisible: (String
             .setContentText(if (n.job) "Running" else "New notification")
             .setContentIntent(tap)
         if (n.job) public.setProgress(100, n.progress ?: 0, n.progress == null)
+        val icon = channels.entry(container, n.appId, n.appName)?.icon
         val b = branding.notification(NotificationCompat.Builder(context, channel), n.source)
             .setContentTitle(n.title)
             .setContentIntent(tap)
@@ -273,12 +287,17 @@ class GuestNotifier(private val context: Context, private val isVisible: (String
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .extend(NotificationCompat.WearableExtender().setDismissalId(n.key))
+        // The app's own icon beside its words; the small one stays Selkie's.
+        icon?.hostPath?.let { io.github.keplersj.selkie.ui.loadAppIcon(it, icon.format, 192) }?.let { b.setLargeIcon(it) }
+        if (n.job) b.setProgress(100, n.progress ?: 0, n.progress == null)
         if (n.priority == "low" || GuestNotification.splitScopedKey(n.key)?.first?.let(isVisible) == true) b.setSilent(true)
         if (n.body.isNotEmpty()) {
             val body = if (n.bodyMarkup) Html.fromHtml(n.body, Html.FROM_HTML_MODE_COMPACT).toString() else n.body
             b.setContentText(body).setStyle(NotificationCompat.BigTextStyle().bigText(body))
         }
         GuestNotification.androidCategory(n.category)?.let { b.setCategory(it) }
+        // Lights the screen for an urgent alarm or incoming call, where Android lets Selkie (Special access).
+        if (GuestNotification.fullScreen(n.category, n.priority) && !isSilent(n) && canFullScreen()) b.setFullScreenIntent(tap, true)
         b.setPriority(when (n.priority) {
             "low" -> NotificationCompat.PRIORITY_LOW
             "high", "urgent" -> NotificationCompat.PRIORITY_HIGH
@@ -354,6 +373,7 @@ class GuestNotifier(private val context: Context, private val isVisible: (String
         const val ACTION_DISMISSED = "io.github.keplersj.selkie.GUEST_NOTIFICATION_DISMISSED"
         const val ACTION_SUMMARY_DISMISSED = "io.github.keplersj.selkie.GUEST_NOTIFICATION_SUMMARY_DISMISSED"
         const val EXTRA_KEY = "guest_notification_key"
+        const val EXTRA_APP = "guest_notification_app"
         const val EXTRA_BUTTON = "guest_notification_button"
         const val REPLY_TEXT = "guest_notification_reply"
         private const val GROUP = "guest"

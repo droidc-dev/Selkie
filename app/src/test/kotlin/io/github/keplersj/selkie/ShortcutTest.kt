@@ -10,6 +10,8 @@ class ShortcutTest {
     @Test fun ctrlKeysMatchTheDesktopWindowDesign() {
         assertEquals(Shortcut.NewTerminal, shortcutFor(KeyEvent.KEYCODE_T))
         assertEquals(Shortcut.NewContainer, shortcutFor(KeyEvent.KEYCODE_N))
+        assertEquals(Shortcut.Settings, shortcutFor(KeyEvent.KEYCODE_COMMA))
+        assertEquals(Shortcut.Search, shortcutFor(KeyEvent.KEYCODE_F))
         assertNull(shortcutFor(KeyEvent.KEYCODE_Q))
     }
 

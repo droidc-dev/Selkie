@@ -38,6 +38,11 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
 
     private val clips = context.getSystemService(ClipboardManager::class.java)
     private val offers = GuestClipboard.Offers()
+
+    /** Whether Android's clip may be offered to the container on screen; its level decides (see `Trust`). */
+    var clipboardAllowed: () -> Boolean = { false }
+    /** Whether the container's players are in Android's media controls, so its media keys are too. */
+    var mediaShared: () -> Boolean = { false }
     private val clipChanged = ClipboardManager.OnPrimaryClipChangedListener {
         if (hasWindowFocus()) offerClipboard()
     }
@@ -83,6 +88,7 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
     }
 
     override fun onDetachedFromWindow() {
+        GuestClipboard.shows(this, null)
         clips?.removePrimaryClipChangedListener(clipChanged)
         inputs?.unregisterInputDeviceListener(deviceChanges)
         layouts.clear()
@@ -137,10 +143,59 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
         if (hasWindowFocus) offerClipboard() else GamepadBridge.current?.releaseAll()
     }
 
+    /**
+     * Something dragged from another Android app (split screen, a desktop window): text or an image
+     * dropped here goes to the Linux app under the finger. Under the same rule as the clipboard, and
+     * only for an app shown on its own; a whole desktop ignores drags from outside it.
+     */
+    override fun onDragEvent(event: android.view.DragEvent): Boolean {
+        when (event.action) {
+            android.view.DragEvent.ACTION_DRAG_STARTED ->
+                return compositor() != null && clipboardAllowed() && GuestClipboard.dropType(event.clipDescription) != null
+            android.view.DragEvent.ACTION_DROP -> {
+                val c = compositor() ?: return false
+                if (!clipboardAllowed()) return false
+                val type = GuestClipboard.dropType(event.clipDescription) ?: return false
+                val clip = event.clipData ?: return false
+                val (x, y) = event.x to event.y
+                if (type == GuestClipboard.TEXT) {
+                    val text = (0 until clip.itemCount).firstNotNullOfOrNull { clip.getItemAt(it).text }?.toString()
+                    val bytes = text?.toByteArray()?.takeIf { it.isNotEmpty() && it.size <= GuestClipboard.MAX_IMAGE } ?: return false
+                    c.drop(x, y, type, bytes)
+                    return true
+                }
+                val uri = (0 until clip.itemCount).firstNotNullOfOrNull { clip.getItemAt(it).uri } ?: return false
+                // Android lets the receiving activity read a dragged file only through this, until it is released.
+                val grant = (context as? android.app.Activity)?.requestDragAndDropPermissions(event)
+                val app = context.applicationContext
+                Thread({
+                    val bytes = runCatching {
+                        app.contentResolver.openTypedAssetFileDescriptor(uri, type, null)?.createInputStream()
+                            ?.use { GuestClipboard.limited(it, GuestClipboard.MAX_IMAGE) }
+                    }.getOrNull()
+                    grant?.release()
+                    if (bytes != null) post { if (compositor() === c) c.drop(x, y, type, bytes) }
+                }, "selkie-drop").start()
+                return true
+            }
+        }
+        return true
+    }
+
     /** Offers Android's clip to guest apps, if it is new to this compositor. */
     fun offerClipboard() {
         val c = compositor() ?: return
-        if (offers.wants(c, clips?.primaryClipDescription)) c.setClipboard(GuestClipboard.read(context))
+        if (!clipboardAllowed()) return
+        val desc = clips?.primaryClipDescription
+        if (!offers.wants(c, desc)) return
+        val image = GuestClipboard.imageType(desc)?.takeIf { desc?.hasMimeType("text/*") != true }
+        if (image == null) { c.setClipboard(GuestClipboard.read(context)); return }
+        // An image and no text: read off the main thread, and only offered if it is still the clip.
+        val app = context.applicationContext
+        Thread({
+            val bytes = GuestClipboard.readImage(app, image) ?: return@Thread
+            post { if (compositor() === c && clips?.primaryClipDescription?.timestamp == desc?.timestamp) c.setClipboardImage(image, bytes) }
+        }, "selkie-clip-image").start()
     }
 
     override fun surfaceCreated(h: SurfaceHolder) {}
@@ -162,6 +217,7 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
 
     /** Hands the current surface to the compositor; for a compositor started after the surface existed. */
     fun attach() {
+        GuestClipboard.shows(this, compositor())
         listenTextInput()
         if (hasWindowFocus()) offerClipboard()
         val (w, h) = size ?: return
@@ -182,6 +238,15 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (e.isFromSource(InputDevice.SOURCE_MOUSE)) return mouse(e)
         requestFocus()
+        if (isStylus(e)) {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> stylus(Stylus.DOWN, e)
+                MotionEvent.ACTION_MOVE -> stylus(Stylus.MOVE, e)
+                MotionEvent.ACTION_UP -> stylus(Stylus.UP, e)
+                MotionEvent.ACTION_CANCEL -> stylus(Stylus.OUT, e)
+            }
+            return true
+        }
         val i = e.actionIndex
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN ->
@@ -191,6 +256,25 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP ->
                 send(NativeCompositor.TOUCH_UP, e.getPointerId(i))
             MotionEvent.ACTION_CANCEL -> send(NativeCompositor.TOUCH_CANCEL)
+        }
+        return true
+    }
+
+    /** A pen or its eraser end, alone on the screen; a finger beside it stays a touch. */
+    private fun isStylus(e: MotionEvent): Boolean = e.pointerCount == 1 &&
+        e.getToolType(0).let { it == MotionEvent.TOOL_TYPE_STYLUS || it == MotionEvent.TOOL_TYPE_ERASER }
+
+    private fun stylus(phase: Int, e: MotionEvent) {
+        val (tx, ty) = Stylus.tilt(e.getAxisValue(MotionEvent.AXIS_TILT), e.orientation)
+        compositor()?.stylus(phase, e.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER, e.x, e.y, e.pressure, tx, ty)
+    }
+
+    override fun onHoverEvent(e: MotionEvent): Boolean {
+        if (!isStylus(e)) return super.onHoverEvent(e)
+        when (e.actionMasked) {
+            MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> stylus(Stylus.HOVER, e)
+            // Android also says "exit" as the pen touches down; the Down that follows brings it back.
+            MotionEvent.ACTION_HOVER_EXIT -> stylus(Stylus.OUT, e)
         }
         return true
     }
@@ -210,8 +294,8 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
 
     override fun onGenericMotionEvent(e: MotionEvent): Boolean {
         // Sticks, triggers and d-pads go to the guest as a controller, not through the compositor.
-        if (GamepadBridge.current?.motion(e) == true) return true
-        if (!e.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) return super.onGenericMotionEvent(e)
+        if (gamepadMotion?.invoke(e) == true || GamepadBridge.current?.motion(e) == true) return true
+        if (!e.isFromSource(InputDevice.SOURCE_CLASS_POINTER) || isStylus(e)) return super.onGenericMotionEvent(e)
         when (e.actionMasked) {
             MotionEvent.ACTION_HOVER_MOVE -> send(NativeCompositor.POINTER_MOTION, x = e.x, y = e.y)
             // wl_pointer.axis: about 10 units per wheel notch, positive is down/right.
@@ -222,9 +306,13 @@ class CompositorView(context: Context, private val compositor: () -> NativeCompo
         return true
     }
 
+    /** Game controllers of a root-mode container, asked before [GamepadBridge] (see `SessionService.gamepadKey`). */
+    var gamepadKey: ((KeyEvent) -> Boolean)? = null
+    var gamepadMotion: ((MotionEvent) -> Boolean)? = null
+
     private fun key(e: KeyEvent, pressed: Boolean): Boolean {
-        if (GamepadBridge.current?.key(e) == true) return true
-        if (e.keyCode == KeyEvent.KEYCODE_BACK) return false
+        if (gamepadKey?.invoke(e) == true || GamepadBridge.current?.key(e) == true) return true
+        if (e.keyCode == KeyEvent.KEYCODE_BACK || KeyMap.androidHandles(e.keyCode, mediaShared())) return false
         val code = KeyMap.evdev(e.keyCode, e.scanCode) ?: return false
         followLayout(e.device)
         send(NativeCompositor.KEY, code, pressed)

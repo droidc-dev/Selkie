@@ -17,6 +17,7 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import io.github.keplersj.selkie.engine.EngineEnv
+import io.github.keplersj.selkie.platform.Gamepads
 import java.io.File
 import java.io.InputStream
 import java.util.concurrent.ArrayBlockingQueue
@@ -101,7 +102,8 @@ class GamepadBridge(private val context: Context, private val env: EngineEnv) {
     private fun added(deviceId: Int) {
         if (stopped || deviceId in pads) return
         val device = input.getInputDevice(deviceId) ?: return
-        if (device.isVirtual || !isController(device)) return
+        // A device root made for a root-mode container comes back from Android as one more controller.
+        if (device.isVirtual || Gamepads.ours(device.name) || !isController(device)) return
         val slot = (0 until MAX_PADS).firstOrNull { n -> pads.values.none { it.slot == n } } ?: return
         val socket = env.gamepadSocket(slot)
         val server = try { LocalServerSocket(socket) } catch (e: Exception) {
@@ -132,8 +134,8 @@ class GamepadBridge(private val context: Context, private val env: EngineEnv) {
     }
 
     private fun isController(device: InputDevice): Boolean =
-        device.sources and InputDevice.SOURCE_GAMEPAD == InputDevice.SOURCE_GAMEPAD ||
-            device.sources and InputDevice.SOURCE_JOYSTICK == InputDevice.SOURCE_JOYSTICK
+        (device.sources and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
+            (device.sources and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
 
     private fun clear() {
         dir.mkdirs()

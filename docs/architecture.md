@@ -508,8 +508,9 @@ create a device with uinput either, so Selkie's proot plays the device (`third_p
 
 Not there: 32-bit guest programs (see the patch), gyro and touchpads, `/dev/input/js*`, hidraw (so Steam Input sees
 an Xbox pad, never a DualSense as itself), `/dev/uinput` (so Steam Input can't create its own virtual pad; games
-read the device directly), udev entries (SDL falls back to scanning and watching `/dev/input`), and root mode,
-which doesn't run proot. None of this has run on a phone or tablet yet. The proot half is tested on x86_64 Linux
+read the device directly), udev entries (SDL falls back to scanning and watching `/dev/input`). Root mode doesn't run
+proot: there `droidc gamepad` makes kernel devices as root, and `SessionService.gamepadKey` and `gamepadMotion`
+take the input first (`platform/Gamepads`). None of this has run on a phone or tablet yet. The proot half is tested on x86_64 Linux
 with a stand-in for this end. On the Android emulator, GamepadBridge described a virtual controller and a guest
 program under the app's proot opened it and read its identity, buttons and axis ranges; button and stick events
 from a session's window, and rumble, have only the unit tests.
@@ -521,8 +522,10 @@ Vulkan (Selkie #109, droidc #73): the guest's Mesa has a driver, Venus, that sen
 and Selkie runs the other end, virglrenderer's vtest server (`third_party/virglrenderer`, in builds that have
 `libvirgl_test_server.so` and `libvirgl_render_server.so`), which makes the same calls on Android's Vulkan driver.
 
-- The server listens on `files/gpu/vtest.sock`, bound at every container's `/run/selkie-gpu`; the guest gets the
-  path as `SELKIE_VENUS_SOCKET` and nothing else. Each guest Vulkan client gets its own render process. Its output
+- The server listens on `files/gpu/vtest.sock`, bound at the container's `/run/selkie-gpu` when its image is trusted
+  (`Bridge.Gpu`; decided when the container starts, so a change waits for its next start); the guest gets the path
+  as `SELKIE_VENUS_SOCKET` and nothing else. Containers without root are one Android user and one trust group, which
+  is why they can share a server whose clients have to trust each other. Root mode has no render server. Each guest Vulkan client gets its own render process. Its output
   is `files/gpu/venus.log`, which the guest reads as `/run/selkie-gpu/venus.log`.
 - A program uses it when started with `VN_DEBUG=vtest`, `VTEST_SOCKET_NAME=$SELKIE_VENUS_SOCKET` and Mesa's virtio
   driver as its only Vulkan driver (`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/virtio_icd.<arch>.json`). The image

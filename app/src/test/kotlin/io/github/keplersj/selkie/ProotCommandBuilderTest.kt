@@ -51,6 +51,23 @@ class ProotCommandBuilderTest {
         assertEquals("/files/gamepad", inv.env["PROOT_EVDEV"])
     }
 
+    @Test fun anAppInTheDesktopWaitsForItsDisplayAndJoinsIt() {
+        val inv = ProotCommandBuilder(TestEnv.env(), spec).inDesktop(listOf("gnome-text-editor", "a b"))
+        assertEquals(listOf("/bin/sh", "-c", ProotCommandBuilder.WAIT_FOR_DESKTOP, "selkie", "gnome-text-editor", "a b"), inv.argv.takeLast(6))
+        // The desktop's own display, not Selkie's compositor.
+        assertNull(inv.env["WAYLAND_DISPLAY"])
+
+        val run = Files.createTempDirectory("desktop").toFile()
+        val record = File(run, ProotCommandBuilder.DESKTOP_RECORD)
+        try {
+            val p = ProcessBuilder("/bin/sh", "-c", ProotCommandBuilder.WAIT_FOR_DESKTOP.replace("/usr/bin/droidc supervise --", "printf '%s|'"),
+                "selkie", "gnome-text-editor", "a b").apply { environment()["XDG_RUNTIME_DIR"] = run.path }.start()
+            assertFalse(p.waitFor(300, java.util.concurrent.TimeUnit.MILLISECONDS))
+            record.parentFile!!.mkdirs(); record.writeText("")
+            assertEquals("gnome-text-editor|a b|", p.inputStream.readBytes().decodeToString())
+        } finally { record.delete(); record.parentFile?.delete(); run.delete() }
+    }
+
     @Test fun theGpuIsOfferedOnlyByABuildThatHasTheRenderServer() {
         val without = ProotCommandBuilder(TestEnv.env(), spec).interactiveShell()
         assertFalse(without.argv.any { it.endsWith(":/run/selkie-gpu") })
@@ -68,6 +85,12 @@ class ProotCommandBuilderTest {
             val inv = ProotCommandBuilder(env, spec).interactiveShell()
             assertTrue(inv.argv.windowed(2).contains(listOf("-b", "${env.gpuDir.path}:/run/selkie-gpu")))
             assertEquals("/run/selkie-gpu/vtest.sock", inv.env["SELKIE_VENUS_SOCKET"])
+            // Not to a container whose image nobody vouched for, nor to its fake-root commands.
+            val untrusted = ProotCommandBuilder(env, spec, gpu = false)
+            for (i in listOf(untrusted.interactiveShell(), untrusted.spawnServer())) {
+                assertFalse(i.argv.any { it.endsWith(":/run/selkie-gpu") })
+                assertNull(i.env["SELKIE_VENUS_SOCKET"])
+            }
             // A session opts in; nothing makes Venus every program's Vulkan.
             assertNull(inv.env["VN_DEBUG"]); assertNull(inv.env["VK_DRIVER_FILES"]); assertNull(inv.env["VTEST_SOCKET_NAME"])
 

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and earlier. Only the list of containers travels (ContainerMemo): a container itself is
+     gigabytes, and everything about trust is asked again on the new phone. -->
+<full-backup-content>
+    <include domain="sharedpref" path="transfer.xml" />
+</full-backup-content>

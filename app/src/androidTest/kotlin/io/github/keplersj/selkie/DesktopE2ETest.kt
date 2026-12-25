@@ -164,7 +164,7 @@ class DesktopE2ETest {
 
     private fun configure(s: SessionService, renderer: String, exec: String, services: String?, name: String) {
         var err: String? = "pending"
-        inst.runOnMainSync { s.configureSession(renderer, exec, services, name) { err = it } }
+        inst.runOnMainSync { s.configureSession(renderer, exec, services, name, emptyList()) { err = it } }
         waitFor("session override", 120_000) { err != "pending" }
         assertNull("droidc session set: $err", err)
         waitFor("session in shell-spec", 120_000) {
@@ -870,6 +870,10 @@ class DesktopE2ETest {
         waitFor("the container's apps", 5 * 60_000L, 2000) { s.state.value.apps?.apps?.any { it.id == id } == true }
         val app = s.state.value.apps!!.apps.first { it.id == id }
         val container = s.state.value.container
+        // A home screen icon opens its app only while the container is connected to Android.
+        waitFor("trust", 60_000) { s.state.value.trustLoaded }
+        inst.runOnMainSync { s.setConnected(container, true) }
+        waitFor("$container connected", 30_000) { s.allows(container, io.github.keplersj.selkie.trust.Bridge.HomeScreen) }
         val dm = ctx.resources.displayMetrics
         log("display ${dm.widthPixels}x${dm.heightPixels} density=${dm.density}")
         ctx.startActivity(io.github.keplersj.selkie.platform.AppShortcuts.intent(ctx, container, app)

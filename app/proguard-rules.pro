@@ -15,6 +15,8 @@
 -keep interface io.github.keplersj.selkie.display.NativeCompositor$ClipboardListener { *; }
 -keepclassmembers class * implements io.github.keplersj.selkie.display.NativeCompositor$ClipboardListener {
     void copied(java.lang.String);
+    void copiedImage(java.lang.String, byte[]);
+    void dragged(java.lang.String, byte[]);
 }
 # The compositor calls TextInputListener.changed over JNI, by name.
 -keep interface io.github.keplersj.selkie.display.NativeCompositor$TextInputListener { *; }

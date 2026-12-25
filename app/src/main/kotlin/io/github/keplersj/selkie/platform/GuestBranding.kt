@@ -28,6 +28,11 @@ internal class GuestBranding(private val container: String) {
     fun notification(builder: Notification.Builder, detail: String? = null): Notification.Builder =
         builder.setSmallIcon(R.drawable.ic_guest_notification).setSubText(label(detail))
 
+    /** The same with the app's own icon, which only the older constructor takes. */
+    @Suppress("DEPRECATION")
+    fun taskDescription(name: String, icon: android.graphics.Bitmap): ActivityManager.TaskDescription =
+        ActivityManager.TaskDescription(label(name), icon)
+
     fun taskDescription(name: String): ActivityManager.TaskDescription =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ActivityManager.TaskDescription.Builder()

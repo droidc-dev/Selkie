@@ -29,7 +29,7 @@ import io.github.keplersj.selkie.watch.WatchRootRequest
 
 // The canvas's Watch artboard, for what a watch can do today: a remote for Selkie on the phone. The list
 // shows the phone's containers, running ones first; a container's screen stops its desktop or closes its
-// terminals, each after a second tap. Containers on the watch itself wait for Baikal.
+// terminals, each after a second tap. The watch's own container is in WatchLocalScreens.kt.
 
 /** Selkie's sea-teal dark scheme on a watch's black. */
 private val SelkieWatchColors = ColorScheme(
@@ -54,7 +54,10 @@ private fun Muted(text: String) = Text(
     textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
 )
 
-/** The phone's containers, then the watch's own (coming later). [loaded] is false until the first read. */
+/**
+ * The phone's containers, then the watch's own. [loaded] is false until the first read. [canRun] is
+ * whether this watch has an engine; [local] is its container, if it has one.
+ */
 /** The lists start under the round screen's top edge, not with their second item centred. */
 private val ListPadding = PaddingValues(start = 10.dp, top = 28.dp, end = 10.dp, bottom = 40.dp)
 
@@ -65,6 +68,10 @@ fun WatchHome(
     onOpen: (String) -> Unit,
     onOpenRoot: (WatchRootRequest) -> Unit = {},
     state: ScalingLazyListState = rememberScalingLazyListState(),
+    canRun: Boolean = false,
+    local: WatchLocal? = null,
+    onOpenLocal: () -> Unit = {},
+    onNew: () -> Unit = {},
 ) {
     ScalingLazyColumn(
         Modifier.fillMaxSize(), state = state, autoCentering = null, contentPadding = ListPadding,
@@ -97,9 +104,22 @@ fun WatchHome(
             }
         }
         item { ListHeader { Text("On this watch") } }
-        item {
-            OutlinedButton(onClick = {}, enabled = false, modifier = Modifier.fillMaxWidth(),
-                secondaryLabel = { Text("Coming later") }, label = { Text("Baikal") })
+        if (!canRun) {
+            item { Muted("This watch can't run containers itself.") }
+        } else {
+            if (local != null) item(key = "local") {
+                Button(onClick = onOpenLocal, modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        secondaryContentColor = MaterialTheme.colorScheme.onPrimaryContainer),
+                    secondaryLabel = { Text(local.line) }, label = { Text("This watch") })
+            }
+            item {
+                OutlinedButton(onClick = onNew, modifier = Modifier.fillMaxWidth(),
+                    secondaryLabel = if (local != null) ({ Text("Replaces ${local.name}") }) else null,
+                    label = { Text("New container") })
+            }
         }
     }
 }
@@ -209,7 +229,7 @@ fun WatchRootScreen(
 }
 
 @Composable
-private fun ConfirmButton(label: String, again: String, armed: Boolean, onArm: () -> Unit, onConfirm: () -> Unit) {
+internal fun ConfirmButton(label: String, again: String, armed: Boolean, onArm: () -> Unit, onConfirm: () -> Unit) {
     if (armed) {
         Button(
             onClick = onConfirm, modifier = Modifier.fillMaxWidth(),

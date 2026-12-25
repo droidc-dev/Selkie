@@ -37,10 +37,10 @@ val nativeLibs = listOf(
     "libselkie_compositor.so",
 )
 
-// Staged when the engine build has them and left out otherwise: droidc's udmabuf shim (crates/bufshim) is
-// newer than some pinned engines, and Selkie uses it only when it is there. The same for the GPU render
-// server (third_party/virglrenderer), which a local build may not have built.
-val optionalNativeLibs = listOf("libbufshim.so", "libvirgl_test_server.so", "libvirgl_render_server.so")
+// Staged when the engine build has them and left out otherwise: droidc's udmabuf shim (crates/bufshim) and
+// OpenXR runtime (crates/xrshim) are newer than some pinned engines, and Selkie uses each only when it is
+// there. The same for the GPU render server (third_party/virglrenderer), which a local build may not have built.
+val optionalNativeLibs = listOf("libbufshim.so", "libxrshim.so", "libvirgl_test_server.so", "libvirgl_render_server.so")
 
 // Native binaries are not committed. They are copied into src/main/jniLibs/<abi>/ from
 //   -Pselkie.nativeBinDir=<dir>   (layout <dir>/<abi>/lib*.so)   or   third_party/bin/<abi>/
@@ -107,14 +107,16 @@ tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(stageNativeLi
 
 android {
     namespace = "io.github.keplersj.selkie"
-    compileSdk = 36
+    compileSdk {
+        version = release(37) { minorApiLevel = 0 }
+    }
     // Android Automotive's driving state; the library is on the car's system image, not in the APK.
     useLibrary("android.car")
 
     defaultConfig {
         applicationId = "io.github.keplersj.selkie"
         minSdk = 29
-        targetSdk = 35
+        targetSdk = 37
         versionCode = appVersionCode
         versionName = appVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -170,6 +172,8 @@ android {
     sourceSets.getByName("main").kotlin.srcDir("src/main/kotlin")
     // What the phone and the watch say to each other, shared with :wear.
     sourceSets.getByName("main").kotlin.srcDir(rootProject.file("shared/watch/kotlin"))
+    // The engine's client and the guest's command line, shared with :wear, which runs containers too.
+    sourceSets.getByName("main").kotlin.srcDir(rootProject.file("shared/engine/kotlin"))
     sourceSets.getByName("main").kotlin.srcDir(if (wearRemote) "src/wear/kotlin" else "src/nowear/kotlin")
     // Helpers for both unit and device tests.
     sourceSets.getByName("test").kotlin.srcDir("src/sharedTest/kotlin")
@@ -252,6 +256,7 @@ dependencies {
     implementation(libs.termux.terminal.emulator)
     implementation(libs.xr.compose)
     implementation(libs.xr.runtime)
+    implementation(libs.xr.arcore)
     implementation(libs.xr.scenecore)
     if (wearRemote) {
         implementation(libs.play.services.wearable)

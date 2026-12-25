@@ -11,28 +11,28 @@ class ImageCatalogTest {
 
     @Test fun phoneOrderPutsTheFittingVariantFirstThenAnyDevice() {
         assertEquals(
-            listOf("Hooded", "Ringed", "Monk", "Harbor", "Elephant", "Baikal", "Weddell"),
+            listOf("Hooded", "Harp", "Ribbon", "Monk", "Harbor", "Ringed", "Elephant", "Leopard", "Baikal", "Weddell"),
             names(DeviceClass.Phone),
         )
     }
 
     @Test fun tabletAndXrOrder() {
         assertEquals(
-            listOf("Harbor", "Monk", "Hooded", "Ringed", "Elephant", "Baikal", "Weddell"),
+            listOf("Harbor", "Ringed", "Ribbon", "Monk", "Hooded", "Harp", "Elephant", "Leopard", "Baikal", "Weddell"),
             names(DeviceClass.Tablet),
         )
         assertEquals(
-            listOf("Harbor", "Weddell", "Monk", "Hooded", "Ringed", "Elephant", "Baikal"),
+            listOf("Harbor", "Weddell", "Monk", "Hooded", "Harp", "Ringed", "Ribbon", "Elephant", "Leopard", "Baikal"),
             names(DeviceClass.Xr),
         )
         assertEquals(
-            listOf("Harbor", "Hooded", "Ringed", "Monk", "Elephant", "Baikal", "Weddell"),
+            listOf("Harbor", "Hooded", "Harp", "Ribbon", "Monk", "Ringed", "Elephant", "Leopard", "Baikal", "Weddell"),
             names(DeviceClass.Foldable),
         )
     }
 
     @Test fun theFittingSignedImageIsPreselected() {
-        assertEquals(ImageSelection.Tuned("Hooded"), ImageCatalog.defaultSelection(DeviceClass.Phone))
+        assertEquals(ImageSelection.Tuned("Monk"), ImageCatalog.defaultSelection(DeviceClass.Phone))
         assertEquals(ImageSelection.Tuned("Harbor"), ImageCatalog.defaultSelection(DeviceClass.Tablet))
         assertEquals(ImageSelection.Tuned("Monk"), ImageCatalog.defaultSelection(DeviceClass.Tv))
     }
@@ -48,12 +48,14 @@ class ImageCatalogTest {
     }
 
     @Test fun pinnipedOsDroidcImagesArePublished() {
-        val refs = ImageCatalog.tuned.filter { it.ready }.associate { it.name to it.ref }
+        val refs = ImageCatalog.tuned.filter { it.ref != null }.associate { it.name to it.ref }
         assertEquals(mapOf(
             "Harbor" to "ghcr.io/pinniped-os/harbor:fedora-droidc",
             "Monk" to "ghcr.io/pinniped-os/monk:fedora-droidc",
             "Hooded" to "ghcr.io/pinniped-os/hooded:fedora-droidc",
         ), refs)
+        // Published, but its session doesn't start, so it is listed and can't be chosen.
+        assertEquals(listOf("Hooded"), ImageCatalog.tuned.filter { it.ref != null && !it.ready }.map { it.name })
     }
 
     @Test fun anUnpublishedVariantResolvesToNothing() {
@@ -132,7 +134,7 @@ class ImageCatalogTest {
     }
 
     @Test fun publishedPinnipedOsImagesAreSigned() {
-        assertEquals(ImageCatalog.tuned.filter { it.ready }, ImageCatalog.tuned.filter { it.signed })
+        assertEquals(ImageCatalog.tuned.filter { it.ref != null }, ImageCatalog.tuned.filter { it.signed })
         for (name in listOf("Harbor", "Monk", "Hooded")) {
             assertTrue(ImageCatalog.resolve(ImageSelection.Tuned(name), "")!!.signed)
         }

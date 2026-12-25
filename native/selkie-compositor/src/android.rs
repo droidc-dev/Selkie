@@ -319,6 +319,132 @@ impl ClipboardSink for JavaClipboard {
             let _ = env.exception_clear();
         }
     }
+
+    fn dragged(&mut self, mime: &str, bytes: Vec<u8>) {
+        let Ok(mut env) = self.vm.attach_current_thread() else {
+            return;
+        };
+        let (Ok(m), Ok(b)) = (env.new_string(mime), env.byte_array_from_slice(&bytes)) else {
+            return;
+        };
+        let r = env.call_method(
+            self.listener.as_obj(),
+            "dragged",
+            "(Ljava/lang/String;[B)V",
+            &[JValue::Object(&m), JValue::Object(&b)],
+        );
+        if r.is_err() && env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+        }
+    }
+
+    fn copied_image(&mut self, mime: &str, bytes: Vec<u8>) {
+        let Ok(mut env) = self.vm.attach_current_thread() else {
+            return;
+        };
+        let (Ok(m), Ok(b)) = (env.new_string(mime), env.byte_array_from_slice(&bytes)) else {
+            return;
+        };
+        let r = env.call_method(
+            self.listener.as_obj(),
+            "copiedImage",
+            "(Ljava/lang/String;[B)V",
+            &[JValue::Object(&m), JValue::Object(&b)],
+        );
+        if r.is_err() && env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+        }
+    }
+}
+
+/// An image on Android's clipboard, offered to guest clients under `mime`.
+#[no_mangle]
+pub extern "system" fn Java_io_github_keplersj_selkie_display_NativeCompositor_nativeSetClipboardImage<
+    'l,
+>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    h: jlong,
+    mime: JString<'l>,
+    bytes: jni::objects::JByteArray<'l>,
+) {
+    let Some(h) = handle(h) else { return };
+    if mime.is_null() || bytes.is_null() {
+        return;
+    }
+    let Ok(mime) = env.get_string(&mime).map(String::from) else {
+        return;
+    };
+    let Ok(bytes) = env.convert_byte_array(&bytes) else {
+        return;
+    };
+    h.send(server::Command::ClipboardImage(mime, bytes));
+}
+
+/// A stylus event at view pixel (x, y). `phase`: 0 hover, 1 down, 2 move, 3 up, 4 out.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_io_github_keplersj_selkie_display_NativeCompositor_nativeStylus<'l>(
+    _: JNIEnv<'l>,
+    _: JClass<'l>,
+    h: jlong,
+    phase: jint,
+    eraser: jboolean,
+    x: jfloat,
+    y: jfloat,
+    pressure: jfloat,
+    tilt_x: jfloat,
+    tilt_y: jfloat,
+) {
+    use server::tablet::Phase;
+    let Some(h) = handle(h) else { return };
+    let phase = match phase {
+        0 => Phase::Hover,
+        1 => Phase::Down,
+        2 => Phase::Move,
+        3 => Phase::Up,
+        4 => Phase::Out,
+        _ => return,
+    };
+    h.send(server::Command::Stylus(server::tablet::Stylus {
+        phase,
+        eraser: eraser == JNI_TRUE,
+        x: f64::from(x),
+        y: f64::from(y),
+        pressure: f64::from(pressure),
+        tilt_x: f64::from(tilt_x),
+        tilt_y: f64::from(tilt_y),
+    }));
+}
+
+/// Something dragged from an Android app and dropped on the view at pixel (x, y): UTF-8 text as
+/// `text/plain`, or an image.
+#[no_mangle]
+pub extern "system" fn Java_io_github_keplersj_selkie_display_NativeCompositor_nativeDrop<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    h: jlong,
+    x: jfloat,
+    y: jfloat,
+    mime: JString<'l>,
+    bytes: jni::objects::JByteArray<'l>,
+) {
+    let Some(h) = handle(h) else { return };
+    if mime.is_null() || bytes.is_null() {
+        return;
+    }
+    let Ok(mime) = env.get_string(&mime).map(String::from) else {
+        return;
+    };
+    let Ok(bytes) = env.convert_byte_array(&bytes) else {
+        return;
+    };
+    h.send(server::Command::Drop {
+        x: f64::from(x),
+        y: f64::from(y),
+        mime,
+        bytes,
+    });
 }
 
 /// `listener` (a `NativeCompositor.ClipboardListener`, or null to stop) receives the text guest

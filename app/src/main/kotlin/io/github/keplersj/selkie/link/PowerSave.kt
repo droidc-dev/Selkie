@@ -11,17 +11,25 @@ import kotlinx.serialization.json.put
 
 /**
  * Android's battery saver, as `droidc host-link` takes it in a `power-save` line: GNOME's power mode
- * follows it through droidc's power-profiles-daemon stand-in (`power-saver` or `balanced`).
+ * follows it through droidc's power-profiles-daemon stand-in (`power-saver` or `balanced`). A device that
+ * gets hot asks for the same: it is the one signal Linux apps already know for "do less".
  */
 object PowerSave {
     fun line(on: Boolean): String = buildJsonObject {
         put("kind", "power-save")
         put("on", on)
     }.toString()
+
+    /**
+     * Whether the device is hot enough that Linux apps should slow down: from Android's "severe", where Android itself starts holding back, until it is back under "moderate",
+     * so the profile doesn't flap at the edge.
+     */
+    fun hot(thermal: Int, wasHot: Boolean): Boolean =
+        thermal >= PowerManager.THERMAL_STATUS_SEVERE || (wasHot && thermal >= PowerManager.THERMAL_STATUS_MODERATE)
 }
 
 /**
- * Sends [onChange] the battery saver's line each time it changes (`ACTION_POWER_SAVE_MODE_CHANGED`),
+ * Sends [onChange] the line each time the battery saver (`ACTION_POWER_SAVE_MODE_CHANGED`) or the heat changes it,
  * and [current] for a link that just came up.
  */
 class PowerSaveWatcher(private val context: Context, private val onChange: (String) -> Unit) {
@@ -33,10 +41,15 @@ class PowerSaveWatcher(private val context: Context, private val onChange: (Stri
     /** The last line seen, sent again when the guest's link restarts. */
     val current: String? get() = last
 
-    private fun read(c: Context): String? =
-        c.getSystemService(PowerManager::class.java)?.let { PowerSave.line(it.isPowerSaveMode) }
+    @Volatile private var hot = false
+    private val heat = PowerManager.OnThermalStatusChangedListener { update(context) }
 
-    private fun update(c: Context) {
+    private fun read(c: Context): String? = c.getSystemService(PowerManager::class.java)?.let {
+        hot = PowerSave.hot(runCatching { it.currentThermalStatus }.getOrDefault(PowerManager.THERMAL_STATUS_NONE), hot)
+        PowerSave.line(it.isPowerSaveMode || hot)
+    }
+
+    @Synchronized private fun update(c: Context) {
         val line = read(c) ?: return
         if (line != last) { last = line; onChange(line) }
     }
@@ -46,11 +59,14 @@ class PowerSaveWatcher(private val context: Context, private val onChange: (Stri
             ContextCompat.registerReceiver(context, receiver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
                 ContextCompat.RECEIVER_NOT_EXPORTED)
         }
+        runCatching { context.getSystemService(PowerManager::class.java)?.addThermalStatusListener(heat) }
         last = read(context)
     }
 
     fun stop() {
         runCatching { context.unregisterReceiver(receiver) }
+        runCatching { context.getSystemService(PowerManager::class.java)?.removeThermalStatusListener(heat) }
+        hot = false
         last = null
     }
 }

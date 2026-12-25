@@ -35,6 +35,7 @@ class TvAppsTest {
         assertFalse(bigScreen(files))
         assertEquals("dev · ready", tvAppLine("dev", kodi, TvInputs()))
         assertEquals("dev · needs a pointer", tvAppLine("dev", files, TvInputs()))
+        assertEquals("dev · running", tvAppLine("dev", files, TvInputs(), open = true))
         assertEquals("dev · ready", tvAppLine("dev", files, TvInputs(pointer = true)))
     }
 }

@@ -9,8 +9,10 @@ import io.github.keplersj.selkie.engine.apps
 import io.github.keplersj.selkie.engine.launchAvailabilityProblem
 import io.github.keplersj.selkie.engine.unavailableDescription
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AppsModelTest {
@@ -95,5 +97,28 @@ class AppsModelTest {
             hiddenNote(listOf(HiddenApp("a", reason = "no-display"))))
         assertEquals("12 entries are hidden: marked not for display, or program not installed.",
             hiddenNote(List(9) { HiddenApp("a$it", reason = "hidden") } + List(3) { HiddenApp("b$it", reason = "not-installed") }))
+    }
+
+    @Test fun searchTakesEveryWordFromAnyOfTheAppsNames() {
+        val app = AppEntry(id = "org.gnome.TextEditor.desktop", name = "Text Editor", comment = "Edit text files")
+        assertTrue(matchesApp(app, ""))
+        assertTrue(matchesApp(app, "gnome editor"))
+        assertTrue(matchesApp(app, " FILES "))
+        assertFalse(matchesApp(app, "text browser"))
+    }
+
+    @Test fun anAppIsOnTheHomeScreenByItsOwnIconOrAnActions() {
+        val app = AppEntry(id = "a.desktop", name = "A")
+        assertTrue(isPinned(app, setOf("a.desktop")))
+        assertTrue(isPinned(app, setOf("a.desktop#new")))
+        assertFalse(isPinned(app, setOf("a.desktop.other")))
+    }
+
+    @Test fun containersAreFoundByNameOrImage() {
+        val list = listOf(ContainerSummary(name = "work", imageRef = "quay.io/centos-bootc/centos-bootc:stream10", terminals = 0, desktop = false),
+            ContainerSummary(name = "play", imageRef = null, terminals = 0, desktop = false))
+        assertEquals(listOf("work"), matching(list, "centos").map { it.name })
+        assertEquals(listOf("play"), matching(list, "PLA").map { it.name })
+        assertEquals(2, matching(list, " ").size)
     }
 }

@@ -41,6 +41,33 @@ class AppShortcutsTest {
         assertEquals(a, AppShortcuts.intent(ctx, "fedora", editor).data)
     }
 
+    @Test fun anActionsIconOpensThatAction() {
+        val withAction = editor.copy(argv = listOf("gnome-text-editor"), actions = listOf(
+            io.github.keplersj.selkie.engine.AppAction(id = "new-window", name = "New Window", argv = listOf("gnome-text-editor", "-n"))))
+        val opened = AppShortcuts.resolve(listOf(withAction), "org.gnome.TextEditor.desktop#new-window")
+        assertEquals(listOf("gnome-text-editor", "-n"), opened?.argv)
+        assertEquals("Text Editor: New Window", opened?.name)
+        // An action the app no longer has, and an app that is gone, open nothing.
+        assertNull(AppShortcuts.resolve(listOf(withAction), "org.gnome.TextEditor.desktop#gone"))
+        assertNull(AppShortcuts.resolve(emptyList(), "org.gnome.TextEditor.desktop"))
+    }
+
+    @Test fun iconsAreKeptInStepUnlessTurnedOff() {
+        assertTrue(AppShortcuts.inStep(ctx))
+        AppShortcuts.setInStep(ctx, false)
+        assertFalse(AppShortcuts.inStep(ctx))
+        AppShortcuts.setInStep(ctx, true)
+    }
+
+    @Test fun insideTheDesktopIsChosenPerAppAndContainer() {
+        InsideDesktop.set(ctx, "fedora", editor.id, true)
+        assertTrue(InsideDesktop.chosen(ctx, "fedora", editor.id))
+        assertTrue(InsideDesktop.chosen(ctx, "fedora", editor.id + "#new-window"))
+        assertFalse(InsideDesktop.chosen(ctx, "bluefin", editor.id))
+        InsideDesktop.set(ctx, "fedora", editor.id, false)
+        assertFalse(InsideDesktop.chosen(ctx, "fedora", editor.id))
+    }
+
     @Test fun otherIntentsAreNotShortcuts() {
         assertNull(AppShortcuts.target(null))
         assertNull(AppShortcuts.target(Intent(Intent.ACTION_MAIN)))

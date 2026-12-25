@@ -9,7 +9,13 @@ import java.net.URI
 enum class WatchDesktop { None, Starting, Running }
 
 /** One of the phone's containers, as its watch sees it. */
-data class WatchContainer(val name: String, val desktop: WatchDesktop = WatchDesktop.None, val terminals: Int = 0) {
+data class WatchContainer(
+    val name: String,
+    val desktop: WatchDesktop = WatchDesktop.None,
+    val terminals: Int = 0,
+    /** When its desktop started, in milliseconds since 1970 by the phone's clock; 0 when it isn't known. */
+    val since: Long = 0,
+) {
     val running: Boolean get() = desktop != WatchDesktop.None || terminals > 0
 }
 
@@ -33,6 +39,11 @@ object WatchProtocol {
     const val CLOSE_TERMINALS_PATH = "/selkie/close-terminals"
     /** Root requests waiting on the phone, as [encodeRoot] writes them. */
     const val KEY_ROOT = "root"
+    /**
+     * From the phone to the watch. Payload: an image address in UTF-8, for a container on the watch
+     * itself ("Send from phone"). The watch takes it only while its address screen is waiting.
+     */
+    const val WATCH_IMAGE_PATH = "/selkie/watch-image"
     /** Payload: [refusal]. Refuses one root request. */
     const val REFUSE_ROOT_PATH = "/selkie/refuse-root"
 
@@ -52,9 +63,9 @@ object WatchProtocol {
     const val LINK_SCHEME = "selkie"
     const val LINK_HOST = "container"
 
-    /** One line per container: name, desktop, terminals, separated by tabs. Container names hold neither. */
+    /** One line per container: name, desktop, terminals, desktop start, separated by tabs. Container names hold neither. */
     fun encode(containers: List<WatchContainer>): String =
-        containers.joinToString("\n") { "${it.name}\t${it.desktop.name}\t${it.terminals}" }
+        containers.joinToString("\n") { "${it.name}\t${it.desktop.name}\t${it.terminals}\t${it.since}" }
 
     /** Skips lines it can't read, so a newer phone app can't crash an older watch app. */
     fun decode(text: String?): List<WatchContainer> =
@@ -63,7 +74,7 @@ object WatchProtocol {
             val name = parts.getOrNull(0)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val desktop = WatchDesktop.entries.firstOrNull { it.name == parts.getOrNull(1) } ?: WatchDesktop.None
             val terminals = parts.getOrNull(2)?.toIntOrNull()?.coerceAtLeast(0) ?: 0
-            WatchContainer(name, desktop, terminals)
+            WatchContainer(name, desktop, terminals, parts.getOrNull(3)?.toLongOrNull()?.coerceAtLeast(0) ?: 0)
         }.toList()
 
     /** One line per request: container, id, command, separated by tabs; tabs and newlines in the command become spaces. */

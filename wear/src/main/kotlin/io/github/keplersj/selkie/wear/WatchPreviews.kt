@@ -70,3 +70,34 @@ fun WatchHomeRootPreview() = Round { WatchHome(tablet.copy(rootRequests = listOf
 fun WatchIdlePreview() = Round {
     WatchContainerScreen(tablet.device, tablet.containers[2], onStopDesktop = {}, onCloseTerminals = {})
 }
+
+private val monk = WatchLocal("ghcr.io/pinniped-os/monk:fedora-droidc", running = true, minutes = 18, bytes = 432_013_312)
+
+@WatchPreview @Composable
+fun WatchHomeLocalPreview() = Round { WatchHome(null, loaded = true, onOpen = {}, canRun = true, local = monk) }
+
+@WatchPreview @Composable
+fun WatchNewPreview() = Round { WatchNewScreen(onPick = {}, onAddress = {}) }
+
+@WatchPreview @Composable
+fun WatchAddressPreview() = Round { WatchAddressScreen(waiting = false, problem = null, hasPhone = true, onSay = {}, onType = {}, onFromPhone = {}) }
+
+@WatchPreview @Composable
+fun WatchAddressWaitingPreview() = Round { WatchAddressScreen(waiting = true, problem = null, hasPhone = true, onSay = {}, onType = {}, onFromPhone = {}) }
+
+@WatchPreview @Composable
+fun WatchCreatePreview() = Round { WatchCreateScreen(WatchCreate(monk.image, "Downloading", 0.42f), onCancel = {}) }
+
+@WatchPreview @Composable
+fun WatchCreateFailedPreview() = Round {
+    WatchCreateScreen(WatchCreate("quay.io/example/unsigned:latest", error = "No trusted signature was found for this image."), onCancel = {})
+}
+
+@WatchPreview @Composable
+fun WatchLocalPreview() = Round { WatchLocalScreen(monk, problem = null, onStop = {}, onOpen = {}) }
+
+@WatchPreview @Composable
+fun WatchLocalStoppedPreview() = Round { WatchLocalScreen(monk.copy(running = false), problem = null, onStop = {}, onOpen = {}) }
+
+@WatchPreview @Composable
+fun WatchLocalStopPreview() = Round { WatchLocalScreen(monk, problem = null, onStop = {}, onOpen = {}, initialConfirm = true) }

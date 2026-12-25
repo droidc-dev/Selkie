@@ -234,6 +234,55 @@ object FilePicker {
     }
 
     /**
+     * The file [name] in the folder [folder] of the picks directory under [run], read whole: null when
+     * it is missing, isn't a plain file, is empty or is over [max] bytes. No link is followed on the way.
+     */
+    fun readStaged(run: File, folder: String, name: String, max: Int): ByteArray? = runCatching {
+        if (listOf(folder, name).any { it.isEmpty() || it == "." || it == ".." || '/' in it }) return null
+        inDirectory(run.parentFile!!, listOf(run.name, DIR, folder)) { dir ->
+            if (!isRegularFile(dir, name)) return@inDirectory null
+            val options = setOf(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
+            Channels.newInputStream(dir.newByteChannel(Paths.get(name), options)).use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    if (out.size() + n > max) return@inDirectory null
+                    out.write(buf, 0, n)
+                }
+                out.toByteArray().takeIf { it.isNotEmpty() }
+            }
+        }
+    }.getOrNull()
+
+    /**
+     * [readStaged] for a file too big to hold: copies it to [out], up to [max] bytes, and removes the guest's.
+     * False when there is no such regular file or it is too big.
+     */
+    fun takeStaged(run: File, folder: String, name: String, max: Long, out: java.io.OutputStream): Boolean = runCatching {
+        if (listOf(folder, name).any { it.isEmpty() || it == "." || it == ".." || '/' in it }) return false
+        inDirectory(run.parentFile!!, listOf(run.name, DIR, folder)) { dir ->
+            if (!isRegularFile(dir, name)) return@inDirectory false
+            val options = setOf(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
+            val whole = Channels.newInputStream(dir.newByteChannel(Paths.get(name), options)).use { input ->
+                val buf = ByteArray(64 * 1024)
+                var total = 0L
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    total += n
+                    if (total > max) return@use false
+                    out.write(buf, 0, n)
+                }
+                total > 0
+            }
+            dir.deleteFile(Paths.get(name))
+            whole
+        }
+    }.getOrDefault(false)
+
+    /**
      * The file the guest wrote for [save]. droidc's document store moves a Flatpak app's file and leaves a
      * relative link where it was, and link2symlink does much the same for a hard-linked one, so links are
      * followed as far as they stay in `droidc-files` or end at one of link2symlink's files.

@@ -4,6 +4,7 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.roborazzi)
     alias(libs.plugins.kover)
 }
@@ -17,6 +18,33 @@ val appVersionCode = Regex("""(\d+)\.(\d+)\.(\d+)""").matchEntire(appVersion)?.d
 val buildMetadata = (findProperty("selkie.buildMetadata") as String?)?.takeIf { it.isNotBlank() }
 val appVersionName = if (buildMetadata != null) "$appVersion+$buildMetadata" else appVersion
 val releaseKeystore: String? = System.getenv("SELKIE_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
+
+// The engine, for containers on the watch itself: the same binaries the phone app bundles (see
+// app/build.gradle.kts for where they come from), 64-bit only. They are copied when they are at hand
+// and never required: without them the watch app is the remote it always was.
+val engineAbis = listOf("arm64-v8a", "x86_64")
+val engineLibs = listOf("libdroidc.so", "libdroidc-guest.so", "libcgshim.so", "libifshim.so", "libusbshim.so",
+    "libproot.so", "libproot-loader.so")
+val nativeBinDir: File = (findProperty("selkie.nativeBinDir") as String?)?.let { file(it) }
+    ?: rootProject.file("third_party/bin")
+val jniLibsOut = layout.projectDirectory.dir("src/main/jniLibs")
+val stageEngine by tasks.registering {
+    group = "selkie"
+    description = "Copies the engine's binaries into the watch app's jniLibs when they are present."
+    inputs.property("dir", nativeBinDir.path)
+    inputs.files(engineAbis.flatMap { abi -> engineLibs.map { lib -> File(nativeBinDir, "$abi/$lib") } })
+    outputs.dir(jniLibsOut)
+    doLast {
+        for (abi in engineAbis) {
+            val sources = engineLibs.map { File(nativeBinDir, "$abi/$it") }
+            // All of an ABI's files or none: half an engine can't run anything.
+            if (sources.all { it.isFile }) for (src in sources) {
+                src.copyTo(jniLibsOut.file("$abi/${src.name}").asFile.also { it.parentFile.mkdirs() }, overwrite = true)
+            }
+        }
+    }
+}
+tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(stageEngine) }
 
 android {
     namespace = "io.github.keplersj.selkie.wear"
@@ -56,10 +84,14 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
+    // The engine's binaries are run from the app's native library directory, so they must be unpacked there.
+    packaging { jniLibs { useLegacyPackaging = true } }
     sourceSets.getByName("main").kotlin.srcDir("src/main/kotlin")
     // What the phone and the watch say to each other, shared with :app.
     sourceSets.getByName("main").kotlin.srcDir(rootProject.file("shared/watch/kotlin"))
+    // The engine's client and the guest's command line, shared with :app: the watch runs containers too.
+    sourceSets.getByName("main").kotlin.srcDir(rootProject.file("shared/engine/kotlin"))
     testOptions {
         unitTests.isReturnDefaultValues = true
         unitTests.isIncludeAndroidResources = true
@@ -116,6 +148,11 @@ dependencies {
     implementation(libs.guava)
     implementation(libs.wear.remote.interactions)
     implementation(libs.androidx.concurrent.futures)
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kotlinx.serialization.json)
+    // The terminal of a container on the watch itself, as in :app.
+    implementation(libs.termux.terminal.view)
+    implementation(libs.termux.terminal.emulator)
 
     testImplementation(libs.junit)
     testImplementation(platform(libs.compose.bom))

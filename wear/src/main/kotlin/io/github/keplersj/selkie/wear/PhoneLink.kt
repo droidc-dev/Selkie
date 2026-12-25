@@ -54,6 +54,15 @@ class PhoneLink(context: Context) {
         messages.sendMessage(node, WatchProtocol.REFUSE_ROOT_PATH, WatchProtocol.refusal(container, id))
     }
 
+    /** Calls [onImage] with each image address the phone sends for a container on this watch. */
+    fun onImage(onImage: (String) -> Unit): AutoCloseable {
+        val listener = com.google.android.gms.wearable.MessageClient.OnMessageReceivedListener { event ->
+            if (event.path == WatchProtocol.WATCH_IMAGE_PATH) onImage(String(event.data, Charsets.UTF_8))
+        }
+        messages.addListener(listener)
+        return AutoCloseable { messages.removeListener(listener) }
+    }
+
     private fun read(item: DataItem): PhoneState? {
         if (item.uri.path != WatchProtocol.STATE_PATH) return null
         val map = DataMapItem.fromDataItem(item).dataMap

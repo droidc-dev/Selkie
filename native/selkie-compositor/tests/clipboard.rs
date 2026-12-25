@@ -31,6 +31,9 @@ struct Client {
     copied: String,
     sends: u32,
     cancelled: u32,
+    /// Drag events, in order, and the offer the last enter carried with its MIME types.
+    drags: Vec<String>,
+    dragged: Option<(wl_data_offer::WlDataOffer, Vec<String>)>,
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for Client {
@@ -135,6 +138,13 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for Client {
     ) {
         match e {
             wl_data_device::Event::DataOffer { .. } => c.offering.clear(),
+            wl_data_device::Event::Enter { x, y, id, .. } => {
+                c.drags.push(format!("enter {x} {y}"));
+                c.dragged = id.map(|o| (o, std::mem::take(&mut c.offering)));
+            }
+            wl_data_device::Event::Motion { .. } => c.drags.push("motion".into()),
+            wl_data_device::Event::Drop => c.drags.push("drop".into()),
+            wl_data_device::Event::Leave => c.drags.push("leave".into()),
             wl_data_device::Event::Selection { id } => {
                 c.selections += 1;
                 c.events.push(if id.is_some() {
@@ -162,8 +172,11 @@ impl Dispatch<wl_data_offer::WlDataOffer, ()> for Client {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_data_offer::Event::Offer { mime_type } = e {
-            c.offering.push(mime_type);
+        match e {
+            wl_data_offer::Event::Offer { mime_type } => c.offering.push(mime_type),
+            wl_data_offer::Event::SourceActions { .. } => c.drags.push("source_actions".into()),
+            wl_data_offer::Event::Action { .. } => c.drags.push("action".into()),
+            _ => {}
         }
     }
 }
@@ -391,5 +404,161 @@ fn copy_between_guest_clients_without_a_platform_sink() {
     // The source goes away: so does the selection.
     src.destroy();
     until(&mut q, &mut c, "cleared", |c| c.selection.is_none());
+    h.stop();
+}
+
+#[test]
+fn a_copied_image_reaches_the_platform_and_a_platform_image_is_pasted() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("wayland-0");
+    let h = server::start(&socket, 64, 48, None).unwrap();
+    let clip = MemoryClipboard::default();
+    h.send(server::Command::ClipboardSink(Some(Box::new(clip.clone()))));
+
+    let (conn, mut q, mut c) = connect(&socket);
+    let _surface = map(&mut q, &mut c);
+    let dev = device(&mut q, &mut c);
+    let qh = q.handle();
+
+    // A selection with no text and a PNG: the image is what the platform gets.
+    c.copied = "PNG, not really".into();
+    let src = c.ddm.as_ref().unwrap().create_data_source(&qh, ());
+    src.offer("image/bmp".into());
+    src.offer("image/png".into());
+    dev.set_selection(Some(&src), 1);
+    until(&mut q, &mut c, "the compositor reads the image", |c| {
+        c.sends == 1
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while clip.1.lock().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "timed out waiting for the image");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let (mime, bytes) = clip.1.lock().unwrap().clone().unwrap();
+    assert_eq!(mime, "image/png");
+    assert_eq!(bytes, c.copied.as_bytes());
+    assert!(clip.0.lock().unwrap().is_none(), "no text was copied");
+
+    // An image copied on Android takes over, offered under its own type only.
+    h.send(server::Command::ClipboardImage(
+        "image/png".into(),
+        b"png bytes".to_vec(),
+    ));
+    until(&mut q, &mut c, "cancelled", |c| c.cancelled == 1);
+    until(&mut q, &mut c, "platform image", |c| {
+        c.selection
+            .as_ref()
+            .is_some_and(|(_, m)| m == &["image/png".to_string()])
+    });
+    let offer = c.selection.clone().unwrap().0;
+    assert_eq!(paste(&conn, &offer, "image/png"), "png bytes");
+
+    // A type clients aren't offered is dropped, and the selection stays.
+    let before = c.selections;
+    h.send(server::Command::ClipboardImage(
+        "image/svg+xml".into(),
+        b"<svg/>".to_vec(),
+    ));
+    q.roundtrip(&mut c).unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    q.roundtrip(&mut c).unwrap();
+    assert_eq!(c.selections, before);
+
+    // Android's clipboard emptied: the image goes too.
+    h.send(server::Command::Clipboard(None));
+    until(&mut q, &mut c, "cleared", |c| c.selection.is_none());
+    h.stop();
+}
+
+#[test]
+fn a_platform_drop_arrives_as_one_whole_drag_the_client_can_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("wayland-0");
+    let h = server::start(&socket, 64, 48, None).unwrap();
+
+    let (conn, mut q, mut c) = connect(&socket);
+    let _surface = map(&mut q, &mut c);
+    let _dev = device(&mut q, &mut c);
+
+    h.send(server::Command::Drop {
+        x: 10.0,
+        y: 20.0,
+        mime: "text/plain".into(),
+        bytes: "dropped from Android".into(),
+    });
+    until(&mut q, &mut c, "drop", |c| {
+        c.drags.last().is_some_and(|d| d == "drop")
+    });
+    // The point is in the surface's own coordinates (the test surface is smaller than the output).
+    assert!(c.drags[1].starts_with("enter "), "{:?}", c.drags);
+    c.drags[1] = "enter".into();
+    assert_eq!(
+        c.drags,
+        ["source_actions", "enter", "motion", "action", "drop"]
+    );
+    let (offer, mimes) = c.dragged.clone().unwrap();
+    assert!(
+        mimes.contains(&"text/plain;charset=utf-8".to_string()),
+        "{mimes:?}"
+    );
+    assert_eq!(
+        paste(&conn, &offer, "text/plain;charset=utf-8"),
+        "dropped from Android"
+    );
+    offer.finish();
+    offer.destroy();
+
+    // The selection is untouched by a drop, and a type that isn't carried does nothing.
+    assert!(c.selection.is_none());
+    c.drags.clear();
+    h.send(server::Command::Drop {
+        x: 1.0,
+        y: 1.0,
+        mime: "application/x-thing".into(),
+        bytes: vec![1],
+    });
+    q.roundtrip(&mut c).unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    q.roundtrip(&mut c).unwrap();
+    assert!(c.drags.is_empty(), "{:?}", c.drags);
+    h.stop();
+}
+
+#[test]
+fn a_drag_a_client_starts_is_handed_to_the_platform_and_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("wayland-0");
+    let h = server::start(&socket, 64, 48, None).unwrap();
+    let clip = MemoryClipboard::default();
+    h.send(server::Command::ClipboardSink(Some(Box::new(clip.clone()))));
+
+    let (_conn, mut q, mut c) = connect(&socket);
+    let surface = map(&mut q, &mut c);
+    let dev = device(&mut q, &mut c);
+    let qh = q.handle();
+
+    c.copied = "dragged out of Linux".into();
+    let src = c.ddm.as_ref().unwrap().create_data_source(&qh, ());
+    src.offer("text/plain;charset=utf-8".into());
+    dev.start_drag(Some(&src), &surface, None, 1);
+    until(&mut q, &mut c, "the drag is read and ended", |c| {
+        c.sends == 1 && c.cancelled == 1
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while clip.2.lock().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "timed out waiting for the drag");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let (mime, bytes) = clip.2.lock().unwrap().clone().unwrap();
+    assert_eq!(mime, "text/plain");
+    assert_eq!(bytes, c.copied.as_bytes());
+    assert!(clip.0.lock().unwrap().is_none(), "a drag is not a copy");
+
+    // Something the platform doesn't carry just ends, unread.
+    let other = c.ddm.as_ref().unwrap().create_data_source(&qh, ());
+    other.offer("application/x-thing".into());
+    dev.start_drag(Some(&other), &surface, None, 2);
+    until(&mut q, &mut c, "cancelled", |c| c.cancelled == 2);
+    assert_eq!(c.sends, 1);
     h.stop();
 }

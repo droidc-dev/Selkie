@@ -14,6 +14,7 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import io.github.keplersj.selkie.AppActivity
 import io.github.keplersj.selkie.engine.AppEntry
+import io.github.keplersj.selkie.engine.HiddenApp
 import io.github.keplersj.selkie.ui.loadAppIcon
 
 /**
@@ -42,12 +43,26 @@ object AppShortcuts {
             .putExtra(EXTRA_APP, app.id)
             .putExtra(EXTRA_NAME, app.name)
 
+    /** Whether two ids are one app's: notifications leave out the `.desktop` that entries end in. */
+    fun sameApp(a: String, b: String): Boolean = a.removeSuffix(".desktop") == b.removeSuffix(".desktop")
+
     /** The app a shortcut's intent names, or null for any other intent. */
     fun target(intent: Intent?): Target? {
         if (intent?.action != ACTION) return null
         val container = intent.getStringExtra(EXTRA_CONTAINER) ?: return null
         val app = intent.getStringExtra(EXTRA_APP) ?: return null
         return Target(container, app, intent.getStringExtra(EXTRA_NAME) ?: app.removeSuffix(".desktop"))
+    }
+
+    /**
+     * The entry a shortcut's app id names: an app, or one of an app's own actions as `app.desktop#action`
+     * (the form the app sheet runs and pins).
+     */
+    fun resolve(apps: List<AppEntry>, id: String): AppEntry? {
+        apps.firstOrNull { it.id == id }?.let { return it }
+        val base = apps.firstOrNull { it.id == id.substringBeforeLast('#') } ?: return null
+        val action = base.actions.firstOrNull { it.id == id.substringAfterLast('#') } ?: return null
+        return base.copy(id = id, name = "${base.name}: ${action.name}", argv = action.argv, actions = emptyList())
     }
 
     /** Whether the launcher takes pinned shortcuts. */
@@ -63,6 +78,43 @@ object AppShortcuts {
     fun opened(context: Context, container: String, app: AppEntry) {
         if (!app.available) return
         runCatching { ShortcutManagerCompat.pushDynamicShortcut(context, info(context, container, app)) }
+    }
+
+    /** Marks the shortcuts Android's share sheet offers as places to share to (res/xml/shortcuts.xml). */
+    const val SHARE_CATEGORY = "io.github.keplersj.selkie.category.SHARE"
+    private const val KEY_SHARED = "shared_to"
+
+    /** [app] was shared to: from now on Android's share sheet offers it by name. */
+    fun shared(context: Context, container: String, app: AppEntry) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        prefs.edit().putStringSet(KEY_SHARED, prefs.getStringSet(KEY_SHARED, emptySet()).orEmpty() + id(container, app.id)).apply()
+        opened(context, container, app)
+    }
+
+    /** The container and app a share sheet shortcut's id names. */
+    fun fromId(id: String?): Pair<String, String>? {
+        val rest = id?.takeIf { it.startsWith("app:") }?.removePrefix("app:") ?: return null
+        return (rest.substringBefore('/') to rest.substringAfter('/', "")).takeIf { it.first.isNotEmpty() && it.second.isNotEmpty() }
+    }
+
+    private const val PLACES = "place:"
+
+    /** "Terminal in" and "Desktop in" [container], on a long press of Selkie's icon. */
+    fun places(context: Context, container: String?, desktop: Boolean) {
+        runCatching {
+            val old = ShortcutManagerCompat.getDynamicShortcuts(context).map { it.id }.filter { it.startsWith(PLACES) }
+            if (container == null) { if (old.isNotEmpty()) ShortcutManagerCompat.removeDynamicShortcuts(context, old); return }
+            fun place(kind: String, label: String, action: String, rank: Int) = ShortcutInfoCompat.Builder(context, PLACES + kind)
+                .setShortLabel("$label in $container").setLongLabel("$label in $container").setRank(rank)
+                .setIcon(IconCompat.createWithResource(context, io.github.keplersj.selkie.R.drawable.ic_tile_shortcut))
+                .setIntent(Intent(action, null, context, io.github.keplersj.selkie.MainActivity::class.java)
+                    .putExtra(EXTRA_CONTAINER, container).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
+                .build()
+            val want = listOfNotNull(place("terminal", "Terminal", io.github.keplersj.selkie.MainActivity.ACTION_TERMINAL, 0),
+                if (desktop) place("desktop", "Desktop", io.github.keplersj.selkie.MainActivity.ACTION_DESKTOP, 1) else null)
+            (old - want.map { it.id }.toSet()).takeIf { it.isNotEmpty() }?.let { ShortcutManagerCompat.removeDynamicShortcuts(context, it) }
+            for (s in want) ShortcutManagerCompat.pushDynamicShortcut(context, s)
+        }
     }
 
     /** Replaces shortcuts published by older versions, including pinned shortcuts of other containers. */
@@ -88,6 +140,50 @@ object AppShortcuts {
         if (ids.isNotEmpty()) runCatching { ShortcutManagerCompat.removeDynamicShortcuts(context, ids) }
     }
 
+    /** Takes [container]'s apps off the long press of Selkie's icon: it isn't connected to Android any more. */
+    fun removeContainer(context: Context, container: String) {
+        runCatching {
+            val ids = ShortcutManagerCompat.getDynamicShortcuts(context).map { it.id }.filter { it.startsWith("app:$container/") }
+            if (ids.isNotEmpty()) ShortcutManagerCompat.removeDynamicShortcuts(context, ids)
+        }
+    }
+
+    private const val PREFS = "shortcut_branding"
+    private const val KEY_IN_STEP = "in_step"
+
+    /** Whether an app's icon is greyed out when the app or its container goes. On unless turned off. */
+    fun inStep(context: Context): Boolean = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_IN_STEP, true)
+    fun setInStep(context: Context, on: Boolean) =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_IN_STEP, on).apply()
+
+    /** The app ids of [container] that have an icon on the home screen. */
+    fun pinned(context: Context, container: String): Set<String> = runCatching {
+        ShortcutManagerCompat.getShortcuts(context, ShortcutManagerCompat.FLAG_MATCH_PINNED)
+            .filter { it.isEnabled && it.id.startsWith("app:$container/") }
+            .mapTo(HashSet()) { it.id.removePrefix("app:$container/") }
+    }.getOrDefault(emptySet())
+
+    /**
+     * Greys out [container]'s home screen icons whose app isn't in [apps] any more, all of them when
+     * [apps] is null because the container is gone, and turns back on the ones that came back.
+     */
+    fun keepInStep(context: Context, container: String, apps: List<AppEntry>?, hidden: List<HiddenApp> = emptyList()) {
+        if (!inStep(context)) return
+        val kept = hidden.filter { it.reason != "not-installed" }.mapTo(HashSet()) { it.id }
+        val prefix = "app:$container/"
+        runCatching {
+            val pins = ShortcutManagerCompat.getShortcuts(context, ShortcutManagerCompat.FLAG_MATCH_PINNED)
+                .filter { it.id.startsWith(prefix) }
+            val (here, gone) = pins.partition { p ->
+                val app = p.id.removePrefix(prefix)
+                apps != null && (resolve(apps, app) != null || app.substringBeforeLast('#') in kept || app in kept)
+            }
+            if (gone.isNotEmpty()) ShortcutManagerCompat.disableShortcuts(context, gone.map { it.id },
+                if (apps == null) "$container isn't on this device any more" else "This app isn't in $container any more")
+            here.filterNot { it.isEnabled }.takeIf { it.isNotEmpty() }?.let { ShortcutManagerCompat.enableShortcuts(context, it) }
+        }
+    }
+
     /** Greys out a pinned shortcut whose app or container is gone (launchers can't remove pins). */
     fun disable(context: Context, target: Target, reason: String) {
         val id = id(target.container, target.app)
@@ -104,6 +200,10 @@ object AppShortcuts {
             .setLongLabel(branding.label(app.name))
             .setIcon(icon(context, app, branding))
             .setIntent(intent(context, container, app))
+            .apply {
+                val shared = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getStringSet(KEY_SHARED, emptySet()).orEmpty()
+                if (id(container, app.id) in shared) setCategories(setOf(SHARE_CATEGORY)).setLongLived(true)
+            }
             .build()
     }
 
@@ -117,7 +217,23 @@ object AppShortcuts {
      * An adaptive icon: the app's icon from the container's theme in the middle of a light square
      * (the launcher masks it to its own shape), or the app's initial when the theme has none.
      */
-    private fun icon(context: Context, app: AppEntry, branding: GuestBranding): IconCompat {
+    private fun icon(context: Context, app: AppEntry, branding: GuestBranding): IconCompat =
+        IconCompat.createWithAdaptiveBitmap(bitmap(context, app, branding))
+
+    /** The app in Recents: the middle of its adaptive icon, which Recents doesn't mask by itself. */
+    fun recentsIcon(context: Context, container: String, app: AppEntry): Bitmap {
+        val whole = bitmap(context, app, GuestBranding(container))
+        val shown = whole.width * 2 / 3
+        val out = Bitmap.createBitmap(shown, shown, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        canvas.clipPath(android.graphics.Path().apply {
+            addCircle(shown / 2f, shown / 2f, shown / 2f, android.graphics.Path.Direction.CW) })
+        val at = -(whole.width - shown) / 2f
+        canvas.drawBitmap(whole, at, at, Paint(Paint.FILTER_BITMAP_FLAG))
+        return out
+    }
+
+    private fun bitmap(context: Context, app: AppEntry, branding: GuestBranding): Bitmap {
         val density = context.resources.displayMetrics.density
         val size = (108 * density).toInt()
         val inner = (56 * density).toInt()
@@ -141,6 +257,6 @@ object AppShortcuts {
         }
         val badge = badgeBounds(size)
         branding.badge(context, canvas, badge.centerX(), badge.centerY(), badge.width() / 2)
-        return IconCompat.createWithAdaptiveBitmap(bmp)
+        return bmp
     }
 }

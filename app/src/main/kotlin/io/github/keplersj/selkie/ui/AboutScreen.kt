@@ -53,6 +53,10 @@ fun AboutContent(
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("About Selkie", style = MaterialTheme.typography.headlineMedium)
+        Text("Selkie manages Linux containers on Android, as Podman Desktop does for Podman. Cloud native on Android.")
+        Text("Containers: droidc, the engine, as Podman is on a PC.")
+        Text("Services: rookery, which runs each container's systemd units.")
+        Text("Recommended images: Pinniped OS, built for this.")
         Text("Selkie $version ($selkieCommit) (MIT license)")
         Text("Bundled droidc revision $droidcRef")
         Text("droidc: $droidc (${if (downloaded) "downloaded" else "bundled"}, host-link protocol ${protocol ?: "unknown"})")

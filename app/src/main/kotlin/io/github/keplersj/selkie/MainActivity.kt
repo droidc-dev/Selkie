@@ -1,5 +1,6 @@
 package io.github.keplersj.selkie
 
+import io.github.keplersj.selkie.engine.rootModeEnabled
 import android.Manifest
 import android.content.ComponentName
 import android.content.Context
@@ -10,6 +11,15 @@ import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Bundle
+import io.github.keplersj.selkie.trust.Bridge
+import io.github.keplersj.selkie.trust.Trust
+import io.github.keplersj.selkie.trust.TrustLevel
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.AlertDialog
+import io.github.keplersj.selkie.service.RunRecord
+import io.github.keplersj.selkie.platform.ContainerTile
+import android.service.quicksettings.TileService
 import android.os.IBinder
 import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
@@ -24,13 +34,19 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
@@ -57,6 +73,18 @@ class MainActivity : ComponentActivity() {
     private val serviceState = mutableStateOf<SessionService?>(null)
     /** A container a selkie://container/NAME link asked to show, such as the watch's Open on phone. */
     private val linkedContainer = mutableStateOf<String?>(null)
+    /** What an [ACTION_TERMINAL] or [ACTION_DESKTOP] asked for, until it is opened. */
+    private data class Place(val container: String, val desktop: Boolean, val terminal: String?)
+    private val placeAsk = mutableStateOf<Place?>(null)
+
+    /** The Quick Settings tile was tapped: the container, and whether to stop it (else start it). */
+    private val tileAsk = mutableStateOf<Pair<String, Boolean>?>(null)
+
+    /** Android's "Manage space" asked for the Storage screen ([ManageSpaceActivity]). */
+    private val storageAsked = mutableStateOf(false)
+
+    /** A window of its own (an app's, the desktop's) asked for this container's log. */
+    private val logsAsked = mutableStateOf<String?>(null)
     private val conn = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             serviceState.value = (binder as SessionService.LocalBinder).service
@@ -69,6 +97,7 @@ class MainActivity : ComponentActivity() {
 
     /** A guest notification tapped in the shade, waiting for the service and the desktop to open. */
     private val tappedNotification = mutableStateOf<String?>(null)
+    private var tappedApp: String? = null
 
     private val notifPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -82,6 +111,8 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) linkedContainer.value = WatchProtocol.containerFromLink(intent?.dataString)
         bindService(SessionService.intent(this), conn, Context.BIND_AUTO_CREATE)
         if (savedInstanceState == null) takeNotificationTap(intent)
+        if (savedInstanceState == null && intent?.action == ACTION_STORAGE) storageAsked.value = true
+        if (savedInstanceState == null) takeTile(intent)
         setContent {
             val fold by rememberFold(this)
             SelkieTheme(dark = isSystemInDarkTheme() || deviceClassOf(LocalConfiguration.current) == DeviceClass.Tv) {
@@ -95,11 +126,37 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         WatchProtocol.containerFromLink(intent.dataString)?.let { linkedContainer.value = it }
         takeNotificationTap(intent)
+        if (intent.action == ACTION_STORAGE) storageAsked.value = true
+        takeTile(intent)
+    }
+
+    private fun takeTile(intent: Intent?) {
+        when (intent?.action) {
+            // A row of the home screen widget: just the container.
+            ACTION_OPEN_CONTAINER -> intent.getStringExtra(EXTRA_CONTAINER)
+                ?.takeIf { EngineEnv.isValidContainerName(it) }?.let { linkedContainer.value = it }
+            ACTION_TERMINAL, ACTION_DESKTOP -> intent.getStringExtra(EXTRA_CONTAINER)
+                ?.takeIf { EngineEnv.isValidContainerName(it) }
+                ?.let { placeAsk.value = Place(it, intent.action == ACTION_DESKTOP, intent.getStringExtra(EXTRA_TERMINAL)) }
+            ACTION_TILE_START, ACTION_TILE_STOP -> intent.getStringExtra(EXTRA_CONTAINER)
+                ?.takeIf { EngineEnv.isValidContainerName(it) }
+                ?.let { tileAsk.value = it to (intent.action == ACTION_TILE_STOP) }
+            ACTION_LOGS -> intent.getStringExtra(EXTRA_CONTAINER)
+                ?.takeIf { EngineEnv.isValidContainerName(it) }?.let { logsAsked.value = it }
+            // Touch and hold on the tile: Android asks for its settings, which is its container.
+            TileService.ACTION_QS_TILE_PREFERENCES -> {
+                val prefs = getSharedPreferences(SessionService.PREFS, Context.MODE_PRIVATE)
+                linkedContainer.value = ContainerTile.container(prefs.getString(ContainerTile.KEY_CONTAINER, null),
+                    prefs.getString(SessionService.KEY_CONTAINER, null))
+            }
+        }
     }
 
     private fun takeNotificationTap(intent: Intent?) {
-        if (intent?.action == GuestNotifier.ACTION_TAP)
+        if (intent?.action == GuestNotifier.ACTION_TAP) {
+            tappedApp = intent.getStringExtra(GuestNotifier.EXTRA_APP)
             tappedNotification.value = intent.getStringExtra(GuestNotifier.EXTRA_KEY)
+        }
         // Android opened Selkie for a plugged-in adb or fastboot device; opening it granted the device.
         // A service that isn't running yet finds it when it starts.
         if (intent?.action == UsbManager.ACTION_USB_DEVICE_ATTACHED)
@@ -112,6 +169,8 @@ class MainActivity : ComponentActivity() {
         if (home != null && event.isCtrlPressed) when (shortcutFor(keyCode)) {
             Shortcut.NewTerminal -> { home.newTerminal(); return true }
             Shortcut.NewContainer -> { home.newContainer(); return true }
+            Shortcut.Search -> { home.search(); return true }
+            Shortcut.Settings -> { home.section(Section.Settings); return true }
             null -> sectionFor(keyCode)?.let { home.section(it); return true }
         }
         return super.onKeyShortcut(keyCode, event)
@@ -126,6 +185,30 @@ class MainActivity : ComponentActivity() {
         } + Section.entries.mapIndexed { i, s ->
             KeyboardShortcutInfo(s.label, SECTION_KEYS[i], KeyEvent.META_CTRL_ON)
         }))
+    }
+
+    override fun onStart() { super.onStart(); onScreen = true }
+    override fun onStop() { super.onStop(); onScreen = false }
+
+    companion object {
+        /** Opens a terminal or the desktop of [EXTRA_CONTAINER]: the long press of Selkie's icon, and shared files. */
+        const val ACTION_TERMINAL = "io.github.keplersj.selkie.action.TERMINAL"
+        const val ACTION_DESKTOP = "io.github.keplersj.selkie.action.DESKTOP"
+        /** With [ACTION_TERMINAL]: the open terminal to show. */
+        const val EXTRA_TERMINAL = "terminal"
+        /** Whether Selkie itself is showing, so what it says on screen needn't be a notification too. */
+        @Volatile var onScreen = false
+            private set
+        /** Opens the Storage screen: what [ManageSpaceActivity] sends. */
+        const val ACTION_STORAGE = "io.github.keplersj.selkie.action.STORAGE"
+        /** Shows the log of [EXTRA_CONTAINER]. */
+        const val ACTION_LOGS = "io.github.keplersj.selkie.action.LOGS"
+        /** The Quick Settings tile's taps ([ContainerTileService]), with [EXTRA_CONTAINER]. */
+        const val ACTION_TILE_START = "io.github.keplersj.selkie.action.TILE_START"
+        const val ACTION_TILE_STOP = "io.github.keplersj.selkie.action.TILE_STOP"
+        const val EXTRA_CONTAINER = "container"
+        /** Opens [EXTRA_CONTAINER], from the home screen widget. */
+        const val ACTION_OPEN_CONTAINER = "io.github.keplersj.selkie.action.OPEN_CONTAINER"
     }
 
     override fun onDestroy() {
@@ -158,11 +241,22 @@ class MainActivity : ComponentActivity() {
             }
         }
         val tunedVariants = catalog ?: ImageCatalog.tuned
+        val onMetered = io.github.keplersj.selkie.ui.rememberMetered()
+        var moreImages by remember { mutableStateOf(false) }
+        val listed = tunedVariants.filter { it.ready }.mapNotNull { it.ref } + if (moreImages) ImageCatalog.listed.map { it.ref } else emptyList()
+        val sizes = if (pickingImage) io.github.keplersj.selkie.ui.rememberSizes(listed.distinct()) else emptyMap()
+        // Hidden while it goes on; anything it has to say afterwards shows again.
+        var opHidden by rememberSaveable { mutableStateOf(false) }
+        if (state.operation !is Operation.Running && opHidden) opHidden = false
         // After a failed create, choosing another image keeps the name that was typed.
         var retryName by rememberSaveable { mutableStateOf<String?>(null) }
+        var imageShown by rememberSaveable { mutableStateOf<String?>(null) }
+        /** The sealed-off container whose own permissions are shown; null for the group's. */
+        var permissionsFor by rememberSaveable { mutableStateOf<String?>(null) }
         var section by rememberSaveable { mutableStateOf(Section.Containers) }
         // Images' Container button starts a new container from that image.
         var newRef by rememberSaveable { mutableStateOf<String?>(null) }
+        val drafts = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
         // Activity opens a terminal on the session that was tapped.
         var openSession by remember { mutableStateOf<String?>(null) }
         var homeDetail by remember { mutableStateOf(false) }
@@ -182,6 +276,14 @@ class MainActivity : ComponentActivity() {
             }
             linkedContainer.value = null
         }
+        val desktopHere = state.graphical?.configured == true
+        LaunchedEffect(state.container, state.statusLoaded, desktopHere) {
+            if (state.statusLoaded) io.github.keplersj.selkie.platform.AppShortcuts.places(this@MainActivity,
+                state.container.takeIf { c -> summaries(state).any { it.name == c } }, desktopHere)
+        }
+        LaunchedEffect(storageAsked.value) {
+            if (storageAsked.value) { screen = "space"; storageAsked.value = false }
+        }
         // On a TV the desktop waits for a mouse or trackpad, which a remote can't stand in for.
         val tv = currentDeviceClass() == DeviceClass.Tv
         val inputs = if (tv) rememberTvInputs() else TvInputs()
@@ -196,24 +298,94 @@ class MainActivity : ComponentActivity() {
             if (full) xrDesktop = true else screen = if (tv && needsPointer && !inputs.pointer) "tv-pointer" else "desktop"
         }
         // The whole desktop, unless one is already running (an app left prepared but never opened is dropped).
-        val openDesktop: () -> Unit = { service.prepareDesktop(); showCompositor(true) }
-        // A desktop notification tapped in the shade: tell its app, and show the desktop it came from.
+        val showDesktop: () -> Unit = {
+            // Where Android shows windows side by side, the desktop gets one of its own, beside Selkie's.
+            if (!full && !tv && DesktopWindowActivity.wanted(this@MainActivity)) DesktopWindowActivity.open(this@MainActivity)
+            else showCompositor(true)
+        }
+        val openDesktop: () -> Unit = { service.prepareDesktop(); showDesktop() }
+        // A desktop notification tapped in the shade: tell its app, and show what it came from.
         val tapped = tappedNotification.value
         LaunchedEffect(tapped) {
             if (tapped != null) {
                 tappedNotification.value = null
                 service.openedGuestNotification(tapped)
-                openDesktop()
+                val from = io.github.keplersj.selkie.link.GuestNotification.splitScopedKey(tapped)?.first
+                val beside = tappedApp?.let { id -> state.besideApps.firstOrNull { it.container == from && AppShortcuts.sameApp(it.app.id, id) } }
+                when {
+                    beside != null -> startActivity(AppShortcuts.intent(this@MainActivity, beside.container, beside.app)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT))
+                    state.desktopContainer == from -> showDesktop()
+                    // Sent by something in a terminal, or its desktop has closed since: the container, not a new desktop.
+                    else -> from?.let { linkedContainer.value = it }
+                }
             }
         }
         val openApp: (AppEntry) -> String? = { app ->
             service.prepareApp(app) ?: run {
                 // A whole app (not one of its actions) joins the shortcuts on a long press of Selkie's icon.
-                if ('#' !in app.id) AppShortcuts.opened(ctx, state.container, app)
+                if ('#' !in app.id && service.allows(state.container, Bridge.HomeScreen)) AppShortcuts.opened(ctx, state.container, app)
                 showCompositor(!bigScreen(app)); null
             }
         }
+        val openInside: (AppEntry) -> String? = { app -> service.openInside(app) ?: run { showDesktop(); null } }
         val openTerminal: () -> Unit = { if (full) xrTerminal = true else screen = "terminal" }
+        val place = placeAsk.value
+        LaunchedEffect(place, state.statusLoaded, state.container) {
+            if (place == null || !state.statusLoaded) return@LaunchedEffect
+            if (summaries(state).none { it.name == place.container }) { placeAsk.value = null; return@LaunchedEffect }
+            // Selecting reads the container first; this runs again once it is the one shown.
+            if (place.container != state.container) { service.selectContainer(place.container); return@LaunchedEffect }
+            section = Section.Containers
+            if (place.desktop) openDesktop()
+            else runCatching {
+                openSession = place.terminal ?: state.sessions.firstOrNull { it.container == place.container && it.running }?.id
+                    ?: service.openTerminalWith(place.container, "")
+                openTerminal()
+            }
+            placeAsk.value = null
+        }
+        var logsOf by remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(logsAsked.value) {
+            logsAsked.value?.let { logsOf = it; screen = "logs"; logsAsked.value = null }
+        }
+        // What an image Selkie can't check would cost the containers already here, for the questions that ask.
+        val unsignedLowers = if (state.trustLoaded) Trust.lowers(state.trustMembers, state.trustChoices, trusted = false) else null
+        // For the container there now: one sealed off in root mode lowers nobody but itself.
+        val shownMember = state.trustMembers.firstOrNull { it.name == state.container }
+        val unsignedLowersHere = if (state.trustLoaded) Trust.lowers(state.trustMembers, state.trustChoices, trusted = false,
+            root = shownMember?.root == true) else null
+        state.signerChanges.firstOrNull()?.let { c ->
+            io.github.keplersj.selkie.ui.SignerChangedDialog(c,
+                onReview = { service.dismissSignerChange(c.container); screen = "integrations" },
+                onDismiss = { service.dismissSignerChange(c.container) })
+        }
+        // The tile's tap, once its container is the one showing and its state is read.
+        var stopAsk by remember { mutableStateOf<String?>(null) }
+        /** Counts Ctrl+F presses, each of which goes to the container list's search. */
+        var searchRequest by remember { mutableIntStateOf(0) }
+        val tile = tileAsk.value
+        LaunchedEffect(tile, state.container, state.statusLoaded) {
+            val (name, stop) = tile ?: return@LaunchedEffect
+            if (summaries(state).none { it.name == name }) {
+                if (state.statusLoaded) tileAsk.value = null
+                return@LaunchedEffect
+            }
+            if (name != state.container) { service.selectContainer(name); return@LaunchedEffect }
+            if (!state.statusLoaded) return@LaunchedEffect
+            tileAsk.value = null
+            section = Section.Containers
+            screen = "auto"
+            detailRequest++
+            if (stop) stopAsk = name
+            else if (state.graphical != null) openDesktop() else openTerminal()
+        }
+        stopAsk?.let { name ->
+            val running = summaries(state).firstOrNull { it.name == name }?.takeIf { it.running }
+            if (running == null) stopAsk = null
+            else io.github.keplersj.selkie.ui.StopContainerDialog(running, onDismiss = { stopAsk = null },
+                onConfirm = { stopAsk = null; service.stopContainer(name) })
+        }
         // In a car, Selkie is parked-only: while driving one screen stands in for all of it.
         val driving = rememberCarDriving()
         val car = currentDeviceClass() == DeviceClass.Car
@@ -225,6 +397,7 @@ class MainActivity : ComponentActivity() {
         LifecycleResumeEffect(Unit) {
             phantom = check.check(); limited = batteryLimited()
             service.refreshStatus()
+            service.checkForUpdates()
             onPauseOrDispose {}
         }
 
@@ -268,15 +441,67 @@ class MainActivity : ComponentActivity() {
         }
 
         val op = state.operation
+        val conf = LocalConfiguration.current
+        val cover = Cover.isCover(conf.screenWidthDp, conf.screenHeightDp, (ctx as? android.app.Activity)?.isInMultiWindowMode == true)
+        // "Show it here anyway" lasts until the phone is opened.
+        var coverShow by remember { mutableStateOf(false) }
+        if (!cover && coverShow) coverShow = false
+        // A hidden task leaves the rest of Selkie usable.
+        val opShown = op !is Operation.Idle && !opHidden
         val needPhantom = (phantom == PhantomProcessCheck.State.RESTRICTED || phantom == PhantomProcessCheck.State.UNVERIFIED) && !acknowledged
 
         val phoneDesktop = screen == "desktop" && state.desktopApp == null &&
             ShapeChange.shapeOf(LocalConfiguration.current) == "phone" &&
-            rootRequest == null && !needPhantom && op is Operation.Idle
+            rootRequest == null && !needPhantom && !opShown
+        val newScreen: @Composable () -> Unit = {
+            val draft = "new $newRef $retryName"
+            BackHandler { service.restoreNext(null); screen = "auto" }
+            val existing = summaries(state).map { it.name }
+            val create = { name: String, ref: String, insecure: Boolean, wait: Boolean ->
+                drafts.removeState(draft)
+                screen = "auto"; retryName = null; newRef = null; section = Section.Containers
+                service.createContainer(name, ref, insecure, wait)
+            }
+            // What was filled in is still there after Back; Close and Create forget it.
+            drafts.SaveableStateProvider(draft) { Column(Modifier.fillMaxSize()) {
+            state.restoreNext?.let { r -> io.github.keplersj.selkie.ui.RestoreNextNote(r) { service.restoreNext(null) } }
+            if (tv) TvNewContainerScreen(existing, { n, r, i -> create(n, r, i, false) }, initialName = retryName, initialRef = newRef,
+                inputs = inputs, variants = tunedVariants, unsignedLowers = unsignedLowers,
+                onCreateOnWifi = if (onMetered) ({ n, r -> create(n, r, false, true) }) else null)
+            else NewContainerScreen(
+                existing = existing,
+                // The first container takes droidc's default name, which the user can still change.
+                initialName = retryName ?: if (existing.isEmpty()) EngineEnv.DEFAULT_CONTAINER else "",
+                initialRef = newRef,
+                onCreate = create,
+                onClose = { service.restoreNext(null); drafts.removeState(draft); screen = "auto"; retryName = null; newRef = null },
+                variants = tunedVariants, unsignedLowers = unsignedLowers,
+                connected = state.trustMembers.filter { !it.root }.takeIf { it.isNotEmpty() }
+                    ?.let { l -> l.any { Trust.level(it.name, state.trustMembers, state.trustChoices) == TrustLevel.Connected } },
+                metered = onMetered, sizes = sizes, onMore = { moreImages = true })
+            } }
+        }
+        var edge by remember { mutableStateOf(false) }
         val main: @Composable () -> Unit = { Box(
-            if (phoneDesktop) Modifier.fillMaxSize() else Modifier.fillMaxSize().safeDrawingPadding()
+            when {
+                phoneDesktop -> Modifier.fillMaxSize()
+                edge -> Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                else -> Modifier.fillMaxSize().safeDrawingPadding()
+            }
         ) {
             when {
+                // A flip phone's cover screen: fixed rules. Root is never approved there, a desktop is
+                // hidden until asked for, and everything but terminals waits for the phone to be opened.
+                cover && rootRequest != null -> CoverRoot(rootRequest.container,
+                    onDeny = { service.answerRootRequest(rootRequest, io.github.keplersj.selkie.service.RootChoice.Deny) })
+                cover && !needPhantom && !opShown && screen == "desktop" && !coverShow ->
+                    CoverHidden(state.desktopApp?.name ?: state.graphical?.name ?: "The desktop",
+                        onShow = { coverShow = true }, onBack = { screen = "auto" })
+                cover && !needPhantom && !opShown && screen != "desktop" && screen != "terminal" ->
+                    CoverList(summaries(state), onTerminal = { name ->
+                        if (name != state.container) service.selectContainer(name)
+                        openTerminal()
+                    })
                 // A security screen leaves whatever was showing, a session included, and comes back to it after.
                 rootRequest != null -> {
                     BackHandler { laterRoot = laterRoot + (rootRequest.container to rootRequest.id) }
@@ -284,7 +509,14 @@ class MainActivity : ComponentActivity() {
                         image = state.containers.firstOrNull { it.name == rootRequest.container }
                             ?.current?.imageRef?.let { imageTitle(it) },
                         waiting = state.rootRequests.size - 1,
-                        onAnswer = { service.answerRootRequest(rootRequest, it) })
+                        rootMode = rootModeEnabled(this@MainActivity, rootRequest.container),
+                        onAnswer = { choice ->
+                            val prefs = getSharedPreferences(SessionService.PREFS, MODE_PRIVATE)
+                            val confirm = io.github.keplersj.selkie.service.RootConfirm
+                            if (confirm.needed(choice, confirm.enabled(prefs), confirm.available(this@MainActivity)))
+                                confirm.confirm(this@MainActivity, rootRequest.container, choice) { service.answerRootRequest(rootRequest, choice) }
+                            else service.answerRootRequest(rootRequest, choice)
+                        })
                 }
                 needPhantom -> PhantomScreen(true, phantom == PhantomProcessCheck.State.UNVERIFIED,
                     onRecheck = { phantom = check.check() },
@@ -292,7 +524,12 @@ class MainActivity : ComponentActivity() {
                     onFixWithRoot = if (state.suFound) ({
                         service.disablePhantomKillerWithRoot { phantom = check.check() }
                     }) else null)
-                op !is Operation.Idle -> ProgressScreen(op,
+                op !is Operation.Idle && !opHidden -> ProgressScreen(op,
+                    onHide = { opHidden = true; screen = "auto" },
+                    onDownloadAnyway = { service.downloadAnyway() },
+                    log = { service.operationLog() },
+                    needs = (op as? Operation.Failed)?.ref?.let { sizes[it] ?: state.news[it]?.published?.bytes },
+                    unsignedLowers = unsignedLowersHere, sealed = shownMember?.root == true,
                     onCancel = { service.cancelOperation() },
                     onRetry = { f -> service.retry(f, f.insecure) },
                     onRetryInsecure = { f -> service.retry(f, true) },
@@ -302,10 +539,11 @@ class MainActivity : ComponentActivity() {
                         retryName = f.container.takeIf { f.creating }
                         screen = if (f.creating) "new" else "change"
                     },
-                    onCleanUp = { done -> service.cleanUpImages(done) })
+                    onCleanUp = { done -> service.cleanUpImages(onDone = done) })
                 screen == "terminal" -> {
                     BackHandler { screen = "auto"; openSession = null; service.refreshStatus() }
-                    TerminalScreen(service, onBack = { screen = "auto"; openSession = null; service.refreshStatus() }, initialSession = openSession)
+                    TerminalScreen(service, onBack = { screen = "auto"; openSession = null; service.refreshStatus() }, initialSession = openSession,
+                        onRootRequest = { r -> laterRoot = laterRoot - (r.container to r.id) })
                 }
                 // The desktop handles Back itself: the first press shows its controls.
                 screen == "desktop" -> DesktopScreen(service,
@@ -313,7 +551,18 @@ class MainActivity : ComponentActivity() {
                         state.desktopContainer?.let { if (it != state.container) service.selectContainer(it) }
                         openTerminal()
                     },
-                    onBack = { screen = "auto"; service.refreshStatus() })
+                    onBack = { screen = "auto"; service.refreshStatus() },
+                    onSessions = { screen = "session" },
+                    onLogs = { logsOf = it; screen = "logs" },
+                    onMoveTo = if (full || tv) null else ({ id ->
+                        DesktopWindowActivity.openOn(this@MainActivity, id).also { if (it) screen = "auto" }
+                    }))
+                screen == "logs" -> {
+                    // From a session that closed, Back returns to its card; from Settings, to Settings.
+                    val back = { screen = if (state.desktop is DesktopState.Ended || state.desktop is DesktopState.Failed) "desktop" else "auto" }
+                    BackHandler(onBack = back)
+                    LogsScreen(service, logsOf ?: state.container, onBack = back)
+                }
                 screen == "tv-pointer" -> {
                     BackHandler { screen = "auto" }
                     // Pairing a mouse from the gate carries on into the desktop.
@@ -324,6 +573,10 @@ class MainActivity : ComponentActivity() {
                                 .onFailure { runCatching { ctx.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS)) } }
                         },
                         onOpenAnyway = { screen = "desktop" })
+                }
+                screen == "trackpad" -> {
+                    BackHandler { screen = "auto" }
+                    io.github.keplersj.selkie.ui.TrackpadScreen(onBack = { screen = "auto" })
                 }
                 screen == "session" -> {
                     BackHandler { screen = "auto" }
@@ -338,17 +591,92 @@ class MainActivity : ComponentActivity() {
                 screen == "session-own" -> {
                     BackHandler { screen = "session" }
                     SessionConfigScreen(state.graphical,
-                        onSave = { r, e, s, n, done -> service.configureSession(r, e, s, n, done) },
+                        onSave = { r, e, s, n, d, done -> service.configureSession(r, e, s, n, d, done) },
+                        currentDevices = state.graphicalSessions.firstOrNull { it.id == state.graphical?.id }?.formFactors.orEmpty(),
                         onClear = { service.clearSessionOverride() },
                         onBack = { screen = "session" })
                 }
                 screen == "about" -> { BackHandler { screen = "auto" }; AboutScreen { screen = "auto" } }
-                screen == "shape" -> { BackHandler { screen = "auto" }; ShapeSettingsScreen(service) { screen = "auto" } }
+                screen == "shape" -> { BackHandler { screen = "auto" }; ShapeSettingsScreen(service,
+                    onSessions = if (state.graphicalSessions.isEmpty()) null else ({ screen = "session" })) { screen = "auto" } }
                 screen == "terminal-settings" -> { BackHandler { screen = "auto" }; TerminalSettingsScreen { screen = "auto" } }
                 screen == "storage" -> { BackHandler { screen = "auto" }; StorageScreen(service, state.container) { screen = "auto" } }
+                screen == "integrations" -> {
+                    BackHandler { screen = "auto" }
+                    IntegrationsScreen(service,
+                        onOpenContainer = { name ->
+                            if (name != state.container) service.selectContainer(name)
+                            section = Section.Containers
+                            screen = if (name in state.trustMembers.filter { it.root }.map { it.name }) "access" else "auto"
+                            detailRequest++
+                        },
+                        onBack = { screen = "auto" },
+                        onPublishers = { screen = "publishers" },
+                        onSpecialAccess = { screen = "special" },
+                        onPermissions = { permissionsFor = null; screen = "permissions" })
+                }
+                screen == "permissions" -> {
+                    BackHandler { screen = "integrations" }
+                    StateAccessScreen(service,
+                        lowered = Trust.groupLevel(state.trustMembers, state.trustChoices) == TrustLevel.Unsigned,
+                        onBack = { screen = if (permissionsFor != null) "access" else "integrations" },
+                        container = permissionsFor)
+                }
+                screen == "image" && imageShown != null -> {
+                    BackHandler { screen = "auto" }
+                    ImageDetailScreen(state, imageShown!!,
+                        onOpenContainer = { c -> service.selectContainer(c); section = Section.Containers; screen = "auto" },
+                        onNewContainer = { ref -> newRef = ref; screen = "new" },
+                        onPublishers = { screen = "publishers" },
+                        onChangeImage = { c -> if (c != state.container) service.selectContainer(c); screen = "change" },
+                        onCheck = { service.checkForUpdates(now = true) },
+                        plan = { c -> service.cleanUpPlan(dropPreviousOf = c) },
+                        onDrop = { c, done -> service.dropPrevious(c, done) },
+                        onBack = { screen = "auto" })
+                }
+                screen == "access" -> {
+                    BackHandler { screen = "auto" }
+                    ContainerAccessScreen(service, state.container,
+                        onIntegrations = { screen = "integrations" },
+                        // A sealed-off container is asked on its own; the rest share the group's answers.
+                        onPermissions = { permissionsFor = service.sealedName(state.container); screen = "permissions" },
+                        onStorage = { screen = "storage" },
+                        onSpecial = { screen = "special" },
+                        onBack = { screen = "auto" })
+                }
+                screen == "publishers" -> {
+                    BackHandler { screen = "auto" }
+                    PublishersScreen(state, onIntegrations = { screen = "integrations" }, onBack = { screen = "auto" })
+                }
+                screen == "transfer" || screen == "export" -> {
+                    BackHandler { screen = "auto" }
+                    TransferScreen(service, only = state.container.takeIf { screen == "export" },
+                        onCreateAgain = { m -> retryName = m.name; newRef = m.imageRef; screen = "new" },
+                        onBack = { screen = "auto" })
+                }
+                screen == "special" -> {
+                    BackHandler { screen = "integrations" }
+                    SpecialAccessScreen(service,
+                        connected = Trust.groupLevel(state.trustMembers, state.trustChoices) == TrustLevel.Connected,
+                        onBack = { screen = "integrations" })
+                }
+                screen == "space" -> {
+                    BackHandler { screen = "auto" }
+                    SpaceScreen(service,
+                        onOpenContainer = { name ->
+                            if (name != state.container) service.selectContainer(name)
+                            section = Section.Containers
+                            screen = "auto"
+                            detailRequest++
+                        },
+                        onImages = { section = Section.Images; screen = "auto" },
+                        onBackup = { screen = "transfer" },
+                        onBack = { screen = "auto" })
+                }
+                screen == "android-state" -> { BackHandler { screen = "auto" }; AndroidStateScreen(service, state.container) { screen = "auto" } }
                 screen == "phantom" -> {
                     BackHandler { screen = "auto" }
-                    PhantomScreen(phantom == PhantomProcessCheck.State.RESTRICTED,
+                    PhantomScreen(phantom == PhantomProcessCheck.State.RESTRICTED || phantom == PhantomProcessCheck.State.UNVERIFIED,
                         phantom == PhantomProcessCheck.State.UNVERIFIED,
                         onRecheck = { phantom = check.check() },
                         onContinueAnyway = { screen = "auto" },
@@ -356,29 +684,24 @@ class MainActivity : ComponentActivity() {
                             service.disablePhantomKillerWithRoot { phantom = check.check() }
                         }) else null)
                 }
-                screen == "new" -> {
-                    BackHandler { screen = "auto" }
-                    val existing = summaries(state).map { it.name }
-                    val create = { name: String, ref: String, insecure: Boolean ->
-                        screen = "auto"; retryName = null; newRef = null; section = Section.Containers
-                        service.createContainer(name, ref, insecure)
-                    }
-                    if (tv) TvNewContainerScreen(existing, create, initialName = retryName, initialRef = newRef,
-                        inputs = inputs, variants = tunedVariants)
-                    else NewContainerScreen(
-                        existing = existing,
-                        // The first container takes droidc's default name, which the user can still change.
-                        initialName = retryName ?: if (existing.isEmpty()) EngineEnv.DEFAULT_CONTAINER else "",
-                        initialRef = newRef,
-                        onCreate = create,
-                        onClose = { screen = "auto"; retryName = null; newRef = null },
-                        variants = tunedVariants)
-                }
+                // On a headset it opens beside this panel instead (XrPanels).
+                screen == "new" && !full -> newScreen()
                 screen == "change" -> {
                     BackHandler { screen = "auto" }
+                    val entries by androidx.compose.runtime.produceState(emptyList<io.github.keplersj.selkie.trust.Publishers.Entry>()) {
+                        value = withContext(Dispatchers.IO) {
+                            io.github.keplersj.selkie.trust.Publishers.read(
+                                io.github.keplersj.selkie.engine.engineEnvFrom(this@MainActivity, dns = emptyList()).droidcRoot)
+                        }
+                    }
                     ChangeImageScreen(state.container, state.status?.current?.imageRef,
-                        onChange = { ref, insecure -> screen = "auto"; service.switchTo(ref, insecure) },
-                        onBack = { screen = "auto" }, variants = tunedVariants)
+                        onChange = { ref, insecure, wait -> screen = "auto"; service.switchTo(ref, insecure, wait) },
+                        metered = onMetered, sizes = sizes, onMore = { moreImages = true },
+                        onBack = { screen = "auto" }, variants = tunedVariants, unsignedLowers = unsignedLowersHere,
+                        signer = shownMember?.signer,
+                        publisherOf = { ref -> io.github.keplersj.selkie.trust.Publishers.publisherOf(entries, ref) },
+                        connected = Trust.level(state.container, state.trustMembers, state.trustChoices) == TrustLevel.Connected,
+                        sealed = shownMember?.root == true)
                 }
                 // Only the first read waits here; later container switches load inside Home, which keeps its place.
                 !state.statusLoaded && summaries(state).isEmpty() ->
@@ -391,6 +714,7 @@ class MainActivity : ComponentActivity() {
                             newTerminal = { if (selected != null) openTerminal() },
                             newContainer = newContainer,
                             section = { section = it },
+                            search = { section = Section.Containers; searchRequest++ },
                         )
                         onDispose { homeShortcuts = null }
                     }
@@ -404,12 +728,24 @@ class MainActivity : ComponentActivity() {
                                 onChangeImage = { screen = "change" },
                                 onNewContainer = newContainer,
                                 inputs = inputs,
-                                onOpenApp = openApp)
+                                onOpenApp = openApp,
+                                preview = io.github.keplersj.selkie.display.SessionPreview.last.collectAsState().value
+                                    ?.let { b -> remember(b) { b.asImageBitmap() } })
+                            else if (car) io.github.keplersj.selkie.ui.CarHome(state,
+                                onDesktop = { name -> if (name == state.container) openDesktop() else placeAsk.value = Place(name, true, null) },
+                                onTerminal = { name -> if (name == state.container) openTerminal() else placeAsk.value = Place(name, false, null) },
+                                onStop = { service.stopContainer(it) },
+                                onNewContainer = newContainer,
+                                notices = { if (state.closed.isNotEmpty()) closedNotices() })
                             else HomeScreen(state,
+                                onOpenInside = openInside,
                                 onOpenTerminal = openTerminal,
                                 onOpenDesktop = openDesktop,
                                 onConfigureDesktop = { screen = "session" },
-                                onUpgrade = { service.upgrade() },
+                                onUpgrade = { service.upgrade(waitForWifi = onMetered) },
+                                onCheckUpdates = { service.checkForUpdates(now = true) },
+                                backgroundChecks = service.backgroundUpdateChecks(),
+                                onBackgroundChecks = { service.setBackgroundUpdateChecks(it) },
                                 onRollback = { service.rollback() },
                                 onSwitch = { screen = "change" },
                                 onRefresh = { service.refreshStatus() },
@@ -418,26 +754,67 @@ class MainActivity : ComponentActivity() {
                                 onRemoveContainer = { name, done -> service.removeContainer(name, done) },
                                 onRootMode = { service.setRootMode(it) },
                                 onStorage = { screen = "storage" },
+                                onAndroidState = { screen = "android-state" },
+                                onLogs = { logsOf = state.container; screen = "logs" },
+                                onAccess = { screen = "access" },
+                                onStopContainer = { service.stopContainer(it) },
+                                onBackup = { screen = "export" },
+                                onBrowse = { name -> io.github.keplersj.selkie.files.ContainerDocuments.open(this@MainActivity, name) },
+                                use = { name -> service.containerUse(name) },
+                                storageUsed = { service.storageUsed() },
+                                sharedFolders = { name -> service.storageSettings(name).userDirs.values.distinct().sorted() },
+                                pinned = { name -> io.github.keplersj.selkie.platform.AppShortcuts.pinned(this@MainActivity, name).size },
+                                searchRequest = searchRequest,
                                 onOpenApp = openApp,
                                 newInList = !rail,
                                 onDetailShown = { homeDetail = it },
                                 openDetail = detailRequest,
-                                listNote = if (car || state.closed.isNotEmpty()) ({
-                                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        if (car) CarParkedNote()
-                                        closedNotices()
-                                    }
-                                }) else null)
+                                listNote = if (state.closed.isNotEmpty()) ({ closedNotices() }) else null)
                             Section.Images -> ImagesScreen(state, rail,
                                 onNewContainer = { ref -> newRef = ref; screen = "new" },
-                                onCleanUp = { done -> service.cleanUpImages(done) })
-                            Section.Activity -> ActivityScreen(state, rail,
+                                onCleanUp = { done -> service.cleanUpImages(forgetPulled = true, onDone = done) },
+                                onDownload = { ref, wait -> service.pullImage(ref, wait) },
+                                records = androidx.compose.runtime.produceState(emptyList<io.github.keplersj.selkie.storage.KeptVersion>(), state.status, state.containers) {
+                                    value = withContext(Dispatchers.IO) { io.github.keplersj.selkie.storage.ImageRecords.read(
+                                        io.github.keplersj.selkie.engine.engineEnvFrom(this@MainActivity, dns = emptyList()).droidcRoot) }
+                                }.value,
+                                toFree = androidx.compose.runtime.produceState<Long?>(null, state.pulled, state.containers, op) {
+                                    value = service.cleanUpPlan(forgetPulled = true)
+                                }.value,
+                                variants = tunedVariants, metered = onMetered, sizes = io.github.keplersj.selkie.ui.rememberSizes(listed.distinct()),
+                                onPublishers = { screen = "publishers" },
+                                publishers = androidx.compose.runtime.produceState<String?>(null, state.containers) {
+                                    value = withContext(Dispatchers.IO) { io.github.keplersj.selkie.trust.Publishers.read(
+                                        io.github.keplersj.selkie.engine.engineEnvFrom(this@MainActivity, dns = emptyList()).droidcRoot) }
+                                        .map { io.github.keplersj.selkie.trust.Publishers.name(it) }.distinct()
+                                        .takeIf { it.isNotEmpty() }?.joinToString(", ")
+                                }.value,
+                                onOpenImage = { ref -> imageShown = ref; screen = "image" })
+                            Section.Activity -> ActivityScreen(state, rail, awake = service.keepAwake.collectAsState().value,
+                                nextTimer = service.nextTimer.collectAsState().value,
+                                onStopContainer = { service.stopContainer(it) },
+                                onCloseTerminal = { t -> service.terminalSession(t.id)?.let(service::closeSession) },
+                                onOpenTask = { opHidden = false },
+                                onClearHistory = { service.clearHistory() },
+                                onCancelTask = { service.cancelOperation() },
+                                onOpenHistory = { h ->
+                                    h.container?.let { c ->
+                                        if (h.ok) linkedContainer.value = c else { logsOf = c; screen = "logs" }
+                                    }
+                                },
+                                preview = io.github.keplersj.selkie.display.SessionPreview.last.collectAsState().value
+                                    ?.let { b -> remember(b) { b.asImageBitmap() } },
                                 onOpenRootRequest = { r -> laterRoot = laterRoot - (r.container to r.id) },
                                 onReturnToDesktop = { c -> if (c != state.container) service.selectContainer(c); openDesktop() },
                                 onStopDesktop = { service.stopDesktop() },
                                 onOpenTerminal = { t ->
-                                    if (t.container != state.container) service.selectContainer(t.container)
-                                    openSession = t.id; openTerminal()
+                                    // Where Android is already showing windows, a terminal gets its own.
+                                    val window = (ctx as? android.app.Activity)?.takeIf { !full && TerminalWindowActivity.wanted(it) }
+                                    if (window != null) TerminalWindowActivity.open(window, t.id)
+                                    else {
+                                        if (t.container != state.container) service.selectContainer(t.container)
+                                        openSession = t.id; openTerminal()
+                                    }
                                 },
                                 onStopAll = {
                                     service.stopDesktop()
@@ -447,6 +824,16 @@ class MainActivity : ComponentActivity() {
                             Section.Settings -> SettingsScreen(rail, phantom, state.suFound,
                                 onPhantomHelp = { screen = "phantom" },
                                 onAbout = { screen = "about" },
+                                onStorage = { screen = "space" },
+                                onIntegrations = { screen = "integrations" },
+                                onTransfer = { screen = "transfer" },
+                                onPermissions = { permissionsFor = null; screen = "permissions" },
+                                onPublishers = { screen = "publishers" },
+                                onTrackpad = if (!tv && io.github.keplersj.selkie.platform.PhoneHid.offered(this@MainActivity))
+                                    ({ screen = "trackpad" }) else null,
+                                toBringBack = state.missingContainers.size,
+                                integration = TrustText.summary(state.trustMembers, state.trustChoices, state.trustLoaded),
+                                containers = summaries(state).map { it.name },
                                 onShape = { screen = "shape" },
                                 onTerminal = { screen = "terminal-settings" },
                                 engineBlockers = service.engineBlockers())
@@ -455,10 +842,12 @@ class MainActivity : ComponentActivity() {
                     if (tv) {
                         // Back from another tab returns to Containers; from Containers it leaves Selkie.
                         BackHandler(enabled = section != Section.Containers) { section = Section.Containers }
-                        TvScaffold(section, onSection = { section = it }, inputs = inputs) { body(true) }
+                        TvScaffold(section, onSection = { section = it }, inputs = inputs, onNewContainer = newContainer) { body(true) }
                     } else SectionScaffold(section, onSection = { section = it }, onNewContainer = newContainer,
                         showNavigation = !(section == Section.Containers && homeDetail),
-                        railFooter = if (xr) ({ XrSpaceRailItem(full, setSpace) }) else null) { rail -> body(rail) }
+                        railFooter = if (xr) ({ XrSpaceRailItem(full, setSpace) }) else null, orbiter = full,
+                        sections = if (car) io.github.keplersj.selkie.ui.CAR_SECTIONS else Section.entries,
+                        onEdge = { edge = it }) { rail -> body(rail) }
                 }
             }
         } }
@@ -470,9 +859,10 @@ class MainActivity : ComponentActivity() {
                 if (screen == "desktop") { xrDesktop = true; screen = "auto" }
                 if (screen == "terminal") { xrTerminal = true; screen = "auto" }
             }
-            XrPanels(
+            XrImmersiveGate(state.desktopContainer ?: state.container, full = true, setSpace, prompts = state.rootRequests.isNotEmpty()) { XrPanels(
                 desktopSize = (state.desktop as? DesktopState.Running)?.let { it.width to it.height },
-                main = main,
+                main = { Column { XrRunningBanner(full = true, setSpace); main() } },
+                creating = if (screen == "new") newScreen else null,
                 desktop = if (xrDesktop) ({
                     DesktopScreen(service, immersive = false,
                         onTerminal = {
@@ -483,19 +873,27 @@ class MainActivity : ComponentActivity() {
                 }) else null,
                 terminal = if (xrTerminal) ({
                     key(openSession) { TerminalScreen(service, onBack = { xrTerminal = false; openSession = null; service.refreshStatus() },
-                        initialSession = openSession) }
+                        initialSession = openSession, onRootRequest = { r -> laterRoot = laterRoot - (r.container to r.id) }) }
                 }) else null,
-            )
+            ) }
+        } else if (xr) {
+            // In Home Space an app can still ask for the view; starting it moves Selkie to Full Space.
+            XrImmersiveGate(state.desktopContainer ?: state.container, full = false, setSpace, prompts = state.rootRequests.isNotEmpty()) {
+                Column { XrRunningBanner(full = false, setSpace); main() }
+            }
         } else main()
     }
 }
 
-private class HomeShortcuts(val newTerminal: () -> Unit, val newContainer: () -> Unit, val section: (Section) -> Unit)
+private class HomeShortcuts(val newTerminal: () -> Unit, val newContainer: () -> Unit, val section: (Section) -> Unit,
+                            val search: () -> Unit)
 
 /** The app's Ctrl shortcuts, from the desktop window design. */
 internal enum class Shortcut(val keyCode: Int, val label: String) {
     NewTerminal(KeyEvent.KEYCODE_T, "New terminal"),
     NewContainer(KeyEvent.KEYCODE_N, "New container"),
+    Settings(KeyEvent.KEYCODE_COMMA, "Settings"),
+    Search(KeyEvent.KEYCODE_F, "Search containers"),
 }
 
 internal fun shortcutFor(keyCode: Int): Shortcut? = Shortcut.entries.firstOrNull { it.keyCode == keyCode }

@@ -40,8 +40,26 @@ object KeyMap {
     /** Each Android key code this maps, with its evdev code. */
     fun entries(): Set<Map.Entry<Int, Int>> = keyCodes.entries
 
+    /** Media keys, for a keyboard that reports no scan code with them. */
+    private val mediaCodes = mapOf(
+        KeyEvent.KEYCODE_MEDIA_NEXT to 163, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE to 164,
+        KeyEvent.KEYCODE_MEDIA_PREVIOUS to 165, KeyEvent.KEYCODE_MEDIA_STOP to 166,
+        KeyEvent.KEYCODE_MEDIA_PAUSE to 201, KeyEvent.KEYCODE_MEDIA_PLAY to 207,
+        KeyEvent.KEYCODE_MEDIA_REWIND to 168, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD to 208,
+    )
+
+    /**
+     * Whether Android handles this key rather than the Linux desktop: always the volume, which is the device's,
+     * and the media keys while the container's players are in Android's media controls ([shared]). Android then
+     * gives them to whatever played last, Linux or not, as it does a headset's buttons.
+     */
+    fun androidHandles(keyCode: Int, shared: Boolean): Boolean = when (keyCode) {
+        KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE -> true
+        else -> shared && keyCode in mediaCodes
+    }
+
     /** evdev code for a key event, or null if unknown. */
-    fun evdev(keyCode: Int, scanCode: Int = 0): Int? = keyCodes[keyCode] ?: scanCode.takeIf { it > 0 }
+    fun evdev(keyCode: Int, scanCode: Int = 0): Int? = keyCodes[keyCode] ?: scanCode.takeIf { it > 0 } ?: mediaCodes[keyCode]
 
     // Each shifted symbol is on the key of the unshifted one at the same index.
     private const val SHIFTED = "~!@#\$%^&*()_+{}|:\"<>?"

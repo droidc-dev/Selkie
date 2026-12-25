@@ -18,6 +18,9 @@ data class SessionPick(
 )
 
 object SessionChoice {
+    /** Chosen in place of a session: the container opens in a terminal. Its desktop is still there to open. */
+    const val TERMINAL = "selkie:terminal"
+
     /** droidc's form-factor name for a device class. A fold is a tablet while it is open. */
     fun formFactor(d: DeviceClass): String = when (d) {
         DeviceClass.Phone -> "phone"
@@ -60,6 +63,17 @@ object SessionChoice {
         val byDevice = prefs.getBoolean(byDeviceKey(container), true)
         return SessionPick(byDevice, formFactor,
             prefs.getString(chosenKey(container, formFactor.takeIf { byDevice }), null))
+    }
+
+    fun byDevice(prefs: SharedPreferences, container: String): Boolean = prefs.getBoolean(byDeviceKey(container), true)
+
+    /** Every session chosen for [container], by device shape or `any`. */
+    fun all(prefs: SharedPreferences, container: String): Map<String, String> = prefs.all.mapNotNull { (k, v) ->
+        if (k.startsWith("session:$container:") && v is String) k.removePrefix("session:$container:") to v else null
+    }.toMap()
+
+    fun writeAll(prefs: SharedPreferences, container: String, sessions: Map<String, String>) {
+        prefs.edit().apply { sessions.forEach { (shape, id) -> putString("session:$container:$shape", id) } }.apply()
     }
 
     /** Remembers [id] (null: let the device decide) for this shape, or for every device. */

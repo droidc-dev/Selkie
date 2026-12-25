@@ -67,6 +67,27 @@ object WatchLink {
         }
     }
 
+    /** Whether this build can talk to a watch at all. */
+    const val SUPPORTED = true
+
+    /**
+     * Sends an image address to the watches in reach, for a container on the watch itself. A watch
+     * takes it only while its own "Send from phone" screen is waiting. [done] gets how many watches
+     * it went to, on the main thread.
+     */
+    fun sendImage(context: Context, ref: String, done: (Int) -> Unit) {
+        val app = context.applicationContext
+        runCatching {
+            Wearable.getNodeClient(app).connectedNodes
+                .addOnSuccessListener { nodes ->
+                    val messages = Wearable.getMessageClient(app)
+                    nodes.forEach { messages.sendMessage(it.id, WatchProtocol.WATCH_IMAGE_PATH, ref.toByteArray(Charsets.UTF_8)) }
+                    done(nodes.size)
+                }
+                .addOnFailureListener { done(0) }
+        }.onFailure { done(0) }
+    }
+
     private fun deviceName(context: Context): String =
         runCatching { Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME) }
             .getOrNull()?.takeIf { it.isNotBlank() } ?: Build.MODEL

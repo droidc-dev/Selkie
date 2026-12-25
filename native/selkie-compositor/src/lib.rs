@@ -81,15 +81,35 @@ pub trait FrameSink: Send {
 /// Where text copied in the guest goes (Android's clipboard). Called off the compositor thread.
 pub trait ClipboardSink: Send {
     fn copied(&mut self, text: String);
+    /// An image the guest copied, when its selection has no text: `mime` is `image/png` or
+    /// `image/jpeg`, `bytes` the file as the client wrote it.
+    fn copied_image(&mut self, _mime: &str, _bytes: Vec<u8>) {}
+    /// A drag the guest started, read whole: `mime` is `text/plain` (UTF-8) or an image type. The
+    /// platform carries it from here; the guest's own drag has ended.
+    fn dragged(&mut self, _mime: &str, _bytes: Vec<u8>) {}
 }
 
-/// Keeps the last copied text in memory.
+/// A copied image: its MIME type and bytes.
+pub type CopiedImage = (String, Vec<u8>);
+
+/// Keeps the last copied text and the last copied image in memory.
 #[derive(Clone, Default)]
-pub struct MemoryClipboard(pub std::sync::Arc<std::sync::Mutex<Option<String>>>);
+pub struct MemoryClipboard(
+    pub std::sync::Arc<std::sync::Mutex<Option<String>>>,
+    pub std::sync::Arc<std::sync::Mutex<Option<CopiedImage>>>,
+    /// The last drag a client started, as the platform was handed it.
+    pub std::sync::Arc<std::sync::Mutex<Option<CopiedImage>>>,
+);
 
 impl ClipboardSink for MemoryClipboard {
     fn copied(&mut self, text: String) {
         *self.0.lock().unwrap() = Some(text);
+    }
+    fn copied_image(&mut self, mime: &str, bytes: Vec<u8>) {
+        *self.1.lock().unwrap() = Some((mime.to_string(), bytes));
+    }
+    fn dragged(&mut self, mime: &str, bytes: Vec<u8>) {
+        *self.2.lock().unwrap() = Some((mime.to_string(), bytes));
     }
 }
 

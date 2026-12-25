@@ -33,10 +33,13 @@ data class TunedVariant(
     val signed: Boolean = false,
     /** No graphical session: it is used from a terminal. */
     val terminalOnly: Boolean = false,
+    /** False while its session is known not to start in Selkie, on any device. It is listed, and can't be chosen. */
+    val starts: Boolean = true,
     /** Additional tags from the same verified catalog entry. */
     val alternateTags: List<String> = emptyList(),
 ) {
-    val ready: Boolean get() = ref != null
+    /** Published, and known to start: what the picker lets someone choose. */
+    val ready: Boolean get() = ref != null && starts
 
     /** The recommended tag first, then the other verified choices. */
     val tagChoices: List<String>
@@ -88,6 +91,8 @@ data class KnownImage(
     val signed: Boolean,
     val arches: Set<String> = Arch.ALL,
     val fits: Set<DeviceClass> = emptySet(),
+    /** The device its publisher builds it for, where that is one device; droidc runs only its userspace. */
+    val madeFor: String? = null,
 ) {
     /** As its chips say. */
     val terminalOnly: Boolean get() = "Terminal only" in chips
@@ -113,8 +118,9 @@ sealed interface ImageSelection {
 
 object ImageCatalog {
     // Harbor, Monk and Hooded are Pinniped OS's droidc overlays, all published and signed with its cosign key,
-    // which the droidc pinned in droidc.digest trusts by default (droidc-dev/droidc#148). Ringed and the rest have
-    // no Pinniped OS image yet, so their refs stay null.
+    // which the droidc pinned in droidc.digest trusts by default (droidc-dev/droidc#148). Hooded's Phosh session
+    // dies as it starts (droidc-dev/droidc#349, #359), so it isn't offered. The rest have no Pinniped OS image
+    // yet, so their refs stay null.
     val tuned: List<TunedVariant> = listOf(
         TunedVariant("Harbor", "Pinniped OS with GNOME", "Tablet, desktop window, XR panels, parked car",
             setOf(DeviceClass.Foldable, DeviceClass.Tablet, DeviceClass.Desktop, DeviceClass.Xr, DeviceClass.Car),
@@ -122,9 +128,12 @@ object ImageCatalog {
         TunedVariant("Monk", "Pinniped OS, terminal only", "Any device", emptySet(),
             ref = PinnipedOs.droidcRef("monk"), signed = true, anyDevice = true, terminalOnly = true),
         TunedVariant("Hooded", "Pinniped OS with Phosh", "Phone", setOf(DeviceClass.Phone, DeviceClass.Foldable),
-            ref = PinnipedOs.droidcRef("hooded"), signed = true),
-        TunedVariant("Ringed", "Plasma Mobile", "Phone", setOf(DeviceClass.Phone, DeviceClass.Foldable), ref = null),
+            ref = PinnipedOs.droidcRef("hooded"), signed = true, starts = false),
+        TunedVariant("Harp", "Plasma Mobile", "Phone", setOf(DeviceClass.Phone, DeviceClass.Foldable), ref = null),
+        TunedVariant("Ringed", "KDE Plasma desktop", "Tablet, desktop window", setOf(DeviceClass.Tablet, DeviceClass.Desktop), ref = null),
+        TunedVariant("Ribbon", "GNOME Mobile", "Phone, tablet", setOf(DeviceClass.Phone, DeviceClass.Foldable, DeviceClass.Tablet), ref = null),
         TunedVariant("Elephant", "Plasma Bigscreen", "TV", setOf(DeviceClass.Tv), ref = null),
+        TunedVariant("Leopard", "Steam game mode", "TV, handheld", setOf(DeviceClass.Tv), ref = null),
         TunedVariant("Baikal", "A watch-sized system", "Watch", setOf(DeviceClass.Watch), ref = null),
         TunedVariant("Weddell", "Immersive apps", "XR headset", setOf(DeviceClass.Xr), ref = null),
     )
@@ -156,6 +165,7 @@ object ImageCatalog {
         KnownImage(
             "pocketblue-$id", "Pocketblue $name", "${Pocketblue.REGISTRY}/xiaomi-nabu-$desktop:${Pocketblue.RELEASE}",
             listOf(chip, "Signed", "Not tuned"), signed = true, arches = setOf(Arch.AARCH64), fits = fits,
+            madeFor = "Xiaomi Pad 5",
         )
 
     private fun tunaOs(flavor: String, desktop: String, name: String, chip: String, arches: Set<String>) = KnownImage(
@@ -189,13 +199,43 @@ object ImageCatalog {
     }
 
     /**
-     * The first ready, signed variant in [orderedFor] order (Hooded on a phone), else
+     * The first ready, signed variant in [orderedFor] order (Harbor on a tablet, Monk on a phone), else
      * Bluefin LTS. An unsigned variant can be chosen but is never preselected, since the preselection note
      * promises a signature check.
      */
     fun defaultSelection(device: DeviceClass, variants: List<TunedVariant> = tuned): ImageSelection =
         orderedFor(device, variants).firstOrNull { it.ready && it.signed }?.let { ImageSelection.Tuned(it.name) }
             ?: ImageSelection.Known(known.first { it.signed }.id)
+
+    /** The picker's groups: what Selkie recommends here, what else can be chosen, and what can't be yet. */
+    data class Groups(val recommended: TunedVariant?, val also: List<TunedVariant>, val notReady: List<TunedVariant>)
+
+    fun groups(device: DeviceClass, variants: List<TunedVariant> = tuned): Groups {
+        val ordered = orderedFor(device, variants)
+        val rec = ordered.firstOrNull { it.ready && it.signed }
+        return Groups(rec, ordered.filter { it.ready && it != rec }, ordered.filter { !it.ready })
+    }
+
+    /** Why the recommended image is the one offered first, with the fitting one that isn't ready named. */
+    fun recommendation(device: DeviceClass, variants: List<TunedVariant> = tuned): String {
+        val check = "Every image's signature is checked before anything is downloaded."
+        val rec = groups(device, variants).recommended
+        val first = orderedFor(device, variants).firstOrNull { device in it.fits }
+        if (rec == null) return "Bluefin LTS is offered first: it is signed and has a GNOME desktop. The images built " +
+            "for Selkie aren't ${if (variants.any { it.ready }) "signed" else "published"} yet. " + check
+        if (device in rec.fits || first == null) return "${rec.name} " +
+            (if (device in rec.fits) "is built for this kind of device and starts on it. " else "works on any device. ") + check
+        return "${first.name}, the image built for this kind of device, " +
+            (if (first.ref == null) "isn't published yet" else "doesn't start in Selkie yet") +
+            ", so ${rec.name} is offered first. " + check
+    }
+
+    /** `Hooded, Harp, Ribbon and 4 more`. */
+    fun shortNames(names: List<String>): String = when {
+        names.size <= 1 -> names.joinToString()
+        names.size <= 4 -> names.dropLast(1).joinToString() + " and " + names.last()
+        else -> names.take(3).joinToString() + " and ${names.size - 3} more"
+    }
 
     /** Finds the catalog entry for the current alias or a previously offered release tag. */
     fun tunedForRef(ref: String, variants: List<TunedVariant> = tuned): TunedVariant? =

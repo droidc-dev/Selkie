@@ -78,23 +78,26 @@ fun SessionsScreen(
         }
 
         val list = if (pick.byDevice) fits else fits + others
-        if (list.isNotEmpty()) {
+        val terminal = pick.chosen == SessionChoice.TERMINAL
+        run {
             SectionTitle(if (pick.byDevice) "Fits this $shape" else "Sessions")
             Group(Modifier.selectableGroup()) {
-                for (e in list) SessionRow(e, selected = e.id == current?.id,
+                for (e in list) SessionRow(e.title, e.comment, selected = !terminal && e.id == current?.id,
                     note = when {
                         pick.byDevice && e.id == current?.id && pick.chosen == null -> "Starts by default here"
                         e.formFactors.isEmpty() -> "Works on every device"
                         else -> null
                     },
                     onSelect = { onChoose(e.id) })
+                SessionRow("Terminal", "No desktop first. Works on every device", selected = terminal, note = null,
+                    onSelect = { onChoose(SessionChoice.TERMINAL) })
             }
         }
         if (pick.byDevice && others.isNotEmpty()) {
             SectionTitle("For other devices")
             Group {
                 for (e in others) {
-                    val selected = e.id == current?.id
+                    val selected = !terminal && e.id == current?.id
                     GroupItem(e.title, supporting = listOfNotNull(e.comment,
                         "Made for " + e.formFactors.joinToString(", ") { shapeName(it) }).joinToString(". "),
                         highlighted = selected,
@@ -123,7 +126,7 @@ fun SessionsScreen(
 }
 
 @Composable
-private fun SessionRow(e: SessionEntry, selected: Boolean, note: String?, onSelect: () -> Unit) {
+private fun SessionRow(title: String, comment: String?, selected: Boolean, note: String?, onSelect: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp))
@@ -134,9 +137,9 @@ private fun SessionRow(e: SessionEntry, selected: Boolean, note: String?, onSele
     ) {
         RadioButton(selected = selected, onClick = null)
         Column(Modifier.weight(1f)) {
-            Text(e.title, style = MaterialTheme.typography.bodyLarge,
+            Text(title, style = MaterialTheme.typography.bodyLarge,
                 color = if (selected) cs.onSecondaryContainer else cs.onSurface)
-            val sub = listOfNotNull(note, e.comment).joinToString(". ").ifEmpty { null }
+            val sub = listOfNotNull(note, comment).joinToString(". ").ifEmpty { null }
             if (sub != null) Text(sub, style = MaterialTheme.typography.bodyMedium,
                 color = if (selected) cs.onSecondaryContainer else cs.onSurfaceVariant)
         }

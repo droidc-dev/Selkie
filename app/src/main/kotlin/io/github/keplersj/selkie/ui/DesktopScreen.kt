@@ -1,5 +1,6 @@
 package io.github.keplersj.selkie.ui
 
+import io.github.keplersj.selkie.trust.Bridge
 import android.view.inputmethod.InputMethodManager
 import android.view.SurfaceHolder
 import androidx.activity.compose.BackHandler
@@ -46,6 +47,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.keplersj.selkie.display.CompositorView
 import androidx.compose.ui.platform.LocalConfiguration
+import io.github.keplersj.selkie.engine.OnDisplay
 import io.github.keplersj.selkie.engine.OnShapeChange
 import io.github.keplersj.selkie.engine.SessionChoice
 import io.github.keplersj.selkie.engine.SessionEntry
@@ -58,7 +60,13 @@ import io.github.keplersj.selkie.service.SessionService
  * screen keeps it running (Stop ends it). Selkie's own controls float over it for a few seconds at a time.
  */
 @Composable
-fun DesktopScreen(service: SessionService, onTerminal: () -> Unit = {}, onBack: () -> Unit, immersive: Boolean = true) {
+fun DesktopScreen(service: SessionService, onTerminal: () -> Unit = {}, onBack: () -> Unit, immersive: Boolean = true,
+                  /** Opens the session chooser, and a container's log, from the card a closed session leaves. */
+                  onSessions: () -> Unit = {}, onLogs: (String) -> Unit = {},
+                  /** An app that failed on its own is being opened in the whole desktop instead. */
+                  onInside: () -> Unit = {},
+                  /** Moves the desktop to a display that was connected; whether Android took it. Null where it can't move. */
+                  onMoveTo: ((Int) -> Boolean)? = null) {
     val state by service.state.collectAsState()
     val desktop = state.desktop
     var viewRef by remember { mutableStateOf<CompositorView?>(null) }
@@ -69,7 +77,7 @@ fun DesktopScreen(service: SessionService, onTerminal: () -> Unit = {}, onBack: 
     if (immersive) ImmersiveMode(fullPanel = state.desktopApp == null &&
         ShapeChange.shapeOf(LocalConfiguration.current) == "phone")
     val keepAwake by service.keepAwake.collectAsState()
-    KeepScreenOn(keepAwake)
+    KeepScreenOn(keepAwake != null)
     VisibleGuestSource(service, state.desktopContainer, surfaceExists && desktop is DesktopState.Running)
 
     val controls = remember { DesktopControlsState() }
@@ -97,11 +105,33 @@ fun DesktopScreen(service: SessionService, onTerminal: () -> Unit = {}, onBack: 
             ?.let { Reshape(c, shape, s.desktopSession ?: "This session", it) }
     }
 
+    // A display plugged in while the desktop shows here: it can move there, as it is or in a session made for one.
+    val displays = remember { mutableStateMapOf<Int, Pair<Int, Int>>() }
+    if (onMoveTo != null) ConnectedDisplays { id, w, h -> if (w > 0) displays[id] = w to h else displays.remove(id) }
+    val moveTo: (Int, OnDisplay, SessionEntry?) -> Unit = { id, what, offer ->
+        val at = displays.remove(id)
+        if (what != OnDisplay.Leave && onMoveTo?.invoke(id) == true && what == OnDisplay.Switch && offer != null && at != null)
+            service.switchSession(offer.id, at.first, at.second)
+    }
+    val display = displays.keys.firstOrNull()?.takeIf { desktop is DesktopState.Running && state.desktopApp == null }
+    val displayFor = state.desktopContainer
+    val remembered = if (display != null && displayFor != null) service.onDisplay(displayFor) else null
+    LaunchedEffect(display, remembered) { if (display != null && remembered != null) moveTo(display, remembered, null) }
+
     // The view's surface usually exists before the compositor: hand it over once the session runs.
     LaunchedEffect(desktop is DesktopState.Running || desktop is DesktopState.Starting, viewRef) {
         viewRef?.attach()
     }
     LaunchedEffect(desktop) { if (desktop is DesktopState.Running) viewRef?.attach() }
+
+    // TV Home and Activity show how the session looked when it was left. Kept in memory only.
+    LaunchedEffect(desktop is DesktopState.Running, viewRef) {
+        if (desktop !is DesktopState.Running) io.github.keplersj.selkie.display.SessionPreview.clear()
+        else while (true) {
+            kotlinx.coroutines.delay(5_000)
+            viewRef?.let(io.github.keplersj.selkie.display.SessionPreview::take)
+        }
+    }
 
     LaunchedEffect(size) {
         val s = size ?: return@LaunchedEffect
@@ -113,6 +143,12 @@ fun DesktopScreen(service: SessionService, onTerminal: () -> Unit = {}, onBack: 
     val keyFocus = remember { FocusRequester() }
     // Asked again once the session runs: the first request can come before the focus target is attached.
     LaunchedEffect(desktop is DesktopState.Running) { runCatching { keyFocus.requestFocus() } }
+    // A controller's sticks come to the window's focused view, which is Compose's, not the Linux screen's.
+    val window = androidx.compose.ui.platform.LocalView.current
+    DisposableEffect(window) {
+        window.setOnGenericMotionListener { _, e -> service.gamepadMotion(e) }
+        onDispose { window.setOnGenericMotionListener(null) }
+    }
     Box(Modifier.fillMaxSize().background(Color.Black).onSizeChanged {
         if (it.width > 0 && it.height > 0) {
             if (size == null) size = it.width to it.height
@@ -122,6 +158,14 @@ fun DesktopScreen(service: SessionService, onTerminal: () -> Unit = {}, onBack: 
         AndroidView(
             factory = { c ->
                 CompositorView(c) { service.compositor() }.also { v ->
+                    v.gamepadKey = service::gamepadKey
+                    v.gamepadMotion = service::gamepadMotion
+                    v.mediaShared = {
+                        service.state.value.desktopContainer?.let { service.allows(it, Bridge.MediaControls) } == true
+                    }
+                    v.clipboardAllowed = {
+                        service.state.value.desktopContainer?.let { service.allows(it, Bridge.Clipboard) } == true
+                    }
                     v.holder.addCallback(object : SurfaceHolder.Callback {
                         override fun surfaceCreated(holder: SurfaceHolder) { surfaceExists = true }
                         override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
@@ -133,34 +177,85 @@ fun DesktopScreen(service: SessionService, onTerminal: () -> Unit = {}, onBack: 
             modifier = Modifier.fillMaxSize(),
         )
         when (desktop) {
-            is DesktopState.Starting -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+            is DesktopState.Starting -> state.desktopApp?.let { app ->
+                androidx.compose.material3.Surface(Modifier.fillMaxSize()) {
+                    Box(contentAlignment = Alignment.Center) { AppStarting(app.name, state.desktopContainer, AppStartStep.Services) }
+                }
+            } ?: Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                 CircularProgressIndicator()
-                Text(state.desktopApp?.let { "Opening ${it.name}…" } ?: "Starting the session…", color = Color.White, modifier = Modifier.padding(top = 12.dp))
+                Text("Starting the session…", color = Color.White, modifier = Modifier.padding(top = 12.dp))
             }
+            is DesktopState.Ended -> SessionEndedCard(desktop.session, desktop.container, desktop.at, desktop.logTail,
+                terminals = state.sessions.count { it.container == desktop.container && it.running },
+                canChoose = desktop.container == state.container && state.graphicalSessions.count { it.runnable } > 1,
+                onStartAgain = {
+                    service.dismissDesktopError()
+                    size?.let { service.startDesktop(it.first, it.second) }
+                },
+                onChoose = { service.dismissDesktopError(); onSessions() },
+                onShowLog = { onLogs(desktop.container) },
+                onBack = { service.dismissDesktopError(); onBack() },
+                modifier = Modifier.align(Alignment.Center))
             is DesktopState.Failed -> Card(Modifier.align(Alignment.Center).padding(24.dp).widthIn(max = 640.dp)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(state.desktopApp?.let { "${it.name} stopped" } ?: "The session stopped", style = MaterialTheme.typography.titleMedium)
                     Text(desktop.message)
+                    MutedText(failedText(desktop, state.desktopApp?.name,
+                        state.sessions.count { it.container == (desktop.container ?: state.container) && it.running }))
                     if (desktop.logTail.isNotBlank()) Text(desktop.logTail,
                         Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()),
                         style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = {
-                            service.dismissDesktopError()
+                            // Not dismissed first: that would forget which app was to be opened.
                             size?.let { service.startDesktop(it.first, it.second) }
                         }) { Text("Try again") }
+                        if (state.desktopApp != null && state.graphical?.configured == true) TextButton(onClick = {
+                            state.desktopApp?.let { app ->
+                                if (service.openInside(app) == null) {
+                                    onInside()
+                                    size?.let { service.startDesktop(it.first, it.second) }
+                                }
+                            }
+                        }) { Text("Open it inside the desktop") }
+                        if (state.desktopApp == null && state.graphicalSessions.count { it.runnable } > 1)
+                            TextButton(onClick = { service.dismissDesktopError(); onSessions() }) { Text("Choose another session") }
+                        TextButton(onClick = { onLogs(desktop.container ?: state.container) }) { Text("Show log") }
                         TextButton(onClick = { service.dismissDesktopError(); onBack() }) { Text("Back") }
                     }
                 }
             }
             else -> {}
         }
-        if (desktop !is DesktopState.Failed) {
+        if (desktop !is DesktopState.Failed && desktop !is DesktopState.Ended && xrFullSpace()) {
+            BackHandler(onBack = onBack)
+            XrDesktopOrbiter {
+                DesktopControlBar(state.desktopContainer ?: state.container, state.desktopApp?.name, oneRow = true, labelled = true,
+                    onSuper = { sendKey(service, KEY_LEFTMETA) },
+                    onKeyboard = {
+                        viewRef?.let { v ->
+                            v.requestFocus()
+                            ctx.getSystemService(InputMethodManager::class.java).showSoftInput(v, 0)
+                        }
+                    },
+                    onEsc = { sendKey(service, KEY_ESC) }, onTerminal = onTerminal, onBack = onBack,
+                    onStop = { stopping = true }, onHide = null, onSwitch = if (canSwitch) ({ switching = true }) else null)
+            }
+        } else if (desktop !is DesktopState.Failed && desktop !is DesktopState.Ended) {
             DesktopControlsLayer(controls, paused = stopping || switching, onLeave = onBack) {
-                DesktopControls(
+                val appOnly = state.desktopApp
+                if (appOnly != null) AppPill(appOnly.name, state.desktopContainer ?: state.container,
+                    onKeyboard = {
+                        poke()
+                        viewRef?.let { v ->
+                            v.requestFocus()
+                            ctx.getSystemService(InputMethodManager::class.java).showSoftInput(v, 0)
+                        }
+                    }, onBack = onBack, onClose = { stopping = true })
+                else DesktopControls(
                     container = state.desktopContainer ?: state.container,
-                    app = state.desktopApp?.name,
                     size = (desktop as? DesktopState.Running)?.let { it.width to it.height },
+                    software = !usesGpu(state.graphical?.exec),
                     onSuper = { poke(); sendKey(service, KEY_LEFTMETA) },
                     onKeyboard = {
                         poke()
@@ -190,6 +285,19 @@ fun DesktopScreen(service: SessionService, onTerminal: () -> Unit = {}, onBack: 
             switching = false
             (viewSize ?: size)?.let { service.switchSession(id, it.first, it.second) }
         })
+    if (display != null && displayFor != null && remembered == null) {
+        val offer = remember(display) {
+            if (displayFor != state.container) null
+            else ShapeChange.offer(state.graphicalSessions, state.graphical?.id, state.desktopSessionId, service.pickFor(displayFor, "desktop"))
+        }
+        DisplayDialog(displayFor, state.desktopSession ?: "this session", offer,
+            onLater = { displays.remove(display); poke() },
+            onChoose = { what, always ->
+                if (always) service.rememberDisplay(displayFor, what)
+                moveTo(display, what, offer)
+                poke()
+            })
+    }
     reshape?.let { r ->
         ReshapeDialog(r,
             onKeep = { always ->
@@ -207,9 +315,15 @@ fun DesktopScreen(service: SessionService, onTerminal: () -> Unit = {}, onBack: 
 @Composable
 internal fun VisibleGuestSource(service: SessionService, container: String?, available: Boolean = true) {
     val source = remember(service) { Any() }
+    val activity = androidx.activity.compose.LocalActivity.current
     LifecycleResumeEffect(service, container, available) {
         if (container != null && available) service.guestVisibility.show(source, container)
-        onPauseOrDispose { service.guestVisibility.hide(source) }
+        // Alt+Tab and other system shortcuts go to the Linux desktop while it has the screen (Android 17).
+        val capture = container != null && available && io.github.keplersj.selkie.display.KeyboardCapture.set(activity, true)
+        onPauseOrDispose {
+            if (capture) io.github.keplersj.selkie.display.KeyboardCapture.set(activity, false)
+            service.guestVisibility.hide(source)
+        }
     }
 }
 
@@ -294,6 +408,9 @@ private fun sendKey(service: SessionService, code: Int) {
     }
 }
 
+/** Whether what runs in a session draws with the device's graphics chip: its command asks for it, as Game mode's does. */
+internal fun usesGpu(exec: List<String>?): Boolean = exec.orEmpty().any { "SELKIE_VENUS_SOCKET" in it }
+
 /** How long the controls stay after the desktop opens, or Back or the tab shows them. */
 internal const val DESKTOP_CONTROLS_MILLIS = 4_000L
 
@@ -325,6 +442,8 @@ fun DesktopControls(
     onStop: () -> Unit,
     onHide: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Whether the processor draws it, as every session but Game mode's is. */
+    software: Boolean = false,
     /** Opens the session switcher; null when there is no other session to switch to. */
     onSwitch: (() -> Unit)? = null,
 ) {
@@ -335,67 +454,104 @@ fun DesktopControls(
             Modifier.align(Alignment.TopEnd).padding(top = 52.dp, end = 24.dp),
             shape = MaterialTheme.shapes.small, color = cs.surfaceContainerHigh, contentColor = cs.onSurface,
         ) {
-            Text(listOfNotNull(app, container, size?.let { "${it.first} × ${it.second}" }).joinToString(" · "),
+            Text(listOfNotNull(app, container, size?.let { "${it.first} × ${it.second}" },
+                "software rendering".takeIf { software }).joinToString(" · "),
                 Modifier.padding(horizontal = 12.dp, vertical = 6.dp), style = MaterialTheme.typography.labelLarge)
         }
-        Surface(
-            Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp, start = 16.dp, end = 16.dp)
-                .semantics { paneTitle = "Selkie desktop controls" },
-            shape = RoundedCornerShape(36.dp), color = cs.surfaceContainerHigh, contentColor = cs.onSurface,
-            shadowElevation = 6.dp,
-        ) {
-            val keys: @Composable () -> Unit = {
-                FilledTonalButton(onClick = onSuper, Modifier.height(56.dp), shape = RoundedCornerShape(28.dp)) {
-                    Icon(SelkieIcons.Apps, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Super")
-                }
-                IconButton(onClick = onKeyboard, Modifier.size(56.dp)) {
-                    Icon(SelkieIcons.Keyboard, contentDescription = "Show keyboard")
-                }
-                TextButton(onClick = onEsc, Modifier.height(56.dp), colors = ButtonDefaults.textButtonColors(contentColor = cs.onSurface)) {
-                    Text("Esc")
-                }
-                IconButton(onClick = onTerminal, Modifier.size(56.dp)) {
-                    Icon(SelkieIcons.Terminal, contentDescription = "Open a terminal, keep the desktop running")
-                }
-                if (onSwitch != null) IconButton(onClick = onSwitch, Modifier.size(56.dp)) {
-                    Icon(SelkieIcons.Desktop, contentDescription = "Switch session")
-                }
+        // A phone held upright can't fit one row, so the keys and the ways out stack rather than scroll away.
+        DesktopControlBar(container, app, oneRow = maxWidth >= CONTROLS_ONE_ROW_WIDTH, labelled = labelled, onSuper, onKeyboard, onEsc,
+            onTerminal, onBack, onStop, onHide,
+            Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp, start = 16.dp, end = 16.dp), onSwitch)
+    }
+}
+
+/** The bar itself: over the desktop, or on an orbiter under its panel on a headset. */
+@Composable
+internal fun DesktopControlBar(
+    container: String, app: String?, oneRow: Boolean, labelled: Boolean,
+    onSuper: () -> Unit, onKeyboard: () -> Unit, onEsc: () -> Unit, onTerminal: () -> Unit,
+    onBack: () -> Unit, onStop: () -> Unit,
+    /** Null where the bar covers nothing and stays. */
+    onHide: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    onSwitch: (() -> Unit)? = null,
+) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        modifier.semantics { paneTitle = "Selkie desktop controls" },
+        shape = RoundedCornerShape(36.dp), color = cs.surfaceContainerHigh, contentColor = cs.onSurface,
+        shadowElevation = 6.dp,
+    ) {
+        val keys: @Composable () -> Unit = {
+            FilledTonalButton(onClick = onSuper, Modifier.height(56.dp), shape = RoundedCornerShape(28.dp)) {
+                Icon(SelkieIcons.Apps, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Super")
             }
-            val leave: @Composable () -> Unit = {
-                IconButton(onClick = onBack, Modifier.size(56.dp)) {
-                    Icon(SelkieIcons.Back, contentDescription = "Back to Selkie, keep the desktop running")
-                }
-                Button(onClick = onStop, Modifier.height(56.dp), shape = RoundedCornerShape(28.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = cs.errorContainer, contentColor = cs.onErrorContainer)) {
-                    Icon(SelkieIcons.Stop, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Stop…")
-                }
-                IconButton(onClick = onHide, Modifier.size(56.dp)) {
-                    Icon(SelkieIcons.Close, contentDescription = "Hide these controls")
-                }
+            IconButton(onClick = onKeyboard, Modifier.size(56.dp)) {
+                Icon(SelkieIcons.Keyboard, contentDescription = "Show keyboard")
             }
-            val gap = Arrangement.spacedBy(4.dp)
-            // A phone held upright can't fit one row, so the keys and the ways out stack rather than scroll away.
-            if (maxWidth < CONTROLS_ONE_ROW_WIDTH) Column(Modifier.padding(8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = gap) { keys() }
-                Box(Modifier.width(240.dp).height(1.dp).background(cs.outlineVariant))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = gap) { leave() }
-            } else Row(Modifier.horizontalScroll(rememberScrollState()).padding(8.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = gap) {
-                if (labelled) Row(Modifier.padding(start = 8.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.size(32.dp).clip(CircleShape).background(cs.primary), contentAlignment = Alignment.Center) {
-                        Icon(SelkieIcons.Containers, contentDescription = null, tint = cs.onPrimary, modifier = Modifier.size(18.dp))
-                    }
-                    Text(listOfNotNull("Selkie", container, app).joinToString(" · "), style = MaterialTheme.typography.labelLarge)
+            TextButton(onClick = onEsc, Modifier.height(56.dp), colors = ButtonDefaults.textButtonColors(contentColor = cs.onSurface)) {
+                Text("Esc")
+            }
+            IconButton(onClick = onTerminal, Modifier.size(56.dp)) {
+                Icon(SelkieIcons.Terminal, contentDescription = "Open a terminal, keep the desktop running")
+            }
+            if (onSwitch != null) IconButton(onClick = onSwitch, Modifier.size(56.dp)) {
+                Icon(SelkieIcons.Desktop, contentDescription = "Switch session")
+            }
+        }
+        val leave: @Composable () -> Unit = {
+            IconButton(onClick = onBack, Modifier.size(56.dp)) {
+                Icon(SelkieIcons.Back, contentDescription = "Back to Selkie, keep the desktop running")
+            }
+            Button(onClick = onStop, Modifier.height(56.dp), shape = RoundedCornerShape(28.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = cs.errorContainer, contentColor = cs.onErrorContainer)) {
+                Icon(SelkieIcons.Stop, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Stop…")
+            }
+            if (onHide != null) IconButton(onClick = onHide, Modifier.size(56.dp)) {
+                Icon(SelkieIcons.Close, contentDescription = "Hide these controls")
+            }
+        }
+        val gap = Arrangement.spacedBy(4.dp)
+        if (!oneRow) Column(Modifier.padding(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = gap) { keys() }
+            Box(Modifier.width(240.dp).height(1.dp).background(cs.outlineVariant))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = gap) { leave() }
+        } else Row(Modifier.horizontalScroll(rememberScrollState()).padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = gap) {
+            if (labelled) Row(Modifier.padding(start = 8.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.size(32.dp).clip(CircleShape).background(cs.primary), contentAlignment = Alignment.Center) {
+                    Icon(SelkieIcons.Containers, contentDescription = null, tint = cs.onPrimary, modifier = Modifier.size(18.dp))
                 }
-                keys()
-                Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(32.dp).background(cs.outlineVariant))
-                leave()
+                Text(listOfNotNull("Selkie", container, app).joinToString(" · "), style = MaterialTheme.typography.labelLarge)
+            }
+            keys()
+            Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(32.dp).background(cs.outlineVariant))
+            leave()
+        }
+    }
+}
+
+/** Selkie's controls over one app: whose it is, and the ways out. The app has its own menus for the rest. */
+@Composable
+internal fun AppPill(app: String, container: String, onKeyboard: () -> Unit, onBack: () -> Unit, onClose: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Box(Modifier.fillMaxSize()) {
+        Surface(Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp, start = 16.dp, end = 16.dp)
+            .semantics { paneTitle = "Selkie app controls" },
+            shape = RoundedCornerShape(32.dp), color = cs.surfaceContainerHigh, contentColor = cs.onSurface, shadowElevation = 6.dp) {
+            Row(Modifier.padding(start = 20.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Selkie · $container · $app", Modifier.weight(1f, fill = false).padding(end = 8.dp),
+                    style = MaterialTheme.typography.labelLarge, maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                IconButton(onClick = onKeyboard) { Icon(SelkieIcons.Keyboard, contentDescription = "Show keyboard") }
+                IconButton(onClick = onBack) { Icon(SelkieIcons.Back, contentDescription = "Leave, keep the app running") }
+                IconButton(onClick = onClose) { Icon(SelkieIcons.Close, contentDescription = "Close $app…") }
             }
         }
     }
@@ -512,6 +668,69 @@ fun ReshapeDialog(r: Reshape, onKeep: (always: Boolean) -> Unit, onSwitch: () ->
         },
         dismissButton = { TextButton(onClick = { onKeep(false) }) { Text("Not now") } },
     )
+}
+
+/**
+ * A display was connected while [container] shows [running]. Showing it there as it is, is chosen to start
+ * with: nothing restarts. [offer] is another session made for a display, when [running] isn't.
+ */
+@Composable
+fun DisplayDialog(container: String, running: String, offer: SessionEntry?, onLater: () -> Unit,
+                  onChoose: (OnDisplay, always: Boolean) -> Unit) {
+    var what by remember { mutableStateOf(OnDisplay.Show) }
+    var always by remember { mutableStateOf(false) }
+    val remembers = what != OnDisplay.Switch
+    AlertDialog(
+        onDismissRequest = onLater,
+        icon = { Icon(SelkieIcons.Desktop, contentDescription = null) },
+        title = { Text("A display was connected") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup(),
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("$container is showing $running" + if (offer != null) ", which isn't made for a display." else ".")
+                ReshapeOption("Show $running on the display", "Nothing restarts. Your apps stay open.",
+                    selected = what == OnDisplay.Show) { what = OnDisplay.Show }
+                if (offer != null) ReshapeOption("Switch to ${offer.title}",
+                    "It fits the display. $running closes first, and so does everything open in it.",
+                    selected = what == OnDisplay.Switch) { what = OnDisplay.Switch }
+                ReshapeOption("Leave the display alone", "Everything stays on this device.",
+                    selected = what == OnDisplay.Leave) { what = OnDisplay.Leave }
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .toggleable(value = always && remembers, enabled = remembers, role = Role.Checkbox, onValueChange = { always = it }),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Checkbox(checked = always && remembers, onCheckedChange = null, enabled = remembers)
+                    Text("Remember this for $container", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        },
+        confirmButton = { Button(onClick = { onChoose(what, always && remembers) }) { Text("Continue") } },
+        dismissButton = { TextButton(onClick = onLater) { Text("Not now") } },
+    )
+}
+
+/**
+ * Calls [on] with a display's id and size in pixels when one is connected, and with zeros when it goes. Only
+ * displays Android offers for showing something on, and where it lets Selkie open.
+ */
+@Composable
+private fun ConnectedDisplays(on: (id: Int, width: Int, height: Int) -> Unit) {
+    val context = LocalContext.current
+    val here = LocalView.current.display?.displayId
+    val now by rememberUpdatedState(on)
+    DisposableEffect(context, here) {
+        val manager = context.getSystemService(android.hardware.display.DisplayManager::class.java)
+        val listener = object : android.hardware.display.DisplayManager.DisplayListener {
+            override fun onDisplayAdded(id: Int) {
+                val d = manager.getDisplays(android.hardware.display.DisplayManager.DISPLAY_CATEGORY_PRESENTATION)
+                    .firstOrNull { it.displayId == id && id != here } ?: return
+                if (io.github.keplersj.selkie.DesktopWindowActivity.allowedOn(context, id)) now(id, d.mode.physicalWidth, d.mode.physicalHeight)
+            }
+            override fun onDisplayRemoved(id: Int) = now(id, 0, 0)
+            override fun onDisplayChanged(id: Int) {}
+        }
+        manager.registerDisplayListener(listener, android.os.Handler(android.os.Looper.getMainLooper()))
+        onDispose { manager.unregisterDisplayListener(listener) }
+    }
 }
 
 @Composable

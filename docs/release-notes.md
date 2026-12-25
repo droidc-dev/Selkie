@@ -4,7 +4,7 @@ MVP prerelease of Selkie: run an unmodified bootc image (Bluefin LTS by default)
 
 Assets:
 - `selkie-0.1.0-mvp.1.apk`: arm64-v8a + x86_64, signed with the public MVP test key (`keystore/selkie-mvp.jks`; not secure, for testing only).
-- `selkie-watch-*.apk`: the Wear OS remote, signed with the same key. Install it on a watch paired with the phone; it needs Google Play services on both. It adds a Selkie tile to the watch, and each container has an Open on phone button.
+- `selkie-watch-*.apk`: the Wear OS remote, signed with the same key. Install it on a watch paired with the phone; it needs Google Play services on both. It adds a Selkie tile to the watch, and each container has an Open on phone button. On a watch with a 64-bit system it can also install one container of its own (Monk, Bluefin LTS, or a signed image by address) and open its terminal; this has not been run on a watch yet.
 - `proot-src-*.tar.gz`: corresponding source for the bundled proot (GPL-2): termux/proot with DroidDeck's patches, talloc, and the build script.
 - `DROIDC_COMMIT.txt`: the source revision recorded in the signed droidc artifact bundled in this APK.
 - `SHA256SUMS`.

@@ -15,4 +15,9 @@ object WatchLink {
         onCloseTerminals: (String) -> Unit,
         onRefuseRoot: (container: String, id: Long) -> Unit,
     ): AutoCloseable = AutoCloseable {}
+
+    const val SUPPORTED = false
+
+    @Suppress("UNUSED_PARAMETER")
+    fun sendImage(context: Context, ref: String, done: (Int) -> Unit) = done(0)
 }

@@ -81,7 +81,7 @@ internal class OperationNotifications(private val context: Context) {
     internal fun running(op: Operation.Running, id: String, promote: Boolean): Notification {
         val position = OperationProgress.position(op.phase, op.current, op.total)
         val style = Notification.ProgressStyle()
-            .setProgressSegments(OperationProgress.segments.map { Notification.ProgressStyle.Segment(it) })
+            .setProgressSegments(segments(if (op.phase == Operation.WAITING) PAUSED else null))
             .setProgressPoints(OperationProgress.boundaries.map { Notification.ProgressStyle.Point(it) })
             .setProgressIndeterminate(position == null)
         if (position != null) style.setProgress(position)
@@ -114,13 +114,27 @@ internal class OperationNotifications(private val context: Context) {
             else -> throw IllegalArgumentException("Operation has not finished")
         }
         return Notification.Builder(context, CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setSmallIcon(io.github.keplersj.selkie.R.drawable.ic_tile)
             .setContentTitle(title).setContentText(text).setContentIntent(open())
-            .setAutoCancel(true).setTimeoutAfter(10 * 60 * 1000L).build()
+            .setAutoCancel(true).setTimeoutAfter(10 * 60 * 1000L)
+            // The bar stays, full and in the colour of how it ended.
+            .setStyle(Notification.ProgressStyle().apply {
+                setProgressSegments(segments(if (op is Operation.Done) DONE else FAILED))
+                setProgress(OperationProgress.segments.sum())
+            })
+            .build()
+    }
+
+    private fun segments(color: Int?) = OperationProgress.segments.map { length ->
+        Notification.ProgressStyle.Segment(length).apply { if (color != null) setColor(color) }
     }
 
     companion object {
         const val ACTION_DISMISSED = "io.github.keplersj.selkie.OPERATION_DISMISSED"
         private const val CHANNEL = "operations"
+        // Android adjusts these to the notification's own background.
+        private const val DONE = 0xFF2E7D32.toInt()
+        private const val PAUSED = 0xFFB26A00.toInt()
+        private const val FAILED = 0xFFBA1A1A.toInt()
     }
 }

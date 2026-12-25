@@ -43,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusRequester
@@ -150,8 +151,8 @@ internal fun tvApps(apps: List<AppEntry>, max: Int = 10): List<AppEntry> =
         .map(::tvEntry)
 
 /** What a TV row card says under an app's name: its container, and what it still needs to be used. */
-internal fun tvAppLine(container: String, app: AppEntry, inputs: TvInputs): String =
-    if (bigScreen(app) || inputs.pointer) "$container · ready" else "$container · needs a pointer"
+internal fun tvAppLine(container: String, app: AppEntry, inputs: TvInputs, open: Boolean = false): String =
+    if (open) "$container · running" else if (bigScreen(app) || inputs.pointer) "$container · ready" else "$container · needs a pointer"
 
 internal fun tvFeatured(state: ServiceState, containers: List<ContainerSummary>): ContainerSummary? =
     containers.firstOrNull { it.desktop } ?: containers.firstOrNull { it.name == state.container } ?: containers.firstOrNull()
@@ -234,6 +235,7 @@ fun TvScaffold(
     onSection: (Section) -> Unit,
     inputs: TvInputs,
     modifier: Modifier = Modifier,
+    onNewContainer: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     Column(modifier.fillMaxSize().padding(horizontal = TV_H, vertical = TV_V),
@@ -246,6 +248,13 @@ fun TvScaffold(
                     modifier = Modifier.semantics { selected = s == section; role = Role.Tab }) {
                     Text(s.label, Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         style = MaterialTheme.typography.titleSmall)
+                }
+            }
+            if (onNewContainer != null) TvFocusable(onNewContainer, shape = RoundedCornerShape(50), outlined = true, color = Color.Transparent) {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(SelkieIcons.Plus, contentDescription = null, Modifier.size(18.dp))
+                    Text("New container", style = MaterialTheme.typography.titleSmall)
                 }
             }
             Spacer(Modifier.weight(1f))
@@ -276,6 +285,8 @@ fun TvHome(
     onOpenApp: (AppEntry) -> String? = { null },
     /** The time on the clock [ServiceState.desktopStartedAt] uses. */
     clock: () -> Long = SystemClock::elapsedRealtime,
+    /** The session as it last looked, or null before it was seen. */
+    preview: androidx.compose.ui.graphics.ImageBitmap? = null,
 ) {
     val containers = summaries(state)
     val featured = tvFeatured(state, containers)
@@ -308,7 +319,7 @@ fun TvHome(
                     onOpenTerminal()
                 },
                 onStop = { stopping = featured.name },
-                onChangeImage = onChangeImage)
+                onChangeImage = onChangeImage, preview = preview)
         }
 
         if (containers.isNotEmpty()) TvAppsRow(state, inputs, appMessage,
@@ -372,7 +383,7 @@ private fun TvAppsRow(
         val running = state.desktopContainer == container
         LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp), contentPadding = TV_ROW_PADDING) {
             items(apps.orEmpty(), key = { it.id + it.argv.joinToString(" ") }) { app ->
-                TvCard(app.name, tvAppLine(container, app, inputs), onClick = { onOpenApp(app) },
+                TvCard(app.name, tvAppLine(container, app, inputs, running && state.desktopApp?.id == app.id), onClick = { onOpenApp(app) },
                     selected = running && state.desktopApp?.id == app.id) {
                     AppIconView(app, size = 32.dp)
                 }
@@ -454,6 +465,7 @@ private fun TvFeatured(
     onTerminal: () -> Unit,
     onStop: () -> Unit,
     onChangeImage: () -> Unit,
+    preview: androidx.compose.ui.graphics.ImageBitmap?,
 ) {
     val starting = state.desktop is DesktopState.Starting
     // The session's name is only known for the selected container's image, or while its desktop runs.
@@ -493,9 +505,13 @@ private fun TvFeatured(
             .background(SelkieTheme.terminal.background, RoundedCornerShape(24.dp)),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)) {
-            Text("Live preview of the session", style = MaterialTheme.typography.labelMedium,
+            if (preview != null) {
+                androidx.compose.foundation.Image(preview, contentDescription = "The session as you left it",
+                    Modifier.weight(1f).padding(top = 12.dp).clip(RoundedCornerShape(12.dp)))
+                Text("As you left it", Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.labelMedium,
+                    color = SelkieTheme.terminal.dim)
+            } else Text("Open the session to see it here", style = MaterialTheme.typography.labelMedium,
                 color = SelkieTheme.terminal.dim)
-            PlannedChip()
         }
     }
 }
@@ -524,6 +540,7 @@ fun TvPointerGate(
     app: String? = null,
 ) {
     val first = remember { FocusRequester() }
+    var phone by remember { mutableStateOf(false) }
     Row(modifier.fillMaxSize().padding(horizontal = TV_H, vertical = TV_V),
         horizontalArrangement = Arrangement.spacedBy(32.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(8.dp),
@@ -536,19 +553,18 @@ fun TvPointerGate(
                 if (inputs.keyboard) " Your keyboard works there too." else "",
                 style = MaterialTheme.typography.bodyLarge)
             Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    TvButton("Use my phone as trackpad and keyboard", {}, icon = SelkieIcons.Device, enabled = false)
-                    PlannedChip()
-                }
+                TvButton("Use my phone as trackpad and keyboard", { phone = true }, icon = SelkieIcons.Device)
+                if (phone) MutedText("On your phone, open Selkie, then Settings, then Use as a trackpad and keyboard. Choose Let the " +
+                    "TV find this phone there, and pair with it from this TV's Bluetooth settings. This opens by itself once it connects.")
                 TvButton("Pair a Bluetooth mouse or keyboard", onPair, Modifier.focusRequester(first),
                     icon = SelkieIcons.Open)
                 TvButton("Open anyway", onOpenAnyway)
             }
             MutedText("Inside a session, Back shows Selkie's controls for a few seconds; Back again returns to " +
-                "Selkie. The session keeps running.")
+                "Selkie. The session stays open while Selkie is on screen; if you leave for another app, the TV may close it.")
         }
         Column(Modifier.width(340.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            TvNote("Terminal", "Needs a keyboard. Pair a Bluetooth or USB one before typing much.")
+            TvNote("Terminal", "Needs a keyboard. With only a remote, Android shows one you steer with the arrows, which is slow.")
             TvNote("Big-screen apps", "Made for a remote or gamepad. They open straight away.")
         }
     }

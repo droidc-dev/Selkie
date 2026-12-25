@@ -95,6 +95,8 @@ class GraphicalSessionTest {
         assertEquals(listOf("session", "set", "--renderer", "screencast", "--exec", "[\"x\"]", "--services",
             "[[\"pipewire\"]]", "--name", "GNOME"),
             DroidcArgs.sessionSet("screencast", "[\"x\"]", "[[\"pipewire\"]]", "GNOME"))
+        assertEquals(listOf("--form-factors", "phone,tv"),
+            DroidcArgs.sessionSet("wayland", "[\"x\"]", null, null, listOf("phone", "tv")).takeLast(2))
     }
 
     @Test fun keyMap() {
@@ -104,6 +106,12 @@ class GraphicalSessionTest {
         assertEquals(44, KeyMap.evdev(android.view.KeyEvent.KEYCODE_Z))
         assertEquals(2, KeyMap.evdev(android.view.KeyEvent.KEYCODE_1))
         assertEquals(11, KeyMap.evdev(android.view.KeyEvent.KEYCODE_0))
+        // A Bluetooth remote's media key has no scan code; the volume is always Android's.
+        assertEquals(164, KeyMap.evdev(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
+        assertEquals(listOf(true, false, true), listOf(
+            KeyMap.androidHandles(android.view.KeyEvent.KEYCODE_VOLUME_UP, false),
+            KeyMap.androidHandles(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, false),
+            KeyMap.androidHandles(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, true)))
         assertEquals(125, KeyMap.evdev(android.view.KeyEvent.KEYCODE_META_LEFT))
         assertEquals(28, KeyMap.evdev(android.view.KeyEvent.KEYCODE_ENTER))
         assertEquals(88, KeyMap.evdev(android.view.KeyEvent.KEYCODE_F12))

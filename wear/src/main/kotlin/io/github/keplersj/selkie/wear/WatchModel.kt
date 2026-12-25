@@ -22,10 +22,14 @@ internal fun runningHeadline(containers: List<WatchContainer>): String {
 }
 
 /** What one container is doing, under its name. */
-internal fun containerLine(c: WatchContainer): String {
+internal fun containerLine(c: WatchContainer, now: Long = System.currentTimeMillis()): String {
     val parts = buildList {
         when (c.desktop) {
-            WatchDesktop.Running -> add("Desktop")
+            WatchDesktop.Running -> {
+                add("Desktop")
+                // The two clocks can differ: a start in the future says nothing.
+                if (c.since in 1..now) add(WatchLocal.duration((now - c.since) / 60_000))
+            }
             WatchDesktop.Starting -> add("Desktop starting")
             WatchDesktop.None -> Unit
         }

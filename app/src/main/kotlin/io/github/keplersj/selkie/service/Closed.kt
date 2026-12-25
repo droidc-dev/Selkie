@@ -24,6 +24,8 @@ enum class ClosedCause {
     /** Android's child process limit ("Disable child process restrictions" is off). */
     ChildProcesses,
     LowMemory,
+    /** Selkie and everything in it went over what Android 17 lets one app use, however much was free. */
+    MemoryLimit,
     /** The device restarted while sessions ran. */
     Restart,
     /** Selkie itself crashed. */
@@ -46,6 +48,8 @@ data class Closed(
     val background: Boolean = true,
     /** The last lines of the container's desktop log, or empty. */
     val logTail: String = "",
+    /** Linux processes the ended Selkie left running, which the new one stopped. */
+    val leftovers: Int = 0,
 )
 
 private const val SEP = '\t'
@@ -79,7 +83,7 @@ fun runRecords(
 }
 
 /** Why the previous process ended, as Android's ApplicationExitInfo reports it. */
-enum class ExitKind { LowMemory, UserStopped, Crash, ExitSelf, Other, Unknown }
+enum class ExitKind { LowMemory, MemoryLimit, UserStopped, Crash, ExitSelf, Other, Unknown }
 
 /**
  * What the previous run left behind, turned into [Closed] notices. Nothing when the person stopped Selkie
@@ -90,6 +94,7 @@ fun closedAfterRestart(
     exit: ExitKind,
     exitAt: Long?,
     bootNow: Int?,
+    leftovers: Int = 0,
     logTail: (String) -> String = { "" },
 ): List<Closed> {
     if (exit == ExitKind.UserStopped || exit == ExitKind.ExitSelf) return emptyList()
@@ -98,11 +103,12 @@ fun closedAfterRestart(
         val cause = when {
             restarted -> ClosedCause.Restart
             exit == ExitKind.LowMemory -> ClosedCause.LowMemory
+            exit == ExitKind.MemoryLimit -> ClosedCause.MemoryLimit
             exit == ExitKind.Crash -> ClosedCause.Crash
             else -> ClosedCause.Other
         }
         Closed(r.container, if (restarted) null else exitAt, r.desktop, r.appId, r.appName, r.terminals, cause,
-            background = true, logTail = if (r.desktop) logTail(r.container) else "")
+            background = true, logTail = if (r.desktop) logTail(r.container) else "", leftovers = leftovers)
     }
 }
 
@@ -149,8 +155,15 @@ fun closedLine(c: Closed, time: String?): String {
             if (c.background) "while Selkie was in the background" else null,
         ).joinToString(" ") + when (c.cause) {
             ClosedCause.LowMemory -> ", when the device ran low on memory."
+            ClosedCause.MemoryLimit -> ", when Selkie and the Linux apps in it used more memory than Android gives one app. " +
+                "Closing apps you don't need, or running fewer containers at once, keeps it lower."
             else -> "."
         }
     }
-    return "$first ${closedWhat(c)} ended. Your files are safe; unsaved work in open apps is lost."
+    val left = when (c.leftovers) {
+        0 -> ""
+        1 -> " One Linux process was still running, and Selkie stopped it."
+        else -> " ${c.leftovers} Linux processes were still running, and Selkie stopped them."
+    }
+    return "$first ${closedWhat(c)} ended. Your files are safe; unsaved work in open apps is lost.$left"
 }

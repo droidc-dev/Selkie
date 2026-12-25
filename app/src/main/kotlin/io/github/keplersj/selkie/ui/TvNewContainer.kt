@@ -52,7 +52,7 @@ internal fun tvImageNeed(terminalOnly: Boolean, inputs: TvInputs): String? = whe
     else -> "Needs a pointer".takeIf { !inputs.pointer }
 }
 
-/** The droidc-tuned row (what fits a TV, then what can be installed) and the variants left for the "More" card. */
+/** The Pinniped OS row (what fits a TV, then what can be installed) and the variants left for the "More" card. */
 internal fun tvTunedRows(variants: List<TunedVariant> = ImageCatalog.tuned): Pair<List<TunedVariant>, List<TunedVariant>> =
     ImageCatalog.orderedFor(DeviceClass.Tv, variants).partition { DeviceClass.Tv in it.fits || it.ready }
 
@@ -95,6 +95,9 @@ fun TvNewContainerScreen(
     free: Long = freeBytes(),
     variants: List<TunedVariant> = ImageCatalog.tuned,
     arch: String? = Arch.of(Build.SUPPORTED_ABIS.toList()),
+    unsignedLowers: List<String>? = null,
+    /** Set on a metered connection: creates it once Wi-Fi is there. */
+    onCreateOnWifi: ((name: String, ref: String) -> Unit)? = null,
 ) {
     var chosenRef by rememberSaveable { mutableStateOf(initialRef) }
     var family by rememberSaveable { mutableStateOf<String?>(null) }
@@ -114,7 +117,7 @@ fun TvNewContainerScreen(
             MutedText("${formatBytes(free)} free")
         }
 
-        TvPickerSection("droidc-tuned") {
+        TvPickerSection("Pinniped OS") {
             for (v in tuned) {
                 TvImage(v.name, v.summary, Modifier.weight(1f).then(focus(v.name == start)),
                     enabled = v.ready, outlined = !v.ready,
@@ -136,7 +139,7 @@ fun TvNewContainerScreen(
             }
         }
 
-        TvPickerSection("Other bootc images") {
+        TvPickerSection("Featured distros and other bootc images") {
             for (k in ImageCatalog.known) {
                 val need = tvImageNeed(k.terminalOnly, inputs)
                 TvImage(k.title, listOfNotNull(k.chips.first(), "not tuned", need?.lowercase()).joinToString(" · "),
@@ -149,7 +152,7 @@ fun TvNewContainerScreen(
                 TvImage(name, if (images.size == 1) images[0].chips.first() else "Choose a variant",
                     Modifier.weight(1f), onClick = { if (images.size == 1) chosenRef = images[0].ref else family = name })
             }
-            TvImage("Any other image", "Type an image address", Modifier.weight(1.4f), outlined = true,
+            TvImage("Any other image", "Type its address with the remote, or with your phone as a keyboard", Modifier.weight(1.4f), outlined = true, badge = false,
                 onClick = { typing = true })
         }
 
@@ -191,13 +194,16 @@ fun TvNewContainerScreen(
         if (!resolved.signed) {
             UnsignedDialog(resolved.title,
                 onConfirm = { chosenRef = null; onCreate(name, resolved.ref, true) },
-                onDismiss = { chosenRef = null })
+                onDismiss = { chosenRef = null }, lowers = unsignedLowers)
         } else {
             TvDialog(title = createLabel(resolved) + "?", onDismiss = { chosenRef = null }) { focused ->
                 Text("A new container called $name. ${formatBytes(free)} free, and images are a few gigabytes. " +
                     "The signature is checked before anything is downloaded.")
-                TvButton("Create", { chosenRef = null; onCreate(name, resolved.ref, false) },
+                if (onCreateOnWifi != null) TvButton("Wait for Wi-Fi", { chosenRef = null; onCreateOnWifi(name, resolved.ref) },
                     Modifier.focusRequester(focused), primary = true)
+                TvButton(if (onCreateOnWifi != null) "Download on this connection" else "Create",
+                    { chosenRef = null; onCreate(name, resolved.ref, false) },
+                    if (onCreateOnWifi != null) Modifier else Modifier.focusRequester(focused), primary = onCreateOnWifi == null)
                 TvButton("Cancel", { chosenRef = null })
             }
         }
@@ -243,12 +249,16 @@ private fun TvImage(
     onClick: () -> Unit,
     enabled: Boolean = true,
     outlined: Boolean = false,
+    badge: Boolean = true,
     chips: @Composable () -> Unit = {},
 ) {
     TvFocusable(onClick, modifier.fillMaxHeight(), shape = TV_CARD, enabled = enabled, outlined = outlined,
         color = if (outlined) Color.Transparent else MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (badge) ImageBadge(title, size = 32.dp)
+                Text(title, style = MaterialTheme.typography.titleMedium)
+            }
             MutedText(line)
             chips()
         }

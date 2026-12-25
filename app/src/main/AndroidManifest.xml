@@ -7,7 +7,31 @@
     <!-- Rumble from guest games on a handheld's built-in controls (GamepadBridge). -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- Android's own prompt for fingerprint, face or screen lock before a root request is allowed, when turned on. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- Tells Linux apps when the desktop is in a screen recording (display/recording). Android 15 and later. -->
+    <uses-permission android:name="android.permission.DETECT_SCREEN_RECORDING" />
+    <!-- A Linux timer that asks to wake the system (WakeSystem=) rings through Android's alarm clock; the person
+         allows ringing on the second under Special access, "Alarms and reminders". The wake lock keeps the phone
+         awake for the few seconds its service needs to start. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- An urgent alarm or incoming call from a Linux app may light the screen. Since Android 14 the person allows this under Special access. -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- "Set as wallpaper" in a Linux app, for a container connected to Android. -->
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
+    <!-- "Start with the phone": only containers the person chose, after the first unlock. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Hides other apps' floating windows while Selkie asks about root or the camera. -->
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
+    <!-- Lets Selkie appear under Android's "Do Not Disturb access", so a container may set it once the person allows it there. -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- Declared only while a container is using the microphone or camera, so they keep working off screen. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <!-- Declared only while a Linux app shares the screen, after Android's own question. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <!-- Shared storage for containers, as Termux has it (#112): "All files access" on Android 11 and later,
@@ -25,17 +49,81 @@
     <!-- USB devices for Linux apps (fastboot, adb) where the device can host them. -->
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
 
+    <!-- A Linux app vibrating the phone by writing /run/android/haptics/vibrate (AndroidState). -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Screen brightness from a container, by writing /run/android/display/brightness. Granted only on
+         Android's "Modify system settings" page, which Selkie's Special access screen opens. -->
+    <uses-permission android:name="android.permission.WRITE_SETTINGS" tools:ignore="ProtectedPermissions" />
+
+    <!-- What a person can allow Linux to read as files under /run/android (StateAccess). Each is asked
+         for only when they turn it on in Selkie, and none is needed to run a container. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
+    <uses-permission android:name="android.permission.BODY_SENSORS" />
+    <!-- Contacts and the calendar as read-only files under /run/android, each only after the person turns it on. -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <!-- Android 17: printers, file servers and other devices on the Wi-Fi network, for containers. Asked for from "Android permissions". -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+    <!-- Finding those devices by name (mDNS), while a container runs and the person allowed the local network. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- Android 17: Alt+Tab and other system shortcuts go to the Linux desktop while it has the screen. -->
+    <uses-permission android:name="android.permission.CAPTURE_KEYBOARD" />
+    <!-- A microphone for Linux programs in a desktop, only after the person turns it on. Heard only while Selkie is on screen. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <!-- A camera for Linux programs, asked for on a Selkie screen each time a program opens it. Only while Selkie is on screen. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <!-- On a headset: where the head is, for an OpenXR app in a container. Asked when one is started. -->
+    <uses-permission android:name="android.permission.HEAD_TRACKING" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <!-- The list of paired devices as a read-only file, only after the person turns it on. No scanning or connecting. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <!-- Only for "Use as a trackpad and keyboard": the TV has to find this phone to pair with it. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
+    <uses-feature android:name="android.hardware.location" android:required="false" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+    <uses-feature android:name="android.hardware.location.network" android:required="false" />
+    <uses-feature android:name="android.hardware.wifi" android:required="false" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
+    <uses-feature android:name="android.hardware.sensor.stepcounter" android:required="false" />
+    <uses-feature android:name="android.hardware.sensor.heartrate" android:required="false" />
+
+    <!-- The apps Android's launcher shows, for "Android apps in the app grid". No QUERY_ALL_PACKAGES. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
     <application
-        android:allowBackup="false"
+        android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
         android:extractNativeLibs="true"
         android:icon="@mipmap/ic_launcher"
         android:banner="@drawable/tv_banner"
         android:label="Selkie"
+        android:localeConfig="@xml/locales_config"
+        android:manageSpaceActivity=".ManageSpaceActivity"
         android:requestLegacyExternalStorage="true"
         android:theme="@style/Theme.Selkie">
 
         <uses-library android:name="android.car" android:required="false" />
 
+        <receiver android:name=".platform.TimerAlarms$Receiver" android:exported="false" />
+        <receiver android:name=".platform.BootReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
         <receiver android:name=".platform.ShortcutUpgradeReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
@@ -62,13 +150,89 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="selkie" android:host="container" />
             </intent-filter>
+            <!-- Touch and hold on the Quick Settings tile opens its container. -->
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
+            </intent-filter>
             <!-- An adb or fastboot device was plugged in: offer it to Linux apps (UsbBridge). -->
             <intent-filter>
                 <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
             <meta-data
                 android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
                 android:resource="@xml/usb_device_filter" />
+        </activity>
+
+        <!-- App info's "Manage space", in place of "Clear storage": opens Selkie's Storage screen. Only
+             Android's own settings start it. -->
+        <activity
+            android:name=".ManageSpaceActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.NoDisplay" />
+
+        <!-- A Linux app asked to share the screen (ScreenShareActivity): Android's own question, with no window of its own. -->
+        <activity
+            android:name=".ScreenShareActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- A Linux app printed something (PrintActivity): Android's print screen, with no window of its own. It stays
+             through a turn or fold, since the print screen goes with it. -->
+        <activity
+            android:name=".PrintActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode|keyboard|keyboardHidden|navigation|locale|layoutDirection|fontScale"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- A Linux program asked for a fingerprint (VerifyActivity): Android's own prompt, with no window of its own. -->
+        <activity
+            android:name=".VerifyActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- A container asked for the camera (CameraAskActivity): Selkie's own screen, started by the service. -->
+        <activity
+            android:name=".CameraAskActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Selkie" />
+
+        <!-- Android's share sheet (ShareActivity): copies what is shared into a container's home folder. -->
+        <activity
+            android:name=".ShareActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:label="Save to Linux"
+            android:taskAffinity="">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+
+        <!-- Android's "Open with" (OpenWithActivity): copies one file into a container and opens it in a Linux app. -->
+        <activity
+            android:name=".OpenWithActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:label="Open with a Linux app"
+            android:taskAffinity="">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:mimeType="*/*" />
+            </intent-filter>
         </activity>
 
         <!-- One Linux app from a home screen shortcut (AppShortcuts), in its own task per app. -->
@@ -80,6 +244,27 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- The desktop in a window of its own, where Android shows windows side by side. One desktop, one task. -->
+        <activity
+            android:name=".DesktopWindowActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity="io.github.keplersj.selkie.desktop"
+            android:autoRemoveFromRecents="true"
+            android:resizeableActivity="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- One terminal in a window of its own, where Android shows windows side by side. One task per terminal. -->
+        <activity
+            android:name=".TerminalWindowActivity"
+            android:exported="false"
+            android:documentLaunchMode="intoExisting"
+            android:autoRemoveFromRecents="true"
+            android:resizeableActivity="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- Android's document picker for an Open or Save dialog from the desktop (FilePicker), with no window of its own. -->
         <activity
             android:name=".FilePickerActivity"
@@ -88,14 +273,87 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
+        <!-- Each container's home folder in Android's Files app and in apps' open and save choosers
+             (ContainerDocuments). Only Android's own picker may ask it; an app gets the document a
+             person picked and nothing else. -->
+        <!-- Hands one backup file to the app the person picked in Android's share sheet, read only. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.backups"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/backup_share_paths" />
+        </provider>
+
+        <provider
+            android:name=".files.ContainerDocuments"
+            android:authorities="${applicationId}.documents"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
+
+        <!-- Home screen widgets (ContainerWidget): a list of containers, and one container. They show
+             names and state only, and are redrawn when what runs changes. -->
+        <receiver
+            android:name=".platform.ContainerListWidget"
+            android:exported="false"
+            android:label="@string/widget_list_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_list_info" />
+        </receiver>
+        <receiver
+            android:name=".platform.ContainerSingleWidget"
+            android:exported="false"
+            android:label="@string/widget_single_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_single_info" />
+        </receiver>
+
+        <!-- The Quick Settings tile for one container (ContainerTile). Active: Selkie tells Android when
+             to read it again, so nothing stays bound while the shade is closed. -->
+        <service
+            android:name=".platform.ContainerTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile"
+            android:label="Selkie container"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data android:name="android.service.quicksettings.ACTIVE_TILE" android:value="true" />
+        </service>
+
+        <!-- Android's notifications as files for the one sealed-off container the person names. -->
+        <service
+            android:name=".platform.NotificationRelay"
+            android:exported="true"
+            android:label="Android notifications in Linux"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
         <service
             android:name=".service.SessionService"
             android:exported="false"
-            android:foregroundServiceType="specialUse">
+            android:foregroundServiceType="specialUse|microphone|camera|mediaProjection">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Runs a user-chosen Linux environment and its terminal sessions" />
         </service>
+        <service
+            android:name=".service.UpdateCheckJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <service
             android:name=".service.AdbPairingService"
             android:exported="false"

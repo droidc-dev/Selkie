@@ -39,4 +39,9 @@ class PowerSaveTest {
         w.stop()
         assertNull(w.current)
     }
+
+    @Test fun `a hot device asks Linux apps to slow down until it has cooled`() {
+        // Android's levels: 1 light, 2 moderate, 3 severe.
+        assertEquals(listOf(false, false, true, true, false), listOf(1, 2, 3, 2, 1).runningFold(false) { was, t -> PowerSave.hot(t, was) }.drop(1))
+    }
 }

@@ -39,6 +39,7 @@ fun engineEnvFrom(
             )
         },
         // A Play build never runs a downloaded engine, whatever is on disk.
+        debug = BuildConfig.DEBUG,
         engineDir = EngineUpdater.activeEngineDir(BuildConfig.ENGINE_UPDATES, EngineStore(File(filesDir, "engines")), bundledEngine()),
     )
 }
