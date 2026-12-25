@@ -853,8 +853,8 @@ private fun Updates(state: ServiceState, a: DetailActions) {
         if (news.published.bytes > 0) MutedText("At most ${formatBytes(news.published.bytes)} to download. Parts you already have are skipped.")
         val need = updateNeeds(cur.stats?.bytesOnDisk, news.published.bytes)
         val free = freeBytes()
-        if (mayNotFit(need, free)) Text("This may not fit. The new version is stored beside the one you have, which stays " +
-            "so you can go back. That can take ${formatBytes(need ?: 0)}, and this device has ${formatBytes(free)} free. " +
+        if (need != null && mayNotFit(need, free)) Text("This may not fit. The new version is stored beside the one you have, which stays " +
+            "so you can go back. That can take ${formatBytes(need)}, and this device has ${formatBytes(free)} free. " +
             "An update that runs out of space stops, and nothing in the container is changed.",
             color = MaterialTheme.colorScheme.error)
         Button(onClick = a.onUpgrade, Modifier.fillMaxWidth().heightIn(min = 56.dp), enabled = !busy) { Text("Update") }
