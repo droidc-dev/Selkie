@@ -1,0 +1,254 @@
+sendto(2) and sendmsg(2) translate the path of a UNIX socket.
+
+PRoot translated the path given to bind(2) and connect(2) only. A datagram
+sent to a path without connecting first went to that path on the host, and
+failed with ENOENT. sd_notify(3) sends that way, so no Type=notify unit of a
+systemd user manager ever became ready (Selkie #359).
+
+Where the translated path does not fit in sun_path and the socket exists, all
+four calls now go through a temporary symbolic link. PRoot used to bind such
+a path to a new, unused name, which hid a socket made outside the guest.
+
+
+--- a/src/path/temp.c
++++ b/src/path/temp.c
+@@ -303,6 +303,36 @@
+ }
+ 
+ /**
++ * Create a symbolic link to @target that will be automatically removed
++ * once its path name (attached to @context) is freed.  This function
++ * returns NULL on error, otherwise the absolute path name to the
++ * created link (@prefix-ed).
++ */
++const char *create_temp_symlink(TALLOC_CTX *context, const char *prefix, const char *target)
++{
++	int tries, error;
++
++	for (tries = 0; tries < 16; tries++) {
++		char *name = create_temp_name(context, prefix);
++		if (name == NULL)
++			return NULL;
++
++		(void) mktemp(name);
++		if (name[0] != '\0' && symlink(target, name) == 0) {
++			talloc_set_destructor(name, remove_temp_file);
++			return name;
++		}
++
++		error = errno;
++		TALLOC_FREE(name);
++		if (error != EEXIST)
++			break;
++	}
++
++	return NULL;
++}
++
++/**
+  * Create a file that will be automatically removed either on PRoot
+  * termination if @context is NULL, or once its path name (attached to
+  * @context) is freed.  This function returns NULL on error,
+--- a/src/path/temp.h
++++ b/src/path/temp.h
+@@ -28,6 +28,7 @@
+ extern char *create_temp_name(TALLOC_CTX *context, const char *prefix);
+ extern const char *create_temp_directory(TALLOC_CTX *context, const char *prefix);
+ extern const char *create_temp_file(TALLOC_CTX *context, const char *prefix);
++extern const char *create_temp_symlink(TALLOC_CTX *context, const char *prefix, const char *target);
+ extern FILE* open_temp_file(TALLOC_CTX *context, const char *prefix);
+ extern const char *get_temp_directory();
+ 
+--- a/src/syscall/enter.c
++++ b/src/syscall/enter.c
+@@ -419,6 +419,14 @@
+ 		break;
+ 	}
+ 
++	case PR_sendto:
++		status = translate_sendto_enter(tracee);
++		break;
++
++	case PR_sendmsg:
++		status = translate_sendmsg_enter(tracee);
++		break;
++
+ #define SYSARG_ADDR(n) (args_addr + ((n) - 1) * sizeof_word(tracee))
+ 
+ #define PEEK_WORD(addr, forced_errno)		\
+--- a/src/syscall/seccomp.c
++++ b/src/syscall/seccomp.c
+@@ -643,6 +643,8 @@
+ 	{ PR_renameat2,		FILTER_SYSEXIT },
+ 	{ PR_rmdir,		0 },
+ 	{ PR_setrlimit,		FILTER_SYSEXIT },
++	{ PR_sendmsg,		0 },
++	{ PR_sendto,		0 },
+ 	{ PR_setxattr,		0 },
+ 	{ PR_socketcall,	FILTER_SYSEXIT },
+ 	{ PR_stat,		0 },
+--- a/src/syscall/socket.c
++++ b/src/syscall/socket.c
+@@ -21,6 +21,9 @@
+  */
+ 
+ #include <stddef.h>      /* offsetof(3), */
++#include <stdbool.h>     /* bool, */
++#include <stdint.h>      /* uint32_t, */
++#include <unistd.h>      /* access(2), */
+ #include <strings.h>     /* bzero(3), */
+ #include <string.h>      /* strncpy(3), strlen(3), */
+ #include <assert.h>      /* assert(3), */
+@@ -32,6 +35,8 @@
+ #include "syscall/socket.h"
+ #include "tracee/tracee.h"
+ #include "tracee/mem.h"
++#include "tracee/reg.h"
++#include "tracee/abi.h"
+ #include "path/binding.h"
+ #include "path/temp.h"
+ #include "path/path.h"
+@@ -88,10 +93,11 @@
+  * in the @tracee memory at the given @address.  See the documentation
+  * of read_sockaddr_un() for the meaning of the @size parameter.
+  * Also, the new address of the translated sockaddr_un is put in the
+- * @address parameter.  This function returns -errno if an error
+- * occurred, otherwise 0.
++ * @address parameter.  @may_create says that the system call may
++ * create the socket.  This function returns -errno if an error
++ * occurred, 0 if there was nothing to translate, otherwise 1.
+  */
+-int translate_socketcall_enter(Tracee *tracee, word_t *address, int size)
++static int translate_sockaddr_un(Tracee *tracee, word_t *address, int size, bool may_create)
+ {
+ 	struct sockaddr_un sockaddr;
+ 	char user_path[PATH_MAX];
+@@ -114,6 +120,21 @@
+ 		char *shorter_host_path;
+ 		Binding *binding;
+ 
++		/* The socket is there already, so a new binding would
++		 * hide it.  Go through a short symbolic link instead,
++		 * which lasts as long as this system call.  */
++		if (access(host_path, F_OK) == 0) {
++			const char *link = create_temp_symlink(tracee->ctx, "proot", host_path);
++			if (link == NULL || strlen(link) > sizeof_path)
++				return -EINVAL;
++			strcpy(host_path, link);
++			goto translated;
++		}
++
++		/* Only bind(2) creates a socket.  */
++		if (!may_create)
++			return -ENOENT;
++
+ 		/* The translated path is too long to fit the sun_path
+ 		 * array, so let's bind it to a shorter path.  */
+ 		shorter_host_path = create_temp_name(tracee->ctx, "proot");
+@@ -144,6 +165,7 @@
+ 		/* Let's use this shorter path now.  */
+ 		strcpy(host_path, shorter_host_path);
+ 	}
++translated:
+ 	strncpy(sockaddr.sun_path, host_path, sizeof_path);
+ 
+ 	/* Push the updated sockaddr to a newly allocated space.  */
+@@ -159,6 +181,87 @@
+ }
+ 
+ /**
++ * Translate the address given to bind(2) or connect(2), see
++ * translate_sockaddr_un().
++ */
++int translate_socketcall_enter(Tracee *tracee, word_t *address, int size)
++{
++	return translate_sockaddr_un(tracee, address, size, true);
++}
++
++/**
++ * Translate the destination given to sendto(2), if it is the path of a
++ * socket.  This function returns -errno if an error occurred,
++ * otherwise 0.
++ */
++int translate_sendto_enter(Tracee *tracee)
++{
++	word_t address = peek_reg(tracee, CURRENT, SYSARG_5);
++	int status;
++
++	status = translate_sockaddr_un(tracee, &address, peek_reg(tracee, CURRENT, SYSARG_6), false);
++	if (status <= 0)
++		return status;
++
++	poke_reg(tracee, SYSARG_5, address);
++	poke_reg(tracee, SYSARG_6, sizeof(struct sockaddr_un));
++
++	return 0;
++}
++
++/**
++ * Translate the destination in the header given to sendmsg(2), if it
++ * is the path of a socket.  The tracee's own header is left as it is.
++ * This function returns -errno if an error occurred, otherwise 0.
++ */
++int translate_sendmsg_enter(Tracee *tracee)
++{
++	const bool is_32bit = is_32on64_mode(tracee);
++	const size_t size = is_32bit ? 28 : sizeof(struct msghdr);
++	union {
++		struct msghdr native;
++		uint32_t words[7];
++	} header;
++	word_t header_address;
++	word_t address;
++	int name_size;
++	int status;
++
++	/* A bad address is for the kernel to report.  */
++	status = read_data(tracee, &header, peek_reg(tracee, CURRENT, SYSARG_2), size);
++	if (status < 0)
++		return 0;
++
++	address   = is_32bit ? header.words[0] : (word_t) header.native.msg_name;
++	name_size = is_32bit ? header.words[1] : header.native.msg_namelen;
++
++	status = translate_sockaddr_un(tracee, &address, name_size, false);
++	if (status <= 0)
++		return status;
++
++	if (is_32bit) {
++		header.words[0] = address;
++		header.words[1] = sizeof(struct sockaddr_un);
++	}
++	else {
++		header.native.msg_name    = (void *) address;
++		header.native.msg_namelen = sizeof(struct sockaddr_un);
++	}
++
++	header_address = alloc_mem(tracee, size);
++	if (header_address == 0)
++		return -EFAULT;
++
++	status = write_data(tracee, header_address, &header, size);
++	if (status < 0)
++		return status;
++
++	poke_reg(tracee, SYSARG_2, header_address);
++
++	return 0;
++}
++
++/**
+  * Detranslate the pathname of the struct sockaddr_un currently stored
+  * in the @tracee memory at the given @sock_addr.  See the
+  * documentation of read_sockaddr_un() for the meaning of the
+--- a/src/syscall/socket.h
++++ b/src/syscall/socket.h
+@@ -27,6 +27,8 @@
+ #include "tracee/tracee.h"
+ 
+ int translate_socketcall_enter(Tracee *tracee, word_t *sock_addr, int size);
++int translate_sendto_enter(Tracee *tracee);
++int translate_sendmsg_enter(Tracee *tracee);
+ int translate_socketcall_exit(Tracee *tracee, word_t sock_addr, word_t size_addr, word_t max_size);
+ 
+ #endif /* SOCKET_H */
