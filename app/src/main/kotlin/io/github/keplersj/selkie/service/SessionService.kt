@@ -333,6 +333,7 @@ class SessionService : Service() {
             // An image added, changed or removed since the trees were made changes what the group is shown.
             launch(Dispatchers.IO) { refreshTrust(containers) }
             if (containers != null) rememberContainers(containers)
+            if (containers != null) askDesktops(containers, container)
             val outcome = withContext(Dispatchers.IO) { c.status() }
             if (_state.value.container != container) return@launch
             _state.update {
@@ -370,6 +371,29 @@ class SessionService : Service() {
                 }
             } else {
                 _state.update { it.copy(graphical = null, graphicalSessions = emptyList(), apps = null, appsError = null) }
+            }
+        }
+    }
+
+    /** The version of each container whose desktop was last asked about, so the list asks once a version. Main thread. */
+    private val desktopAsked = HashMap<String, String>()
+
+    /**
+     * Learns the desktop of the containers that are not the [shown] one, which [refreshStatus] reads itself:
+     * a container made and never opened had no Desktop button on its card until it was (seen on a tablet).
+     */
+    private fun askDesktops(listed: List<io.github.keplersj.selkie.engine.ContainerInfo>, shown: String) {
+        val ask = listed.filter { c -> c.name != shown && c.current?.id.let { it != null && desktopAsked[c.name] != it } }
+        if (ask.isEmpty()) return
+        ask.forEach { desktopAsked[it.name] = it.current!!.id }
+        scope.launch {
+            for (c in ask) {
+                val spec = withContext(Dispatchers.IO) { client(c.name).shellSpec() }
+                val parsed = (spec as? DroidcOutcome.Success)?.let { runCatching { it.shellSpec() }.getOrNull() }
+                // Not read: ask again at the next listing.
+                if (parsed == null) { desktopAsked.remove(c.name); continue }
+                if (_state.value.container == c.name) continue
+                rememberDesktop(c.name, parsed.session?.takeIf { it.configured }?.let { it.name ?: "Desktop" })
             }
         }
     }
