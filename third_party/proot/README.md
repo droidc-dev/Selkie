@@ -22,8 +22,11 @@ with proot. The patched proot is distributed as its own GPL-2 work.
 | `libproot-loader.so`  | `proot-loader`  | the tiny static loader proot injects; pass its path via `PROOT_LOADER` |
 | `libproot-loader32.so` | `proot-loader32` | the same for 32-bit x86 programs, x86_64 only; pass its path via `PROOT_LOADER_32` |
 
-`build.sh <outdir> <arm64-v8a|x86_64|host>` (NDK r27c, API 26 for Android ABIs;
+`build.sh <outdir> <arm64-v8a|armeabi-v7a|x86_64|host>` (NDK r27c, API 26 for Android ABIs;
 `host` is a gcc/glibc build used for experiments, see `docs/systemd-user-spike.md`).
+`armeabi-v7a` is for the watch app, on watches whose programs are 32-bit ARM; it runs 32-bit ARM
+images only. It is built in CI and has not run anywhere: the tests below run on the host build.
+DroidDeck's `PROOT_FASTPATH`, which Selkie doesn't set, maps its stub above 4 GiB and can't work there.
 The Android binaries are named `lib*.so` so the app can find them in
 `nativeLibraryDir`, which Android allows executing; they are executables, not
 libraries. NEEDED libs are checked to be only `libc`, `libdl`, `libm`, and the

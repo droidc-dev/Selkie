@@ -1,6 +1,6 @@
 name: proot
 
-# Builds the patched proot for Android (arm64-v8a, x86_64). Called by the app CI,
+# Builds the patched proot for Android (arm64-v8a, x86_64, and armeabi-v7a for the watch app). Called by the app CI,
 # also runnable by hand. See third_party/proot/README.md.
 on:
   workflow_call:
@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        abi: [arm64-v8a, x86_64]
+        abi: [arm64-v8a, armeabi-v7a, x86_64]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install tools
@@ -69,10 +69,11 @@ jobs:
           path: in
       - name: Assemble
         run: |
-          mkdir -p out/arm64-v8a out/x86_64
-          cp in/proot-arm64-v8a/lib*.so out/arm64-v8a/
-          cp in/proot-x86_64/lib*.so out/x86_64/
-          # one source tarball (both ABIs are built from the same inputs)
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            mkdir -p "out/$abi"
+            cp "in/proot-$abi"/lib*.so "out/$abi/"
+          done
+          # one source tarball (every ABI is built from the same inputs)
           cp in/proot-arm64-v8a/proot-src-*.tar.gz out/
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

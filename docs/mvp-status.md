@@ -103,9 +103,12 @@ refused, so use the Developer options toggle.
   GNotification buttons and replies reach the app; dismissing one closes it in GNOME. Checked against a
   fake GNOME Shell on a test bus only, not yet on a device or watch. A notification closed inside
   GNOME stays on Android, and Android also shows them while the desktop is in front.
-- A container on the watch itself: the watch app carries the same engine (64-bit watches only; on
-  others it stays a remote) and installs one signed image (Monk, Bluefin LTS, or an address said,
-  typed or sent from the phone's picker), then opens its terminal full screen. One container, one
+- A container on the watch itself: the watch app carries the same engine and installs one signed
+  image (Monk, Bluefin LTS, or an address said, typed or sent from the phone's picker), then opens its
+  terminal full screen. For a watch whose programs are 32-bit ARM, as most are, CI builds the engine
+  and proot for `armeabi-v7a` once the pinned droidc has that build, and the list is Monk's Debian
+  build alone, the one image published for 32-bit ARM; the 32-bit engine has been built and its unit
+  tests run under an emulator, and nothing 32-bit has started a container anywhere. One container, one
   terminal, no desktop, no root mode, no bridges. Unit tests and screenshots only: it has not run on
   a watch or a watch emulator, and Baikal, the watch-sized image, does not exist yet.
 - OpenXR apps on a headset: droidc's runtime in the container (`xrshim`) hands an app's session to

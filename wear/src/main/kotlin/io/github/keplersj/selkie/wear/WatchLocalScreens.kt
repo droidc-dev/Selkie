@@ -103,10 +103,12 @@ fun WatchNewScreen(
     onPick: (WatchImage) -> Unit,
     onAddress: () -> Unit,
     arm64: Boolean = "arm64-v8a" in android.os.Build.SUPPORTED_64_BIT_ABIS,
+    /** The app, and so its engine, runs as a 32-bit program: only 32-bit ARM images start. */
+    arm32: Boolean = !android.os.Process.is64Bit(),
 ) {
     ScalingLazyColumn(Modifier.fillMaxSize(), autoCentering = null, contentPadding = ListPadding) {
         item { Label("Pinniped OS", MaterialTheme.colorScheme.primary) }
-        for (image in WatchImages.tuned) item(key = image.name) {
+        for (image in if (arm32) WatchImages.tuned32 else WatchImages.tuned) item(key = image.name) {
             if (image.ref == null) {
                 OutlinedButton(onClick = {}, enabled = false, modifier = Modifier.fillMaxWidth(),
                     border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.tertiary),
@@ -120,12 +122,13 @@ fun WatchNewScreen(
                     secondaryLabel = { Text(image.note) }, label = { Text(image.name) })
             }
         }
-        item { Label("Other images") }
-        for (image in WatchImages.others) item(key = image.name) {
+        val others = if (arm32) emptyList() else WatchImages.others
+        if (others.isNotEmpty()) item { Label("Other images") }
+        for (image in others) item(key = image.name) {
             FilledTonalButton(onClick = { onPick(image) }, modifier = Modifier.fillMaxWidth(),
                 secondaryLabel = { Text(image.note) }, label = { Text(image.name) })
         }
-        val featured = WatchImages.featured.filter { arm64 || !it.arm64Only }
+        val featured = if (arm32) emptyList() else WatchImages.featured.filter { arm64 || !it.arm64Only }
         if (featured.isNotEmpty()) item { Label("Featured distros") }
         for (image in featured) item(key = image.name) {
             FilledTonalButton(onClick = { onPick(image) }, modifier = Modifier.fillMaxWidth(),
