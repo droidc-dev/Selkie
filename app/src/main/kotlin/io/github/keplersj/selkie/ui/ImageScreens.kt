@@ -203,8 +203,9 @@ fun NewContainerScreen(
             SelkieCard(tone = CardTone.Low, shape = MaterialTheme.shapes.extraLarge) {
                 Text((if (size != null) "${formatBytes(size)} to download · " else "") + "${formatBytes(free)} free",
                     style = MaterialTheme.typography.bodyLarge)
-                if (mayNotFit(size?.let { it * 2 }, free)) Text("This may not fit. An image takes about twice its " +
-                    "download once it is unpacked.", color = MaterialTheme.colorScheme.error)
+                if (mayNotFit(installNeeds(size), free)) Text("This may not fit. An image takes about four times its " +
+                    "download: unpacked it is about three times the size, and the download is kept.",
+                    color = MaterialTheme.colorScheme.error)
                 MutedText((if (size != null) "It takes more once it is unpacked. " else "Images are a few gigabytes. ") +
                     "Each is downloaded once and shared between containers, and each container gets its own home folder.")
             }

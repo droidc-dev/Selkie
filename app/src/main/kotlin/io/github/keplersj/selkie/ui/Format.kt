@@ -20,11 +20,18 @@ fun freeBytes(): Long {
 internal fun mayNotFit(need: Long?, free: Long): Boolean = need != null && need > 0 && free in 1 until need
 
 /**
+ * What installing an image of [downloadBytes] can take on disk: the download, which the engine keeps, and
+ * the image unpacked. On a tablet a 1.5 GB download unpacked to between 4.4 and 4.9 GB, about three
+ * times, so four times in all.
+ */
+internal fun installNeeds(downloadBytes: Long?): Long? = downloadBytes?.takeIf { it > 0 }?.let { it * 4 }
+
+/**
  * What a new version of an image can take on disk: as much as the one in use, which stays so the
- * person can go back. Without that figure, twice the download, since layers arrive compressed.
+ * person can go back. Without that figure, what installing its download takes.
  */
 internal fun updateNeeds(installedBytes: Long?, downloadBytes: Long?): Long? =
-    installedBytes?.takeIf { it > 0 } ?: downloadBytes?.takeIf { it > 0 }?.let { it * 2 }
+    installedBytes?.takeIf { it > 0 } ?: installNeeds(downloadBytes)
 
 fun formatBytes(b: Long): String {
     if (b < 1024) return "$b B"
