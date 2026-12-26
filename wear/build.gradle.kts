@@ -20,9 +20,10 @@ val appVersionName = if (buildMetadata != null) "$appVersion+$buildMetadata" els
 val releaseKeystore: String? = System.getenv("SELKIE_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
 
 // The engine, for containers on the watch itself: the same binaries the phone app bundles (see
-// app/build.gradle.kts for where they come from), 64-bit only. They are copied when they are at hand
-// and never required: without them the watch app is the remote it always was.
-val engineAbis = listOf("arm64-v8a", "x86_64")
+// app/build.gradle.kts for where they come from), and their 32-bit ARM build, which only the watch has:
+// most watches run 32-bit programs. They are copied when they are at hand and never required: without
+// them the watch app is the remote it always was.
+val engineAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
 val engineLibs = listOf("libdroidc.so", "libdroidc-guest.so", "libcgshim.so", "libifshim.so", "libusbshim.so",
     "libproot.so", "libproot-loader.so")
 val nativeBinDir: File = (findProperty("selkie.nativeBinDir") as String?)?.let { file(it) }

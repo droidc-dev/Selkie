@@ -25,9 +25,18 @@ class SpaceWarningTest {
         assertEquals(7 * gb, updateNeeds(7 * gb, 2 * gb))
     }
 
-    @Test fun `without that figure it is twice the download`() {
-        assertEquals(4 * gb, updateNeeds(null, 2 * gb))
-        assertEquals(4 * gb, updateNeeds(0, 2 * gb))
+    @Test fun `an image needs its download and about three times that unpacked`() {
+        assertEquals(6 * gb, installNeeds(gb + gb / 2))
+        assertNull(installNeeds(null))
+        assertNull(installNeeds(0))
+        // What a tablet had: 8.2 GB free fits a 1.5 GB download, 5 GB does not.
+        assertFalse(mayNotFit(installNeeds(gb + gb / 2), 8 * gb))
+        assertTrue(mayNotFit(installNeeds(gb + gb / 2), 5 * gb))
+    }
+
+    @Test fun `without that figure it is what installing the download takes`() {
+        assertEquals(8 * gb, updateNeeds(null, 2 * gb))
+        assertEquals(8 * gb, updateNeeds(0, 2 * gb))
         assertNull(updateNeeds(null, 0))
         assertNull(updateNeeds(null, null))
     }

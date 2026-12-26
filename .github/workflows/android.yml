@@ -91,7 +91,18 @@ jobs:
           fi
           oras pull --platform android/arm64 --output out/arm64-v8a "$image"
           oras pull --platform android/amd64 --output out/x86_64 "$image"
-          for abi in arm64-v8a x86_64; do
+          abis="arm64-v8a x86_64"
+          # The 32-bit ARM engine, for the watch app, is in engines from droidc #380 on. Without it the
+          # watch app is built without an engine for 32-bit watches (wear/build.gradle.kts).
+          if jq -e '[.manifests[].platform | select(.os == "android" and .architecture == "arm" and .variant == "v7")] | length == 1' \
+            "$RUNNER_TEMP/droidc-index.json" > /dev/null; then
+            mkdir -p out/armeabi-v7a
+            oras pull --platform android/arm/v7 --output out/armeabi-v7a "$image"
+            abis="$abis armeabi-v7a"
+          else
+            echo "::warning::The pinned droidc engine has no 32-bit ARM build, so the watch app gets none."
+          fi
+          for abi in $abis; do
             for lib in droidc droidc-guest cgshim ifshim usbshim; do
               test -s "out/$abi/lib$lib.so"
             done
@@ -120,7 +131,8 @@ jobs:
           done
       - name: Check the shims' glibc floor
         run: |
-          for abi in arm64-v8a x86_64; do
+          for abi in arm64-v8a x86_64 armeabi-v7a; do
+            [ -d "out/$abi" ] || continue
             for lib in droidc droidc-guest cgshim ifshim usbshim; do
               test -s "out/$abi/lib$lib.so"
             done
