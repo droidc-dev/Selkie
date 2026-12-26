@@ -136,6 +136,9 @@ fun ContainerAccessContent(
     /** Whether the container's home folder is listed in Android's Files app. */
     filesApp: Boolean = true,
     onFilesApp: (Boolean) -> Unit = {},
+    /** Whether the container gets the portal overlay, so a program in a terminal can open Android's picker. */
+    portalOverlay: Boolean = false,
+    onPortalOverlay: (Boolean) -> Unit = {},
     /** The date of each answer given, as shown. */
     answered: Map<Access, String> = emptyMap(),
     /** Whether this build can give the container the device's GPU at all. */
@@ -212,6 +215,13 @@ fun ContainerAccessContent(
                     "It gives $container nothing.", on = filesApp, enabled = true, onChange = onFilesApp)
             }
 
+            SectionTitle("Overlays", Modifier.padding(top = 8.dp))
+            Group {
+                Toggle("Android's file picker with no desktop open", "For programs in a terminal. $container's portal service " +
+                    "is replaced by a copy that starts without a desktop; its image is not changed. Starts the next " +
+                    "time $container does. Experimental", on = portalOverlay, enabled = true, onChange = onPortalOverlay)
+            }
+
             SectionTitle("Asks first", Modifier.padding(top = 8.dp))
             Group {
                 GroupItem("Camera", supporting = if (level == TrustLevel.Unsigned) "Off while an image is unsigned" else camera)
@@ -264,6 +274,7 @@ fun ContainerAccessScreen(service: SessionService, container: String, onIntegrat
     val level = Trust.level(container, state.trustMembers, state.trustChoices)
     var asking by remember { mutableStateOf(false) }
     var filesApp by remember(container) { mutableStateOf(ContainerDocuments.shown(ctx, container)) }
+    var portalOverlay by remember(container) { mutableStateOf(service.portalWithoutDesktop(container)) }
     val date = remember { java.text.SimpleDateFormat("d MMM", java.util.Locale.getDefault()) }
     ContainerAccessContent(container,
         level = level,
@@ -276,6 +287,8 @@ fun ContainerAccessScreen(service: SessionService, container: String, onIntegrat
             else ({ on -> if (on) asking = true else service.setConnected(container, false) }),
         filesApp = filesApp,
         onFilesApp = { ContainerDocuments.setShown(ctx, container, it); filesApp = it },
+        portalOverlay = portalOverlay,
+        onPortalOverlay = { service.setPortalWithoutDesktop(container, it); portalOverlay = it },
         answered = Access.entries.mapNotNull { a -> service.answeredAt(a, container)?.let { a to date.format(java.util.Date(it)) } }.toMap(),
         gpu = service.gpuOffered && !state.rootMode,
         camera = service.cameraStanding(container).text { date.format(java.util.Date(it)) },

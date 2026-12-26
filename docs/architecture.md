@@ -263,6 +263,22 @@ Both run while the container has a terminal or the desktop and stop with the las
 Debuggable builds also set `DROIDC_LOGCAT=auto`, so the guest's journal and unit output show up in `adb logcat`
 (`droidc log` writes a line from a script); release builds leave it off because logs can hold paths and user names.
 
+### Overlays
+
+What Selkie changes about an image it binds over the image's own file from a file it generates, never by
+writing into the image: `/etc/passwd`, `/etc/group`, `/etc/hosts`, `/proc/filesystems` and the like
+(`GuestFiles.prepareIdentity`, `prepareSelinuxHiding`), made again on every launch from the image's current
+files, so an upgrade never conflicts with them.
+
+One overlay is the person's choice, per container, on its Android access page ("Android's file picker with
+no desktop open", off unless turned on): `GuestFiles.preparePortalWithoutDesktop` binds a copy of the image's
+`xdg-desktop-portal.service` without its `Requisite=` and `After=graphical-session.target` over the image's
+unit. systemd can only add dependencies in a drop-in, so the unit itself has to be replaced. With it the
+portal starts in a container that has only terminals open, and droidc's own FileChooser backend (served by
+host-link, with no display) answers Open and Save with Android's picker. `PartOf=graphical-session.target`
+stays, so the portal still stops with a desktop and starts afresh for the next one. It is read when the
+container's services start, so a change waits for the next start. Not yet run on a device.
+
 ## Graphical session
 
 ```

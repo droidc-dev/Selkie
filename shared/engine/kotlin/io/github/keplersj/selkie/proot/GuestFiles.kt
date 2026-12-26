@@ -289,6 +289,51 @@ object GuestFiles {
     fun withoutSelinuxfs(content: String): String =
         content.lines().filterNot { it.trim().endsWith("selinuxfs") }.joinToString("\n").trimEnd('\n') + "\n"
 
+    /** Where an image keeps the desktop portal's user unit; a merged `/usr` resolves the second to the first. */
+    val PORTAL_UNITS = listOf("/usr/lib/systemd/user/xdg-desktop-portal.service", "/lib/systemd/user/xdg-desktop-portal.service")
+
+    /**
+     * The portal overlay: the image's `xdg-desktop-portal.service` without its need for
+     * `graphical-session.target`, to be bound over the image's unit. With it the portal starts in a
+     * container that has only terminals open, where droidc's own backend answers Open and Save with
+     * Android's picker. The image's unit can't be changed with a drop-in (systemd only adds dependencies
+     * there), and the image itself is never written to. Made again on every launch from the image's
+     * current unit. Empty when the image has no such unit or it already starts without a desktop.
+     */
+    fun preparePortalWithoutDesktop(env: EngineEnv, spec: ShellSpec): Map<String, File> {
+        val root = runCatching { File(spec.rootfs).canonicalFile }.getOrNull() ?: return emptyMap()
+        for (guest in PORTAL_UNITS) {
+            // Don't read a host file through an image symlink.
+            val unit = runCatching {
+                File(root, guest.removePrefix("/")).canonicalFile
+                    .takeIf { it.toPath().startsWith(root.toPath()) && it.isFile }?.readText()
+            }.getOrNull() ?: continue
+            val changed = portalUnitWithoutDesktop(unit) ?: return emptyMap()
+            directory(env.guestGenerated)
+            return mapOf(guest to GeneratedFiles.replace(File(env.guestGenerated, "xdg-desktop-portal.service"), changed))
+        }
+        return emptyMap()
+    }
+
+    /**
+     * [unit] without `graphical-session.target` among what it requires or waits for; null when it has no
+     * such line. `PartOf=` stays, so the portal still stops with a desktop and starts afresh for the next.
+     */
+    fun portalUnitWithoutDesktop(unit: String): String? {
+        val needs = setOf("Requisite", "Requires", "BindsTo", "After")
+        var changed = false
+        val out = unit.lines().mapNotNull { line ->
+            val key = line.substringBefore('=', "").trim()
+            if (key !in needs) return@mapNotNull line
+            val all = line.substringAfter('=').trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+            val kept = all.filter { it != "graphical-session.target" }
+            if (kept.size == all.size) return@mapNotNull line
+            changed = true
+            if (kept.isEmpty()) null else "$key=${kept.joinToString(" ")}"
+        }
+        return if (changed) out.joinToString("\n") else null
+    }
+
     /**
      * Generates `/etc/passwd` and `/etc/group` for the guest: the image's own files plus an entry
      * for the app uid/gid and names for any missing Android supplementary groups. Without these
