@@ -37,6 +37,19 @@ data class ImageNews(val published: Published, val checkedAt: Long) {
         /** [news] without the answer for [ref], once that image was updated. */
         fun without(news: Map<String, ImageNews>, ref: String?): Map<String, ImageNews> = news - setOfNotNull(ref)
 
+        /**
+         * The images whose answer went stale because a container moved to a version the answer doesn't name,
+         * as an update from a terminal does: the containers were [before], are [now]. An image another
+         * container still has in the version it had keeps its answer, which is still true for that one.
+         */
+        fun outdated(before: List<Triple<String, String, String>>, now: List<Triple<String, String, String>>,
+                     news: Map<String, ImageNews>): Set<String> {
+            val was = before.associate { it.first to it.third }
+            fun moved(c: Triple<String, String, String>) = was[c.first].let { it != null && it != c.third }
+            return now.filter { c -> moved(c) && news[c.second]?.differsFrom(c.third) == true }.map { it.second }
+                .filter { ref -> now.none { it.second == ref && !moved(it) && news[ref]?.differsFrom(it.third) == true } }.toSet()
+        }
+
         /** Containers, their image and version, for a check made while Selkie isn't running. */
         fun encodeInstalled(l: List<Triple<String, String, String>>): String = l.joinToString("\n") { "${it.first}\t${it.second}\t${it.third}" }
         fun decodeInstalled(s: String?): List<Triple<String, String, String>> =

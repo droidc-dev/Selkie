@@ -39,6 +39,22 @@ class ImageNewsTest {
         assertNull(io.github.keplersj.selkie.ui.firstTerminalOf("harbor", listOf("monk", null)))
     }
 
+    @Test fun a_container_updated_elsewhere_drops_the_answer_it_went_past() {
+        val news = mapOf("r/a" to ImageNews(Published("sha256:" + "b".repeat(64), 1, null), 5))
+        val old = "a".repeat(12); val newer = "c".repeat(12); val published = "b".repeat(12)
+        // Moved past what the registry said then: the answer is stale.
+        assertEquals(setOf("r/a"), ImageNews.outdated(listOf(Triple("one", "r/a", old)), listOf(Triple("one", "r/a", newer)), news))
+        // Moved to the published version, or not at all: the answer stands.
+        assertEquals(emptySet<String>(), ImageNews.outdated(listOf(Triple("one", "r/a", old)), listOf(Triple("one", "r/a", published)), news))
+        assertEquals(emptySet<String>(), ImageNews.outdated(listOf(Triple("one", "r/a", old)), listOf(Triple("one", "r/a", old)), news))
+        // A new container has no earlier version to have moved from.
+        assertEquals(emptySet<String>(), ImageNews.outdated(emptyList(), listOf(Triple("one", "r/a", old)), news))
+        // Another container still on the old version keeps the answer.
+        assertEquals(emptySet<String>(), ImageNews.outdated(
+            listOf(Triple("one", "r/a", old), Triple("two", "r/a", old)),
+            listOf(Triple("one", "r/a", newer), Triple("two", "r/a", old)), news))
+    }
+
     @Test fun each_new_version_is_told_once() {
         val here = listOf(Triple("default", "a", "cd".repeat(8)), Triple("dev", "a", "ab".repeat(8)), Triple("lab", "b", "cd".repeat(8)))
         assertEquals(listOf("default"), ImageNews.fresh(here, mapOf("a" to news)))

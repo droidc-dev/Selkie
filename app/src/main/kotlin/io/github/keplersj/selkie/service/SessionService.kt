@@ -489,9 +489,10 @@ class SessionService : Service() {
         checking = true
         _state.update { it.copy(checkingUpdates = true) }
         scope.launch {
-            val news = withContext(Dispatchers.IO) { UpdateCheckJob.check(prefs) }
+            // A check that fails keeps the answers there were, and must not leave the row busy for good.
+            val news = runCatching { withContext(Dispatchers.IO) { UpdateCheckJob.check(prefs) } }.getOrNull()
             checking = false
-            _state.update { it.copy(news = news, checkingUpdates = false) }
+            _state.update { it.copy(news = news ?: it.news, checkingUpdates = false) }
         }
     }
 
@@ -2243,8 +2244,10 @@ class SessionService : Service() {
     /** Keeps the list Android's backup carries in step with what is installed; see [ContainerMemo]. */
     private fun rememberContainers(listed: List<io.github.keplersj.selkie.engine.ContainerInfo>) {
         refreshPulled()
-        prefs.edit().putString(ImageNews.KEY_INSTALLED, ImageNews.encodeInstalled(
-            listed.mapNotNull { c -> c.current?.let { d -> d.imageRef?.let { Triple(c.name, it, d.id) } } })).apply()
+        val versions = listed.mapNotNull { c -> c.current?.let { d -> d.imageRef?.let { Triple(c.name, it, d.id) } } }
+        ImageNews.outdated(ImageNews.decodeInstalled(prefs.getString(ImageNews.KEY_INSTALLED, null)), versions, _state.value.news)
+            .forEach { forgetNews(it) }
+        prefs.edit().putString(ImageNews.KEY_INSTALLED, ImageNews.encodeInstalled(versions)).apply()
         UpdateCheckJob.schedule(this, prefs)
         UpdateCheckJob.retell(this, prefs, _state.value.news)
         val installed = listed.mapNotNull { c -> c.current?.imageRef?.let {
