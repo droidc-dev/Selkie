@@ -80,12 +80,19 @@ data class WatchCreate(val image: String, val phase: String = "Starting", val fr
         fun phase(engine: String): String = when (engine) {
             "resolve", "verify" -> "Checking the signature"
             "pull", "download", "fetch" -> "Downloading"
-            "unpack", "extract", "deploy" -> "Unpacking"
+            "unpack", "extract" -> "Unpacking"
+            // The short steps after the files are out: settings merged, ownership, the switch itself.
+            "etc-merge", "ownership", "deploy" -> "Finishing"
+            "gc" -> "Cleaning up"
             else -> engine.replaceFirstChar { it.uppercase() }.ifEmpty { "Working" }
         }
 
         fun fraction(current: Long, total: Long?): Float? =
             total?.takeIf { it > 0 }?.let { (current.toFloat() / it).coerceIn(0f, 1f) }
+
+        /** [fraction], for the phases whose count is worth a percentage: the short ones count one step. */
+        fun fraction(engine: String, current: Long, total: Long?): Float? =
+            if (phase(engine) in setOf("Finishing", "Cleaning up")) null else fraction(current, total)
     }
 }
 

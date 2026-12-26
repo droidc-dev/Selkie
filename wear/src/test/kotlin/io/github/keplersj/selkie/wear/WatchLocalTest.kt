@@ -52,6 +52,12 @@ class WatchLocalTest {
         assertEquals("Unpacking", WatchCreate.phase("unpack"))
         assertEquals("Checking the signature", WatchCreate.phase("verify"))
         assertEquals("Layers", WatchCreate.phase("layers"))
+        // The steps after the unpack don't read as a second unpack starting from nothing.
+        for (p in listOf("etc-merge", "ownership", "deploy")) assertEquals("Finishing", WatchCreate.phase(p))
+        assertEquals("Cleaning up", WatchCreate.phase("gc"))
+        assertNull(WatchCreate.fraction("deploy", 0, 1))
+        assertNull(WatchCreate.fraction("etc-merge", 1, 1))
+        assertEquals(0.25f, WatchCreate.fraction("unpack", 1, 4))
         assertEquals("Working", WatchCreate.phase(""))
         assertNull(WatchCreate.fraction(5, null))
         assertNull(WatchCreate.fraction(5, 0))

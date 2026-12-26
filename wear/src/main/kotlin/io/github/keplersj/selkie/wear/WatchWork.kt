@@ -67,7 +67,7 @@ object WatchWork {
                 engine.create(ref).collect { event ->
                     when (event) {
                         is DroidcEvent.Progress -> _create.value = WatchCreate(ref, WatchCreate.phase(event.phase),
-                            WatchCreate.fraction(event.current, event.total))
+                            WatchCreate.fraction(event.phase, event.current, event.total))
                         is DroidcEvent.Result -> failure = if (event.ok) null else event.error?.message?.takeIf { it.isNotBlank() }
                             ?: "The image couldn't be installed."
                         else -> {}
