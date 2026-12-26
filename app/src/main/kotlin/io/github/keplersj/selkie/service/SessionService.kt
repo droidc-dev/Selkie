@@ -333,6 +333,7 @@ class SessionService : Service() {
             // An image added, changed or removed since the trees were made changes what the group is shown.
             launch(Dispatchers.IO) { refreshTrust(containers) }
             if (containers != null) rememberContainers(containers)
+            if (containers != null) askDesktops(containers, container)
             val outcome = withContext(Dispatchers.IO) { c.status() }
             if (_state.value.container != container) return@launch
             _state.update {
@@ -370,6 +371,29 @@ class SessionService : Service() {
                 }
             } else {
                 _state.update { it.copy(graphical = null, graphicalSessions = emptyList(), apps = null, appsError = null) }
+            }
+        }
+    }
+
+    /** The version of each container whose desktop was last asked about, so the list asks once a version. Main thread. */
+    private val desktopAsked = HashMap<String, String>()
+
+    /**
+     * Learns the desktop of the containers that are not the [shown] one, which [refreshStatus] reads itself:
+     * a container made and never opened had no Desktop button on its card until it was (seen on a tablet).
+     */
+    private fun askDesktops(listed: List<io.github.keplersj.selkie.engine.ContainerInfo>, shown: String) {
+        val ask = listed.filter { c -> c.name != shown && c.current?.id.let { it != null && desktopAsked[c.name] != it } }
+        if (ask.isEmpty()) return
+        ask.forEach { desktopAsked[it.name] = it.current!!.id }
+        scope.launch {
+            for (c in ask) {
+                val spec = withContext(Dispatchers.IO) { client(c.name).shellSpec() }
+                val parsed = (spec as? DroidcOutcome.Success)?.let { runCatching { it.shellSpec() }.getOrNull() }
+                // Not read: ask again at the next listing.
+                if (parsed == null) { desktopAsked.remove(c.name); continue }
+                if (_state.value.container == c.name) continue
+                rememberDesktop(c.name, parsed.session?.takeIf { it.configured }?.let { it.name ?: "Desktop" })
             }
         }
     }
@@ -447,6 +471,7 @@ class SessionService : Service() {
                 io.github.keplersj.selkie.files.ContainerDocuments.setShown(this@SessionService, name, true)
                 setRootModeEnabled(this@SessionService, name, false)
                 SessionChoice.forget(prefs, name)
+                setPortalWithoutDesktop(name, false)
                 rememberDesktop(name, null)
                 rememberTvApps(name, emptyList())
                 ShapeChange.forget(prefs, name)
@@ -907,19 +932,19 @@ class SessionService : Service() {
                     env.rootSessions.mkdirs()
                     val b = ensureServices(env) {
                         GuestFiles.prepare(env, spec, extraBinds = storage.binds)
-                        ProotCommandBuilder(env, spec, overlays = GuestFiles.prepareSelinuxHiding(env),
+                        ProotCommandBuilder(env, spec, overlays = GuestFiles.prepareSelinuxHiding(env) + portalOverlay(env, spec),
                             guestEnv = GuestFiles.guestEnv(env, spec), root = launcher)
                     }
                     b.interactiveShell(pidFile)
                 } else if (env.useRoot) {
                     GuestFiles.prepare(env, spec, extraBinds = storage.binds)
                     env.rootSessions.mkdirs()
-                    EnterCommandBuilder(env, spec, overlays = GuestFiles.prepareSelinuxHiding(env),
+                    EnterCommandBuilder(env, spec, overlays = GuestFiles.prepareSelinuxHiding(env) + portalOverlay(env, spec),
                         seal = sealed(env, _state.value.takeIf { it.container == env.container }?.status?.current?.id)).interactiveShell(pidFile)
                 } else {
                     val b = ensureServices(env) {
                         ProotCommandBuilder(env, spec, GuestFiles.prepare(env, spec, extraBinds = storage.binds),
-                            overlays = GuestFiles.prepareIdentity(env, spec) + GuestFiles.prepareSelinuxHiding(env),
+                            overlays = GuestFiles.prepareIdentity(env, spec) + GuestFiles.prepareSelinuxHiding(env) + portalOverlay(env, spec),
                             guestEnv = GuestFiles.guestEnv(env, spec), storage = storage.binds, gpu = allows(env.container, Bridge.Gpu))
                     }
                     b.interactiveShell()
@@ -2436,6 +2461,17 @@ class SessionService : Service() {
         _state.update { it.copy(signerChanges = left) }
     }
 
+    /** Whether [container] gets the portal overlay ([GuestFiles.preparePortalWithoutDesktop]). Off unless turned on. */
+    fun portalWithoutDesktop(container: String): Boolean = prefs.getBoolean(KEY_PORTAL_OVERLAY + container, false)
+
+    /** Takes effect the next time [container] starts: the overlay is bound when its services start. */
+    fun setPortalWithoutDesktop(container: String, on: Boolean) {
+        prefs.edit().apply { if (on) putBoolean(KEY_PORTAL_OVERLAY + container, true) else remove(KEY_PORTAL_OVERLAY + container) }.apply()
+    }
+
+    private fun portalOverlay(env: EngineEnv, spec: io.github.keplersj.selkie.engine.ShellSpec): Map<String, java.io.File> =
+        if (portalWithoutDesktop(env.container)) GuestFiles.preparePortalWithoutDesktop(env, spec) else emptyMap()
+
     /** Turns one part of being connected on or off, for the group or for a sealed-off [container]. */
     fun setBridge(container: String, bridge: Bridge, on: Boolean) {
         val member = trustMembers.firstOrNull { it.name == container } ?: return
@@ -3048,11 +3084,11 @@ class SessionService : Service() {
         val storage = storageFor(env, spec)
         if (launcher != null) {
             GuestFiles.prepare(env, spec, extraBinds = storage.binds)
-            return ProotCommandBuilder(env, spec, overlays = GuestFiles.prepareSelinuxHiding(env),
+            return ProotCommandBuilder(env, spec, overlays = GuestFiles.prepareSelinuxHiding(env) + portalOverlay(env, spec),
                 guestEnv = GuestFiles.guestEnv(env, spec), root = launcher)
         }
         return ProotCommandBuilder(env, spec, GuestFiles.prepare(env, spec, extraBinds = storage.binds),
-            overlays = GuestFiles.prepareIdentity(env, spec) + GuestFiles.prepareSelinuxHiding(env),
+            overlays = GuestFiles.prepareIdentity(env, spec) + GuestFiles.prepareSelinuxHiding(env) + portalOverlay(env, spec),
             guestEnv = GuestFiles.guestEnv(env, spec), storage = storage.binds, gpu = allows(env.container, Bridge.Gpu))
     }
 
@@ -3294,6 +3330,7 @@ class SessionService : Service() {
         internal const val PREFS = "selkie"
         internal const val KEY_CONTAINER = "container"
         private const val KEY_DESKTOP_OF = "desktop_of."
+        private const val KEY_PORTAL_OVERLAY = "portal_overlay."
         private const val KEY_TV_APPS_OF = "tv_apps_of."
         /** What ran, as [encodeRunRecords] writes it; left behind when Android ends the process. */
         internal const val KEY_RUNNING = "running"
