@@ -166,7 +166,7 @@ jobs:
           java-version: 21
       - name: Download detekt-cli from Maven Central
         run: |
-          curl -sSfLo detekt-cli.jar \
+          curl -sSfL --retry 5 --retry-delay 10 -o detekt-cli.jar \
             "https://repo1.maven.org/maven2/io/gitlab/arturbosch/detekt/detekt-cli/$DETEKT_VERSION/detekt-cli-$DETEKT_VERSION-all.jar"
           echo "$DETEKT_SHA256  detekt-cli.jar" | sha256sum -c -
       - name: detekt
@@ -239,7 +239,7 @@ jobs:
           java-version: 21
       - name: Download ktfmt from Maven Central
         run: |
-          curl -sSfLo ktfmt.jar \
+          curl -sSfL --retry 5 --retry-delay 10 -o ktfmt.jar \
             "https://repo1.maven.org/maven2/com/facebook/ktfmt/$KTFMT_VERSION/ktfmt-$KTFMT_VERSION-with-dependencies.jar"
           echo "$KTFMT_SHA256  ktfmt.jar" | sha256sum -c -
       - name: ktfmt --kotlinlang-style --dry-run
