@@ -113,8 +113,14 @@ refused, so use the Developer options toggle.
   display at the screen's own size and scale 1, with touch, the crown as a scroll wheel, and a swipe
   from the left edge to go back to Selkie. That session brings its own buses and no user manager,
   and has no keyboard, clipboard, sound or camera. The touch sorting and the choice of session are
-  unit tested and the compositor builds for 32-bit ARM; no image declares such a session yet, so it
-  has not run on a watch or an emulator. Run once on a Pixel Watch 2 (32-bit programs on a 64-bit kernel, Wear OS on
+  unit tested and the compositor builds for 32-bit ARM. No image declares such a session yet; it
+  ran once on a Pixel Watch 2 with a test client set as Monk's session
+  (`native/selkie-compositor/tools/wl-probe.py`): it drew at 384x384 with the whole round edge
+  showing, taps and drags landed where touched, the edge swipe went back and Open returned to the
+  same session, and Stop ended everything. That run also found faults, since changed and not yet
+  run again: the picture stayed black until the watch slept and woke, the screen went off after ten
+  seconds, a session set from the terminal showed only after the app restarted, and crown turns
+  sent over adb did nothing (a real turn of the crown was not tried). The terminal ran once on a Pixel Watch 2 (32-bit programs on a 64-bit kernel, Wear OS on
   Android 17): Monk's Debian build downloaded and unpacked in about five minutes, the terminal gave
   an armhf shell, it was still running after 15 minutes with the screen off, and stopping and
   reopening worked. Not run: a 64-bit watch, a watch emulator, typing on the watch itself, and

@@ -6,7 +6,7 @@ It shows one fullscreen window: a ring at the edge (to see a round screen's fit)
 finger is or was, and a bar that the pointer's scroll axis (a watch's crown) moves. Every event it
 gets is printed, one per line. As a container's session:
 
-    droidc session set --renderer wayland --exec "python3 /path/wl-probe.py" --name Probe --form-factors watch
+    droidc session set --renderer wayland --exec '["python3","/path/wl-probe.py"]' --name Probe --form-factors watch
 
 Options: --seconds N stops after N seconds (default: runs until closed).
 """

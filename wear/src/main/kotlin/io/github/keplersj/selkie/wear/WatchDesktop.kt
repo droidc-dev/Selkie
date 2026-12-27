@@ -1,5 +1,6 @@
 package io.github.keplersj.selkie.wear
 
+import android.util.Log
 import android.annotation.SuppressLint
 import android.content.Context
 import android.view.InputDevice
@@ -150,14 +151,32 @@ private class WatchDesktopView(context: Context, private val compositor: NativeC
 
     init {
         holder.addCallback(this)
+        // Above the window, not seen through a hole in it: on a Pixel Watch 2 the hole stayed black
+        // until the watch slept and woke, though frames were arriving. Nothing of Selkie is drawn
+        // over a session, so nothing is lost by it.
+        setZOrderOnTop(true)
         isFocusable = true; isFocusableInTouchMode = true
         contentDescription = "The container's screen"
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {}
+
+    /** The crown's turns go to the view with focus, which a view asked before it is attached doesn't get. */
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        post { requestFocus() }
+    }
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (hasWindowFocus) requestFocus()
+    }
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
         touch = WatchTouch(EDGE_DP * density, SLOP_DP * density, width / 3f)
         compositor.setSurface(holder.surface, width, height)
+        Log.i(TAG, "surface ${width}x$height, focus=${hasFocus()}")
+        // What the compositor has drawn a little later, for telling a session that draws nothing
+        // from a surface that shows nothing.
+        postDelayed({ Log.i(TAG, "after 3 s: ${compositor.stats()}") }, 3000)
     }
     override fun surfaceDestroyed(holder: SurfaceHolder) = compositor.setSurface(null, 0, 0)
 
@@ -185,6 +204,7 @@ private class WatchDesktopView(context: Context, private val compositor: NativeC
     override fun onGenericMotionEvent(e: MotionEvent): Boolean {
         if (e.action != MotionEvent.ACTION_SCROLL || !e.isFromSource(InputDevice.SOURCE_ROTARY_ENCODER)) return super.onGenericMotionEvent(e)
         if (!pointed) {
+            Log.i(TAG, "crown: ${e.getAxisValue(MotionEvent.AXIS_SCROLL)}")
             pointed = true
             compositor.input(NativeCompositor.POINTER_MOTION, x = width / 2f, y = height / 2f)
         }
@@ -193,6 +213,7 @@ private class WatchDesktopView(context: Context, private val compositor: NativeC
     }
 
     private companion object {
+        const val TAG = "SelkieWatch"
         const val EDGE_DP = 20f
         const val SLOP_DP = 8f
     }
@@ -206,6 +227,10 @@ private class WatchDesktopView(context: Context, private val compositor: NativeC
 fun WatchDesktopScreen(compositor: NativeCompositor, onLeave: () -> Unit) {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(modifier = Modifier.fillMaxSize(),
-            factory = { c -> WatchDesktopView(c, compositor, onLeave).also { it.requestFocus() } })
+            factory = { c ->
+                // The watch turns its screen off after seconds without a touch, and drops the app for
+                // the watch face; a guest's screen is for looking at, so it stays on while this shows.
+                WatchDesktopView(c, compositor, onLeave).also { it.keepScreenOn = true; it.requestFocus() }
+            })
     }
 }
