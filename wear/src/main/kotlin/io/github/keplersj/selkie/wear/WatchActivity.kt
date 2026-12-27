@@ -177,6 +177,8 @@ private fun WatchLocalApp(screen: LocalScreen, go: (LocalScreen) -> Unit, engine
             ?.let { WatchDesktopScreen(it) { go(LocalScreen.Detail) } }
             ?: LaunchedEffect(Unit) { go(LocalScreen.Detail) }
         else -> image?.let { ref ->
+            // A session set from the terminal (`droidc session set`) shows when this screen comes back.
+            LaunchedEffect(Unit) { WatchWork.refresh(engine) }
             WatchLocalScreen(WatchLocal(ref, running, WatchWork.minutes(), WatchWork.bytes.value), problem,
                 onStop = { WatchWork.stop(context) },
                 session = session,
