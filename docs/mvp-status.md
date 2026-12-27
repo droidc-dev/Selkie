@@ -107,8 +107,14 @@ refused, so use the Developer options toggle.
   image (Monk, Bluefin LTS, or an address said, typed or sent from the phone's picker), then opens its
   terminal full screen. For a watch whose programs are 32-bit ARM, as most are, CI builds the engine
   and proot for `armeabi-v7a` once the pinned droidc has that build, and the list is Monk's Debian
-  build alone, the one image published for 32-bit ARM. One container, one terminal, no desktop, no
-  root mode, no bridges. Run once on a Pixel Watch 2 (32-bit programs on a 64-bit kernel, Wear OS on
+  build alone, the one image published for 32-bit ARM. One container, one terminal, no
+  root mode, no bridges. An image whose graphical session says it suits a watch (or names no kind
+  of device) also gets its screen: Open starts the session in Selkie's compositor over the whole
+  display at the screen's own size and scale 1, with touch, the crown as a scroll wheel, and a swipe
+  from the left edge to go back to Selkie. That session brings its own buses and no user manager,
+  and has no keyboard, clipboard, sound or camera. The touch sorting and the choice of session are
+  unit tested and the compositor builds for 32-bit ARM; no image declares such a session yet, so it
+  has not run on a watch or an emulator. Run once on a Pixel Watch 2 (32-bit programs on a 64-bit kernel, Wear OS on
   Android 17): Monk's Debian build downloaded and unpacked in about five minutes, the terminal gave
   an armhf shell, it was still running after 15 minutes with the screen off, and stopping and
   reopening worked. Not run: a 64-bit watch, a watch emulator, typing on the watch itself, and

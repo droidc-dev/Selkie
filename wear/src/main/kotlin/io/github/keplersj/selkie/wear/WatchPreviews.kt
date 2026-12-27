@@ -100,4 +100,10 @@ fun WatchLocalPreview() = Round { WatchLocalScreen(monk, problem = null, onStop 
 fun WatchLocalStoppedPreview() = Round { WatchLocalScreen(monk.copy(running = false), problem = null, onStop = {}, onOpen = {}) }
 
 @WatchPreview @Composable
+fun WatchLocalScreenPreview() = Round {
+    WatchLocalScreen(WatchLocal("registry.example/watch-shell:latest", bytes = 912_261_120), problem = null, onStop = {}, onOpen = {},
+        session = "Asteroid")
+}
+
+@WatchPreview @Composable
 fun WatchLocalStopPreview() = Round { WatchLocalScreen(monk, problem = null, onStop = {}, onOpen = {}, initialConfirm = true) }

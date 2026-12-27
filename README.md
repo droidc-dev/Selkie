@@ -68,7 +68,9 @@ or any other directory with that layout via `-Pselkie.nativeBinDir=<dir>`. Gradl
 - `libusbshim.so`: droidc's `crates/usbshim` (`-p usbshim`). Bound into the guest as `/usr/lib/droidc/usbshim.so`; `droidc supervise` preloads it, so `fastboot`, `adb` and other usbfs programs reach the USB devices the person allowed in Android (see "USB devices" in `docs/architecture.md`).
 - `libbufshim.so` (optional): droidc's `crates/bufshim` (`-p bufshim`). When the engine build has it, it is bound into the guest as `/usr/lib/droidc/bufshim.so` and preloaded like the others. It stands in for `/dev/udmabuf`, which lets gamescope (`--backend wayland`) start on software Vulkan and present to Selkie's compositor (see "Nested compositors" in `native/selkie-compositor/README.md`).
 - compositor: `cd native/selkie-compositor && cargo ndk --platform 29 -t arm64-v8a -t x86_64 build --release --lib`
-  (pure Rust, no C dependencies; `cargo test` runs its protocol tests on Linux). See its README.
+  (pure Rust, no C dependencies; `cargo test` runs its protocol tests on Linux). See its README. CI also
+  builds it for `armeabi-v7a`, for the watch app only, which shows the screen of an image that brings one;
+  without it there the watch's container is a terminal.
 - proot: `third_party/proot/build.sh <outdir> <abi>` (NDK; separate workflow `.github/workflows/proot.yml`, artifact `proot-android`).
 - GPU render server (optional, experimental): `third_party/virglrenderer/build.sh <outdir> <abi>` builds `libvirgl_test_server.so` and `libvirgl_render_server.so` (NDK, meson; workflow `.github/workflows/virglrenderer.yml`, artifact `virglrenderer-android`). With them in the APK, guest Vulkan programs can reach the device's GPU through Mesa's Venus driver (see "GPU" in `docs/architecture.md`).
 

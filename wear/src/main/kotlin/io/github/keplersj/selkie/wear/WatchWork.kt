@@ -23,7 +23,7 @@ import kotlinx.coroutines.launch
 
 /**
  * What the watch is doing with its own container, for as long as the app's process lives: the
- * download under way and the terminal that is open. [WatchRunService] keeps the process in the
+ * download under way, the terminal that is open and the screen of an image that has one. [WatchRunService] keeps the process in the
  * foreground while either is, so turning the wrist away doesn't end them.
  */
 object WatchWork {
@@ -49,10 +49,37 @@ object WatchWork {
         scope.launch { read(engine) }
     }
 
+    private val _session = MutableStateFlow<String?>(null)
+    /** The name of the screen [image] brings (a watch shell), when it has one this watch can show. */
+    val session: StateFlow<String?> = _session
+
     private suspend fun read(engine: WatchEngine) {
         val installed = engine.installed()
         _bytes.value = installed?.second ?: 0
         _image.value = installed?.first
+        _session.value = if (installed != null) runCatching { engine.sessionName() }.getOrNull() else null
+    }
+
+    /**
+     * The container's screen: the one that is open, or a new session at [width] by [height] pixels.
+     * Throws with the reason when it can't start.
+     */
+    suspend fun desktop(context: Context, engine: WatchEngine, width: Int, height: Int, round: Boolean): io.github.keplersj.selkie.display.NativeCompositor {
+        WatchDesktop.compositor?.takeIf { WatchDesktop.running }?.let { return it }
+        val start = engine.session(width, height, round)
+        val app = context.applicationContext
+        WatchDesktop.start(start.socket, width, height, start.invocation.argv, start.invocation.env, start.log) {
+            scope.launch { ended(app) }
+        }
+        _running.value = true
+        WatchRunService.show(context, "${_image.value?.let(WatchImages::nameOf) ?: "A container"} is running")
+        return WatchDesktop.compositor ?: error("The screen couldn't start.")
+    }
+
+    /** The session ended by itself: the terminal, if one is open, goes on. */
+    private fun ended(context: Context) {
+        _running.value = WatchTerminal.running
+        if (!_running.value && job?.isActive != true) WatchRunService.hide(context)
     }
 
     /** Fetches [ref] and makes it the watch's container, ending the terminal of the one it replaces. */
@@ -103,16 +130,19 @@ object WatchWork {
         return session
     }
 
-    /** Ends the terminal and everything started from it. */
+    /** Ends the terminal and the screen, and everything started from them. */
     fun stop(context: Context) {
         WatchTerminal.stop()
+        WatchDesktop.stop()
         _running.value = false
         if (job?.isActive != true) WatchRunService.hide(context)
     }
 
-    /** Whole minutes the terminal has been open. */
-    fun minutes(now: Long = SystemClock.elapsedRealtime()): Long =
-        if (_running.value) ((now - WatchTerminal.since) / 60_000).coerceAtLeast(0) else 0
+    /** Whole minutes the container has been running: since its terminal or its screen opened, whichever was first. */
+    fun minutes(now: Long = SystemClock.elapsedRealtime()): Long {
+        val since = listOfNotNull(WatchTerminal.since.takeIf { WatchTerminal.running }, WatchDesktop.since.takeIf { WatchDesktop.running }).minOrNull()
+        return if (_running.value && since != null) ((now - since) / 60_000).coerceAtLeast(0) else 0
+    }
 }
 
 /** Holds the app in the foreground, with a notification saying why, while [WatchWork] has something going. */

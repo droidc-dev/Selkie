@@ -310,13 +310,21 @@ class ProotCommandBuilder(
      * The deployment's graphical session (`droidc supervise --session`), shown by Selkie's compositor on
      * `$XDG_RUNTIME_DIR/wayland-0`. [width]/[height] are the session size in pixels, [scale] the
      * session scale (`{scale}`; a `screencast` session sets its monitor to it, see `DisplayScale`).
+     *
+     * With [light] (a watch) the session brings its own services and no user manager: nothing else
+     * there keeps a container's services, and the memory a user manager takes is the shell's. droidc
+     * then starts the buses itself, the system bus and its stand-ins included. [guestEnv] is added
+     * to the session's environment.
      */
-    fun graphicalSession(width: Int, height: Int, scale: Float = 1f, sessionId: String? = null, pidFile: File? = null): Invocation {
-        val inv = command(listOf("/usr/bin/droidc", "supervise", "--session", "--systemd", "auto") +
+    fun graphicalSession(
+        width: Int, height: Int, scale: Float = 1f, sessionId: String? = null, pidFile: File? = null,
+        light: Boolean = false, guestEnv: Map<String, String> = emptyMap(),
+    ): Invocation {
+        val inv = command(listOf("/usr/bin/droidc", "supervise", "--session", "--systemd", if (light) "off" else "auto") +
             (if (sessionId != null) listOf("--session-id", sessionId) else emptyList()) +
             listOf("--width", width.toString(), "--height", height.toString(), "--scale", scale.toString()),
-            extra = systemdDiagnostics + sessionDefaults + joinUserServices +
-                mapOf("WAYLAND_DISPLAY" to EngineEnv.WAYLAND_DISPLAY), pidFile = pidFile)
+            extra = systemdDiagnostics + sessionDefaults + (if (light) emptyMap() else joinUserServices) +
+                mapOf("WAYLAND_DISPLAY" to EngineEnv.WAYLAND_DISPLAY) + guestEnv, pidFile = pidFile)
         return inv
     }
 

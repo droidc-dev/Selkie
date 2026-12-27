@@ -11,6 +11,7 @@ import io.github.keplersj.selkie.engine.DroidcClient
 import io.github.keplersj.selkie.engine.DroidcEvent
 import io.github.keplersj.selkie.engine.DroidcOutcome
 import io.github.keplersj.selkie.engine.EngineEnv
+import io.github.keplersj.selkie.engine.ShellSpec
 import io.github.keplersj.selkie.engine.shellSpec
 import io.github.keplersj.selkie.engine.status
 import io.github.keplersj.selkie.proot.GuestFiles
@@ -25,11 +26,11 @@ import java.io.File
 /**
  * Containers on the watch itself (the canvas's Watch artboard, "On this watch"): the same engine
  * the phone app runs, with the same client and command line (shared/engine), for one container and
- * its terminal. No desktop, no root mode, no bridges to the watch's sensors or accounts: a watch
- * image with a screen of its own (Baikal) doesn't exist yet.
+ * its terminal, and for the screen of an image that declares one (a watch shell: see
+ * `WatchDesktop.kt`). No root mode, and no bridges to the watch's sensors or accounts.
  *
- * The engine is built for 64-bit watches only. On any other, [available] is false and the watch
- * stays a remote for the phone.
+ * Without an engine for the watch's processor, [available] is false and the watch stays a remote
+ * for the phone.
  */
 class WatchEngine(context: Context) {
     private val app = context.applicationContext
@@ -86,9 +87,57 @@ class WatchEngine(context: Context) {
             .command(listOf("/usr/bin/droidc", "supervise", "--", "/bin/bash", "-l"))
     }
 
+    /** The name of the session the container's image declares, when this watch can show it. */
+    suspend fun sessionName(): String? = withContext(Dispatchers.IO) {
+        if (!WatchDesktop.available(env().nativeLibDir)) return@withContext null
+        (DroidcClient(env()).shellSpec() as? DroidcOutcome.Success)?.let { runCatching { it.shellSpec() }.getOrNull() }
+            ?.let(::pickSession)?.second
+    }
+
+    /**
+     * The command for the image's graphical session at [width] by [height] pixels, with the path of
+     * the socket Selkie's compositor listens on for it and the file its output goes to. The session
+     * starts its own buses and services and no user manager: a watch's memory is the shell's.
+     */
+    suspend fun session(width: Int, height: Int, round: Boolean): WatchSessionStart = withContext(Dispatchers.IO) {
+        val env = env()
+        val outcome = DroidcClient(env).shellSpec()
+        val spec = (outcome as? DroidcOutcome.Success)?.shellSpec()
+            ?: error((outcome as? DroidcOutcome.Failure)?.error?.message ?: "The container couldn't be read")
+        val picked = pickSession(spec) ?: error("This image has no screen of its own.")
+        GuestRuntime.clearForBoot(env, servicesRunning = false)
+        val inv = ProotCommandBuilder(env, spec, GuestFiles.prepare(env, spec),
+            overlays = GuestFiles.prepareIdentity(env, spec) + GuestFiles.prepareSelinuxHiding(env),
+            guestEnv = GuestFiles.guestEnv(env, spec))
+            .graphicalSession(width, height, sessionId = picked.first, light = true,
+                guestEnv = mapOf(SCREEN_ENV to if (round) "round" else "square"))
+        WatchSessionStart(inv, env.waylandSocket, env.desktopLog)
+    }
+
     /** As the phone starts one (see `TerminalLaunch.kt` there): the program is named in both places. */
     fun terminal(inv: Invocation, client: TerminalSessionClient): TerminalSession =
         TerminalSession(inv.argv.first(), env().filesDir.path, inv.argv.toTypedArray(), inv.envArray, 500, client)
+}
+
+/** What starting a session takes: its command, the compositor's socket, and its log. */
+data class WatchSessionStart(val invocation: Invocation, val socket: File, val log: File)
+
+/** What the session's environment says of the screen's shape (`round` or `square`): Wayland has no word for it. */
+const val SCREEN_ENV = "SELKIE_SCREEN"
+
+/**
+ * The session a watch shows, as its id (null from an engine that lists none) and name: one that
+ * says it suits a watch, else the image's default when that names no kind of device at all. A
+ * phone's or a desktop's shell isn't offered: it wouldn't fit the screen or the memory. Only a
+ * session nested in Selkie's compositor counts: a screencast session needs the phone's bridge.
+ */
+fun pickSession(spec: ShellSpec): Pair<String?, String>? {
+    spec.sessions.firstOrNull { it.runnable && it.renderer == "wayland" && "watch" in it.formFactors }
+        ?.let { return it.id to it.title }
+    val s = spec.session?.takeIf { it.configured && it.renderer == "wayland" } ?: return null
+    val entry = spec.sessions.firstOrNull { it.id == s.id }
+    if (entry != null && entry.formFactors.isNotEmpty()) return null
+    return s.id to (s.name ?: entry?.title ?: "Screen")
 }
 
 /**

@@ -26,6 +26,9 @@ val releaseKeystore: String? = System.getenv("SELKIE_KEYSTORE_FILE")?.takeIf { i
 val engineAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
 val engineLibs = listOf("libdroidc.so", "libdroidc-guest.so", "libcgshim.so", "libifshim.so", "libusbshim.so",
     "libproot.so", "libproot-loader.so")
+// Selkie's compositor (native/selkie-compositor), for an image with a screen of its own. Without it
+// the watch's container is a terminal.
+val compositorLib = "libselkie_compositor.so"
 val nativeBinDir: File = (findProperty("selkie.nativeBinDir") as String?)?.let { file(it) }
     ?: rootProject.file("third_party/bin")
 val jniLibsOut = layout.projectDirectory.dir("src/main/jniLibs")
@@ -33,13 +36,13 @@ val stageEngine by tasks.registering {
     group = "selkie"
     description = "Copies the engine's binaries into the watch app's jniLibs when they are present."
     inputs.property("dir", nativeBinDir.path)
-    inputs.files(engineAbis.flatMap { abi -> engineLibs.map { lib -> File(nativeBinDir, "$abi/$lib") } })
+    inputs.files(engineAbis.flatMap { abi -> (engineLibs + compositorLib).map { lib -> File(nativeBinDir, "$abi/$lib") } })
     outputs.dir(jniLibsOut)
     doLast {
         for (abi in engineAbis) {
             val sources = engineLibs.map { File(nativeBinDir, "$abi/$it") }
             // All of an ABI's files or none: half an engine can't run anything.
-            if (sources.all { it.isFile }) for (src in sources) {
+            if (sources.all { it.isFile }) for (src in sources + listOfNotNull(File(nativeBinDir, "$abi/$compositorLib").takeIf { it.isFile })) {
                 src.copyTo(jniLibsOut.file("$abi/${src.name}").asFile.also { it.parentFile.mkdirs() }, overwrite = true)
             }
         }
@@ -93,6 +96,8 @@ android {
     sourceSets.getByName("main").kotlin.srcDir(rootProject.file("shared/watch/kotlin"))
     // The engine's client and the guest's command line, shared with :app: the watch runs containers too.
     sourceSets.getByName("main").kotlin.srcDir(rootProject.file("shared/engine/kotlin"))
+    // The binding to Selkie's compositor, shared with :app: a watch shows a graphical session too.
+    sourceSets.getByName("main").kotlin.srcDir(rootProject.file("shared/display/kotlin"))
     testOptions {
         unitTests.isReturnDefaultValues = true
         unitTests.isIncludeAndroidResources = true
