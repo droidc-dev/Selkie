@@ -166,8 +166,12 @@ jobs:
           java-version: 21
       - name: Download detekt-cli from Maven Central
         run: |
-          curl -sSfLo detekt-cli.jar \
-            "https://repo1.maven.org/maven2/io/gitlab/arturbosch/detekt/detekt-cli/$DETEKT_VERSION/detekt-cli-$DETEKT_VERSION-all.jar"
+          # Maven Central limits how often a runner may download (429), and keeps saying no for
+          # longer than a retry waits: Google's mirror of it has the same file, checked below.
+          path="io/gitlab/arturbosch/detekt/detekt-cli/$DETEKT_VERSION/detekt-cli-$DETEKT_VERSION-all.jar"
+          curl -sSfL --retry 2 --retry-delay 5 -o detekt-cli.jar "https://repo1.maven.org/maven2/$path" ||
+            curl -sSfL --retry 5 --retry-delay 10 -o detekt-cli.jar \
+              "https://maven-central.storage-download.googleapis.com/maven2/$path"
           echo "$DETEKT_SHA256  detekt-cli.jar" | sha256sum -c -
       - name: detekt
         run: |
@@ -239,8 +243,11 @@ jobs:
           java-version: 21
       - name: Download ktfmt from Maven Central
         run: |
-          curl -sSfLo ktfmt.jar \
-            "https://repo1.maven.org/maven2/com/facebook/ktfmt/$KTFMT_VERSION/ktfmt-$KTFMT_VERSION-with-dependencies.jar"
+          # As for detekt above: Google's mirror when Maven Central answers 429.
+          path="com/facebook/ktfmt/$KTFMT_VERSION/ktfmt-$KTFMT_VERSION-with-dependencies.jar"
+          curl -sSfL --retry 2 --retry-delay 5 -o ktfmt.jar "https://repo1.maven.org/maven2/$path" ||
+            curl -sSfL --retry 5 --retry-delay 10 -o ktfmt.jar \
+              "https://maven-central.storage-download.googleapis.com/maven2/$path"
           echo "$KTFMT_SHA256  ktfmt.jar" | sha256sum -c -
       - name: ktfmt --kotlinlang-style --dry-run
         run: |
