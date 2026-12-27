@@ -19,6 +19,13 @@ platform's input method answers with `Command::TextInput`).
 One toplevel is shown at a time: the most recently mapped. Buffers are copied on commit; frame
 callbacks complete after the frame is on screen, so clients pause while the app has no surface.
 
+**Trying it where nothing can be installed.** `tools/wl-probe.py` is a Wayland client in Python's
+standard library alone: one fullscreen window with a ring at the edge, a dot wherever a finger is or
+was, and a bar the scroll axis moves; it prints every touch and pointer event. Set as a container's
+session (`droidc session set --renderer wayland --exec "python3 /path/wl-probe.py" --form-factors
+watch`), it shows whether the compositor, touch and a watch's crown work on a device. Checked against
+the headless build at 384x384 (`tap`, `move`, `scroll`).
+
 **Nested compositors.** KWin and gamescope refuse a host without `wp_presentation`,
 `wp_single_pixel_buffer_manager_v1`, `zwp_pointer_constraints_v1` and
 `zwp_relative_pointer_manager_v1`, and gamescope also wants `wp_viewporter`, `wl_seat` version 8 and
