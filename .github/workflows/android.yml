@@ -30,7 +30,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
-          targets: aarch64-linux-android,x86_64-linux-android
+          targets: aarch64-linux-android,x86_64-linux-android,armv7-linux-androideabi
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         id: droidc-cache
         with:
@@ -151,11 +151,15 @@ jobs:
         run: cargo test --release
       - name: Build the compositor (Android)
         working-directory: native/selkie-compositor
-        run: cargo ndk --platform 29 -t arm64-v8a -t x86_64 build --release --lib
+        # 32-bit ARM is for the watch app, as the engine's is: a watch shows a graphical session too.
+        run: cargo ndk --platform 29 -t arm64-v8a -t x86_64 -t armeabi-v7a build --release --lib
       - name: Stage
         run: |
           cp native/selkie-compositor/target/aarch64-linux-android/release/libselkie_compositor.so out/arm64-v8a/
           cp native/selkie-compositor/target/x86_64-linux-android/release/libselkie_compositor.so out/x86_64/
+          if [ -d out/armeabi-v7a ]; then
+            cp native/selkie-compositor/target/armv7-linux-androideabi/release/libselkie_compositor.so out/armeabi-v7a/
+          fi
           file out/*/*.so
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

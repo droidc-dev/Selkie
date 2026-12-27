@@ -89,7 +89,8 @@ private fun WatchApp(link: PhoneLink, openOnPhone: (node: String, container: Str
     BackHandler(enabled = root == null && local == LocalScreen.None && shown != null) { open = null }
     BasicSwipeToDismissBox(
         onDismissed = { if (root != null) leaveRoot(root) else if (local != LocalScreen.None) local = local.back else open = null },
-        userSwipeEnabled = root != null || shown != null || local != LocalScreen.None) { isBackground ->
+        // A container's own screen sorts its swipes itself: a shell has pages of its own.
+        userSwipeEnabled = root != null || (local != LocalScreen.Desktop && (shown != null || local != LocalScreen.None))) { isBackground ->
         if (!isBackground && root != null && current != null) {
             WatchRootScreen(current.device, root,
                 onRefuse = { current.node?.let { link.refuseRoot(it, root.container, root.id) }; leaveRoot(root) },
@@ -117,10 +118,10 @@ private fun WatchApp(link: PhoneLink, openOnPhone: (node: String, container: Str
 
 /** The screens of the watch's own container, and where Back leads from each. */
 enum class LocalScreen {
-    None, Detail, New, Address, Type, Create, Terminal;
+    None, Detail, New, Address, Type, Create, Terminal, Desktop;
 
     val back: LocalScreen get() = when (this) {
-        Terminal -> Detail
+        Terminal, Desktop -> Detail
         Address -> New
         Type -> Address
         else -> None
@@ -134,6 +135,7 @@ private fun WatchLocalApp(screen: LocalScreen, go: (LocalScreen) -> Unit, engine
     val image by WatchWork.image.collectAsState()
     val running by WatchWork.running.collectAsState()
     val creating by WatchWork.create.collectAsState()
+    val session by WatchWork.session.collectAsState()
     var problem by remember { mutableStateOf<String?>(null) }
     var waiting by remember { mutableStateOf(false) }
     val client = remember { WatchSessionClient { WatchWork.stop(context) } }
@@ -171,9 +173,24 @@ private fun WatchLocalApp(screen: LocalScreen, go: (LocalScreen) -> Unit, engine
         } ?: LaunchedEffect(Unit) { go(if (image != null) LocalScreen.Detail else LocalScreen.None) }
         LocalScreen.Terminal -> WatchTerminal.session?.takeIf { running }?.let { WatchTerminalScreen(it, client) }
             ?: LaunchedEffect(Unit) { go(LocalScreen.Detail) }
+        LocalScreen.Desktop -> WatchDesktop.compositor?.takeIf { running && WatchDesktop.running }
+            ?.let { WatchDesktopScreen(it) { go(LocalScreen.Detail) } }
+            ?: LaunchedEffect(Unit) { go(LocalScreen.Detail) }
         else -> image?.let { ref ->
             WatchLocalScreen(WatchLocal(ref, running, WatchWork.minutes(), WatchWork.bytes.value), problem,
                 onStop = { WatchWork.stop(context) },
+                session = session,
+                onScreen = {
+                    problem = null
+                    scope.launch {
+                        val metrics = context.resources.displayMetrics
+                        runCatching {
+                            WatchWork.desktop(context, engine, metrics.widthPixels, metrics.heightPixels,
+                                context.resources.configuration.isScreenRound)
+                        }.onSuccess { go(LocalScreen.Desktop) }
+                            .onFailure { problem = it.message ?: "The screen couldn't start." }
+                    }
+                },
                 onOpen = {
                     problem = null
                     scope.launch {

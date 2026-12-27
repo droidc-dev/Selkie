@@ -175,6 +175,8 @@ android {
     sourceSets.getByName("main").kotlin.srcDir(rootProject.file("shared/watch/kotlin"))
     // The engine's client and the guest's command line, shared with :wear, which runs containers too.
     sourceSets.getByName("main").kotlin.srcDir(rootProject.file("shared/engine/kotlin"))
+    // The binding to Selkie's compositor, shared with :wear: a watch shows a graphical session too.
+    sourceSets.getByName("main").kotlin.srcDir(rootProject.file("shared/display/kotlin"))
     sourceSets.getByName("main").kotlin.srcDir(if (wearRemote) "src/wear/kotlin" else "src/nowear/kotlin")
     // Helpers for both unit and device tests.
     sourceSets.getByName("test").kotlin.srcDir("src/sharedTest/kotlin")

@@ -47,8 +47,8 @@ import io.github.keplersj.selkie.watch.WatchImage
 import io.github.keplersj.selkie.watch.WatchImages
 
 // The canvas's "New container on a watch" and the Watch artboard's local frames: what the watch
-// installs and runs by itself. Baikal, the watch's own image, has no build yet, so what runs is a
-// terminal.
+// installs and runs by itself: a terminal, and the screen of an image that brings one
+// (`WatchDesktop.kt`).
 
 /** The watch's own container, as its screens show it. */
 data class WatchLocal(val image: String, val running: Boolean = false, val minutes: Long = 0,
@@ -228,9 +228,16 @@ fun WatchCreateScreen(create: WatchCreate, onCancel: () -> Unit) {
     }
 }
 
-/** The watch's own container: what it is, and Stop and Open. [problem] is why Open last failed. */
+/**
+ * The watch's own container: what it is, and Stop and Open. [problem] is why Open last failed.
+ * With [session], the name of the screen the image brings, Open shows that screen ([onScreen]) and
+ * the terminal ([onOpen]) is the second button.
+ */
 @Composable
-fun WatchLocalScreen(local: WatchLocal, problem: String?, onStop: () -> Unit, onOpen: () -> Unit, initialConfirm: Boolean = false) {
+fun WatchLocalScreen(
+    local: WatchLocal, problem: String?, onStop: () -> Unit, onOpen: () -> Unit, initialConfirm: Boolean = false,
+    session: String? = null, onScreen: () -> Unit = {},
+) {
     var confirm by remember(local.image) { mutableStateOf(initialConfirm) }
     ScalingLazyColumn(Modifier.fillMaxSize(), autoCentering = null, contentPadding = ListPadding,
         horizontalAlignment = Alignment.CenterHorizontally) {
@@ -239,7 +246,13 @@ fun WatchLocalScreen(local: WatchLocal, problem: String?, onStop: () -> Unit, on
             modifier = Modifier.fillMaxWidth()) }
         item { Label(local.detail) }
         problem?.let { item { Label(it, MaterialTheme.colorScheme.error) } }
-        item { Button(onClick = onOpen, modifier = Modifier.fillMaxWidth(), label = { Text(if (local.running) "Open" else "Open terminal") }) }
+        if (session != null) {
+            item { Button(onClick = onScreen, modifier = Modifier.fillMaxWidth(), label = { Text("Open") },
+                secondaryLabel = { Text(session) }) }
+            item { FilledTonalButton(onClick = onOpen, modifier = Modifier.fillMaxWidth(), label = { Text("Terminal") }) }
+        } else {
+            item { Button(onClick = onOpen, modifier = Modifier.fillMaxWidth(), label = { Text(if (local.running) "Open" else "Open terminal") }) }
+        }
         if (local.running) item {
             ConfirmButton("Stop", "Tap again to stop", armed = confirm, onArm = { confirm = true }) { confirm = false; onStop() }
         }
