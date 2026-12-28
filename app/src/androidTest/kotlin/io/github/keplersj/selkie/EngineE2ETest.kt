@@ -254,12 +254,24 @@ class EngineE2ETest {
         assertTrue(db.usesDirect)
         val (selfOk, selfNote) = DirectLauncher.check(db.directSelfTest(dspec))
         if (!selfOk) {
-            // What the launcher answered, call by call, for the log of a failed run.
-            val test = db.directSelfTest(dspec)
-            val at = test.argv.indexOf(env.launchBin.path) + 1
-            val traced = Invocation(test.argv.take(at) + "--trace" + test.argv.drop(at), test.env)
-            log("direct self-test argv: ${test.argv}")
-            log("direct self-test trace:\n" + inGuest(traced).second.lines().takeLast(150).joinToString("\n"))
+            // Which step fails, for the log of a failed run.
+            val usr = File(dspec.rootfs, "usr/bin")
+            for (name in listOf("env", "cat", "bash")) {
+                val link = runCatching { java.nio.file.Files.readSymbolicLink(File(usr, name).toPath()).toString() }.getOrNull()
+                val inter = link?.let { runCatching { java.nio.file.Files.readSymbolicLink(File(it).toPath()).toString() }.getOrNull() }
+                log("direct: image usr/bin/$name -> $link -> $inter (${inter?.let { File(it).length() }} bytes)")
+            }
+            log("direct self-test argv tail: ${db.directSelfTest(dspec).argv.takeLast(40)}")
+            for (cmd in listOf(
+                listOf("/usr/bin/env", "true"),
+                listOf("/usr/bin/cat", "/etc/hostname"),
+                listOf("/bin/sh", "-c", "echo in-sh; ls -l /usr/bin/env /usr/bin/cat; /usr/bin/cat /etc/hostname; echo cat=\$?; /usr/bin/env true; echo env=\$?"),
+                listOf("/bin/sh", "-c", "exec /usr/bin/env true"),
+            )) {
+                val test = db.command(cmd, direct = true)
+                val (code, out) = inGuest(Invocation(test.argv, test.env))
+                log("direct probe $cmd exit=$code\n$out")
+            }
         }
         assertTrue("direct self-test: $selfNote", selfOk)
         fun direct(vararg cmd: String) = inGuest(db.command(cmd.toList(), direct = true))
