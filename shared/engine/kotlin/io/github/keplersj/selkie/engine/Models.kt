@@ -205,8 +205,24 @@ data class ShellSpec(
     val session: GraphicalSession? = null,
     /** Every session the deployment offers; empty from older droidc, which has one at most. */
     val sessions: List<SessionEntry> = emptyList(),
-    /** Guest paths to bind the guest droidc over: the sudo/su/pkexec shims (proot only). */
+    /** Guest paths to bind the guest droidc over: the sudo/su/pkexec shims (proot and the direct launcher). */
     val shims: List<String> = emptyList(),
+    /** Which launcher the spec is for, and what that one needs; null from engines that don't say. */
+    val launcher: LauncherSpec? = null,
+)
+
+/**
+ * The `launcher` of a `shell-spec`. For `direct` (`shell-spec --launcher direct`, droidc's
+ * `docs/design/direct-launcher.md`): [hook] is the guest path the launcher preloads its hook from, where
+ * Selkie binds `libguesthook.so`, and [patched] lists the guest files the spec's binds cover with
+ * patched copies (the loader and libc).
+ */
+@Serializable
+data class LauncherSpec(
+    val kind: String = "proot",
+    val hook: String? = null,
+    val patched: List<String> = emptyList(),
+    val warnings: List<String> = emptyList(),
 )
 
 /** Where a desktop entry came from (droidc `apps`). */
