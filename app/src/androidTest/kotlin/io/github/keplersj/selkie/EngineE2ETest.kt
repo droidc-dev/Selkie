@@ -364,6 +364,21 @@ class EngineE2ETest {
             assertTrue("the keeper ended with a session", keeper.isAlive)
         } finally { stopHost(keeper) }
 
+        // Package managers under the direct launcher, as root in a terminal has them: dnf installs Flatpak
+        // from the image's repositories, rpm verifies it, and a Flatpak app is built, installed, run and
+        // removed. Its sandboxes come from a spawner that starts the same launcher; they never ask.
+        val packages = InstrumentationRegistry.getInstrumentation().context.assets
+            .open("guest-packages.sh").bufferedReader().use { it.readText() }
+        val sandboxLog = File(env.cacheDir, "e2e-direct-spawner.log")
+        val sandboxes = startHost(db.spawnServer(ask = false), sandboxLog)
+        try {
+            val (c10, pkgs) = inGuest(db.command(listOf("/bin/bash", "-c", packages), rootMode = true, direct = true), 1200)
+            log("direct packages exit=$c10\n$pkgs")
+            if (c10 != 0) log("direct packages, spawner:\n${sandboxLog.readText().takeLast(3000)}")
+            assertEquals("direct packages: $pkgs", 0, c10)
+            assertEquals("direct packages: $pkgs", "PACKAGES-OK", pkgs.trim().lines().last())
+        } finally { stopHost(sandboxes) }
+
         // 3. upgrade (no-op is fine)
         val up = client.run(listOf("upgrade"))
         assertTrue("upgrade failed: $up", up is DroidcOutcome.Success)
