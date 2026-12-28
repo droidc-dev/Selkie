@@ -246,6 +246,9 @@ never in root mode.
   program.
 - Hard links made under either launcher are proot's link2symlink chains in `filesDir/proot-l2s`, so
   a container can go back and forth.
+- `dnf` and Flatpak work as root in a direct terminal. `EngineE2ETest` installs Flatpak with dnf,
+  verifies it with rpm, and builds, installs, runs and removes a small Flatpak app. The script is a
+  copy of droidc's `tests/guest-packages.sh`.
 - Not under the direct launcher: System V IPC, game controllers, proot's netlink answers and
   `--kill-on-exit` (Selkie ends the process group), 32-bit programs, and programs with a seccomp
   sandbox of their own that traps path calls.
