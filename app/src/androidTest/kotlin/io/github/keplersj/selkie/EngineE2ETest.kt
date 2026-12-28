@@ -253,6 +253,14 @@ class EngineE2ETest {
         val db = b.withDirect(dspec)
         assertTrue(db.usesDirect)
         val (selfOk, selfNote) = DirectLauncher.check(db.directSelfTest(dspec))
+        if (!selfOk) {
+            // What the launcher answered, call by call, for the log of a failed run.
+            val test = db.directSelfTest(dspec)
+            val at = test.argv.indexOf(env.launchBin.path) + 1
+            val traced = Invocation(test.argv.take(at) + "--trace" + test.argv.drop(at), test.env)
+            log("direct self-test argv: ${test.argv}")
+            log("direct self-test trace:\n" + inGuest(traced).second.lines().takeLast(150).joinToString("\n"))
+        }
         assertTrue("direct self-test: $selfNote", selfOk)
         fun direct(vararg cmd: String) = inGuest(db.command(cmd.toList(), direct = true))
         val (d1, dOs) = direct("/usr/bin/cat", "/etc/os-release")
