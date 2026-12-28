@@ -193,6 +193,8 @@ class DroidcClient internal constructor(
 
     suspend fun status(): DroidcOutcome = run(listOf("status"))
     suspend fun shellSpec(): DroidcOutcome = run(SHELL_SPEC)
+    /** The spec for the direct launcher: its binds add patched copies of the loader and libc. */
+    suspend fun directShellSpec(): DroidcOutcome = run(SHELL_SPEC + listOf("--launcher", "direct"))
     suspend fun platform(): DroidcOutcome = run(listOf("platform"))
     /** The current deployment's applications, from its desktop entries (`droidc apps`). */
     suspend fun apps(): DroidcOutcome = run(listOf("apps"))

@@ -133,6 +133,7 @@ fun HomeScreen(
     onNewContainer: () -> Unit = {},
     onRemoveContainer: (name: String, onDone: (String?) -> Unit) -> Unit = { _, _ -> },
     onRootMode: (Boolean) -> Unit = {},
+    onDirectLauncher: (Boolean) -> Unit = {},
     /** Opens the selected container's Android files settings. */
     onStorage: () -> Unit = {},
     /** Opens the screen that shows what the selected container reads under `/run/android`. */
@@ -205,7 +206,7 @@ fun HomeScreen(
         onStartAtBoot = { io.github.keplersj.selkie.platform.StartAtBoot.set(bootPrefs, state.container, it); startAtBoot = it },
         onOpenTerminal = onOpenTerminal, onOpenDesktop = onOpenDesktop, onOpenInside = onOpenInside, onConfigureDesktop = onConfigureDesktop,
         onUpgrade = onUpgrade, onRollback = onRollback, onChangeImage = onSwitch,
-        onRemove = { removing = state.container }, onRootMode = onRootMode, onRefresh = onRefresh,
+        onRemove = { removing = state.container }, onRootMode = onRootMode, onDirectLauncher = onDirectLauncher, onRefresh = onRefresh,
         onOpenApp = onOpenApp, onStorage = onStorage, onAndroidState = onAndroidState, onLogs = onLogs, onAccess = onAccess,
         onStop = { stopping = state.container }, onBackup = onBackup,
         onCheck = onCheckUpdates, onUpdatesTab = { tab = ContainerTab.Updates },
@@ -292,6 +293,7 @@ private class DetailActions(
     val onChangeImage: () -> Unit,
     val onRemove: () -> Unit,
     val onRootMode: (Boolean) -> Unit,
+    val onDirectLauncher: (Boolean) -> Unit = {},
     val onRefresh: () -> Unit,
     val onOpenApp: (AppEntry) -> String?,
     val onStorage: () -> Unit = {},
@@ -1035,6 +1037,10 @@ private fun Settings(state: ServiceState, a: DetailActions) {
             leading = { Icon(SelkieIcons.Shield, contentDescription = null) })
     }
     if (state.suFound || state.rootMode) RootModeItem(state, a.onRootMode)
+    if (state.directOffered && !state.rootMode) {
+        SectionTitle("Experimental")
+        DirectLauncherItem(state, a.onDirectLauncher)
+    }
     SectionTitle("Remove")
     Group {
         Row(
@@ -1080,6 +1086,35 @@ private fun RootModeItem(state: ServiceState, onRootMode: (Boolean) -> Unit) {
                 state.rootMessage?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = cs.primary) }
             }
             Switch(checked = state.rootMode, onCheckedChange = null, enabled = enabled)
+        }
+    }
+}
+
+/** Shown where the build has droidc's direct launcher and the container isn't in root mode. The whole row is the switch. */
+@Composable
+private fun DirectLauncherItem(state: ServiceState, onDirectLauncher: (Boolean) -> Unit) {
+    val blocked = state.sessions.any { it.running && it.container == state.container }
+    val enabled = state.operation !is Operation.Running && !blocked
+    val cs = MaterialTheme.colorScheme
+    Group {
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(cs.surfaceContainer)
+                .toggleable(value = state.directLauncher, enabled = enabled, role = Role.Switch, onValueChange = onDirectLauncher)
+                .heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Direct launcher", style = MaterialTheme.typography.bodyLarge)
+                Text("Runs this container's terminals and root commands without proot, so programs start and open " +
+                    "files several times faster. Some programs may not work there: ones that use System V shared " +
+                    "memory or sandbox themselves. The desktop and its apps stay on proot. Selkie checks the " +
+                    "launcher each time the container starts and uses proot if the check fails.",
+                    style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                if (blocked) Text("Close this container's terminals to change this.",
+                    style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                state.directNote?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = cs.primary) }
+            }
+            Switch(checked = state.directLauncher, onCheckedChange = null, enabled = enabled)
         }
     }
 }

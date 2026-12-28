@@ -774,6 +774,7 @@ class MainActivity : ComponentActivity() {
                                 onNewContainer = newContainer,
                                 onRemoveContainer = { name, done -> service.removeContainer(name, done) },
                                 onRootMode = { service.setRootMode(it) },
+                                onDirectLauncher = { service.setDirectLauncher(it) },
                                 onStorage = { screen = "storage" },
                                 onAndroidState = { screen = "android-state" },
                                 onLogs = { logsOf = state.container; screen = "logs" },
