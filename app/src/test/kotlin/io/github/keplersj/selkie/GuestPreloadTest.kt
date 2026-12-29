@@ -29,31 +29,33 @@ class GuestPreloadTest {
         Files.createSymbolicLink(File(root, "bin").toPath(), java.nio.file.Paths.get("usr/bin"))
     }
 
-    @Test fun theUdmabufShimIsBoundAndPreloadedOnlyWhenTheEngineHasIt() {
-        val dir = Files.createTempDirectory("selkie-preload").toFile()
-        try {
-            val root = File(dir, "root").apply { mkdirs() }
-            shell(root, "/lib64/ld-linux-x86-64.so.2")
-            val libs = File(dir, "lib").apply { mkdirs() }
-            File(libs, "libifshim.so").writeText("")
-            val env = TestEnv.env().copy(nativeLibDir = libs, filesDir = File(dir, "files"))
-            val spec = ShellSpec(root.path, emptyList(), emptyMap(), "/")
-            val bind = "${libs.path}/libbufshim.so:/usr/lib/droidc/bufshim.so"
-            val without = GuestPreload.prepare(env, spec)
-            assertEquals("/usr/lib/droidc/ifshim.so\n", without.getValue("/etc/ld.so.preload").readText())
-            assertFalse(bind in ProotCommandBuilder(env, spec, without).interactiveShell().argv)
+    @Test fun newerShimsAreBoundAndPreloadedOnlyWhenTheEngineHasThem() {
+        for ((shim, variable) in listOf("bufshim" to "DROIDC_BUFSHIM", "procshim" to "DROIDC_PROCSHIM")) {
+            val dir = Files.createTempDirectory("selkie-preload").toFile()
+            try {
+                val root = File(dir, "root").apply { mkdirs() }
+                shell(root, "/lib64/ld-linux-x86-64.so.2")
+                val libs = File(dir, "lib").apply { mkdirs() }
+                File(libs, "libifshim.so").writeText("")
+                val env = TestEnv.env().copy(nativeLibDir = libs, filesDir = File(dir, "files"))
+                val spec = ShellSpec(root.path, emptyList(), emptyMap(), "/")
+                val bind = "${libs.path}/lib$shim.so:/usr/lib/droidc/$shim.so"
+                val without = GuestPreload.prepare(env, spec)
+                assertEquals("/usr/lib/droidc/ifshim.so\n", without.getValue("/etc/ld.so.preload").readText())
+                assertFalse(bind in ProotCommandBuilder(env, spec, without).interactiveShell().argv)
 
-            File(libs, "libbufshim.so").writeText("")
-            val with = GuestPreload.prepare(env, spec)
-            assertEquals(
-                "/usr/lib/droidc/ifshim.so\n/usr/lib/droidc/bufshim.so\n",
-                with.getValue("/etc/ld.so.preload").readText(),
-            )
-            assertTrue(ProotCommandBuilder(env, spec, with).interactiveShell().argv.windowed(2).contains(listOf("-b", bind)))
-            assertTrue(GuestPreload.prepare(env, spec.copy(env = mapOf("DROIDC_BUFSHIM" to ""))).getValue("/etc/ld.so.preload")
-                .readText().lines().none { it.contains("bufshim") })
-        } finally {
-            dir.deleteTree()
+                File(libs, "lib$shim.so").writeText("")
+                val with = GuestPreload.prepare(env, spec)
+                assertEquals(
+                    "/usr/lib/droidc/ifshim.so\n/usr/lib/droidc/$shim.so\n",
+                    with.getValue("/etc/ld.so.preload").readText(),
+                )
+                assertTrue(ProotCommandBuilder(env, spec, with).interactiveShell().argv.windowed(2).contains(listOf("-b", bind)))
+                assertTrue(GuestPreload.prepare(env, spec.copy(env = mapOf(variable to ""))).getValue("/etc/ld.so.preload")
+                    .readText().lines().none { it.contains(shim) })
+            } finally {
+                dir.deleteTree()
+            }
         }
     }
 
