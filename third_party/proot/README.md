@@ -37,7 +37,7 @@ build fails unless seccomp filtering and `process_vm` support were enabled.
 | Input | Source | Pin |
 |-------|--------|-----|
 | proot | `https://github.com/termux/proot` (Termux fork) | commit `4dba3afbf3a63af89b4d9c1a59bf2bda10f4d10f` (Termux package 5.1.107-70); tarball `https://github.com/termux/proot/archive/<commit>.tar.gz` sha256 `de94f648547d1b62431073b82dc99d56ef0ddcef6da022e0dfffe2bf661cc34e` |
-| patches | `https://github.com/Droid-Deck/DroidDeck`, directory `tools/proot/` (28 patches to proot, `statx_mnt_id.h`, `profile.h`, `talloc-config.h`) | commit `6fe7b4ec1109169c71c10b77c648eb649ee97423`; tarball `https://codeload.github.com/Droid-Deck/DroidDeck/tar.gz/<commit>` (sha256 not yet pinned, see below) |
+| patches | `https://gitlab.com/droiddeck/DroidDeck` (on GitHub until December 2026), directory `tools/proot/` (28 patches to proot, `statx_mnt_id.h`, `profile.h`, `talloc-config.h`) | commit `6fe7b4ec1109169c71c10b77c648eb649ee97423` |
 | talloc | `https://www.samba.org/ftp/talloc/talloc-2.4.3.tar.gz` | sha256 `dc46c40b9f46bb34dd97fe41f548b0e8b247b77a918576733c528e83abd854dd` (fallback: Samba git tag `talloc-2.4.3`, commit `77229f73c20af69ab0f3c96efbb229ff64a9dfe4`) |
 
 | Selkie patches | [`patches/`](patches) in this directory, applied after DroidDeck's | this repository |
@@ -47,12 +47,10 @@ are derivative works of GPL-2 proot) and the small headers they need are used,
 and they are **downloaded at build time**, never copied into this repository.
 `build.sh` is Selkie's own script.
 
-Download integrity: the script tries the tarball and verifies the pinned sha256;
-if the tarball cannot be fetched (or no hash is pinned, as for DroidDeck so far)
-it fetches the exact pinned commit with `git`, where the commit id is the
-integrity check. To pin DroidDeck's tarball hash, run
-`curl -L https://codeload.github.com/Droid-Deck/DroidDeck/tar.gz/6fe7b4ec1109169c71c10b77c648eb649ee97423 | sha256sum`
-and put it in `DD_SHA256`.
+Download integrity: for termux/proot the script tries the tarball and verifies
+the pinned sha256; if the tarball cannot be fetched it fetches the exact pinned
+commit with `git`. DroidDeck is always fetched with `git`. The commit id
+verifies what `git` fetches, whichever host serves it.
 
 Set `PROOT_NO_PATCH=1` to build plain termux/proot at the same commit.
 
