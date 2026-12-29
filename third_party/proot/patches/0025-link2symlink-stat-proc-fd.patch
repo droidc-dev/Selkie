@@ -1,0 +1,27 @@
+stat(2) of /proc/self/fd/N works for a file that has hard links.
+
+link2symlink expects a faked hard link to lead to its final file in two
+steps.  A link in /proc/PID/fd leads there at once, and reading the final
+file as a link failed the call with EPERM.  Chromium's renderers and GPU
+process stat every descriptor that way before they seal themselves, and
+stopped (droidc #344).
+
+
+--- a/src/extension/link2symlink/link2symlink.c
++++ b/src/extension/link2symlink/link2symlink.c
+@@ -422,6 +422,15 @@
+ 		if (strncmp(name, PREFIX, strlen(PREFIX)) != 0)
+ 			return 0;
+ 
++		/* "/proc/<PID>/fd/<FD>" leads to the final file at once, or
++		 * to one deleted since: there the kernel's answer stands.  */
++		if (lstat(intermediate, &statl) < 0)
++			return 0;
++		if (!S_ISLNK(statl.st_mode)) {
++			strcpy(final, intermediate);
++			goto final_proc;
++		}
++
+ 		intermediate_proc: size = my_readlink(intermediate, final);
+ 		if (size < 0)
+ 			return size;
