@@ -86,6 +86,12 @@ data class EngineEnv(
      * supervise. Engines older than droidc's `crates/bufshim` do not have it, so it is used only when present.
      */
     val bufshimLib: File get() = File(engineLibDir, "libbufshim.so")
+    /**
+     * glibc LD_PRELOAD shim that tells the guest's portals which Flatpak a process belongs to (droidc #344),
+     * which `/proc` cannot say under proot. Preloaded by supervise. Engines older than droidc's
+     * `crates/procshim` do not have it, so it is used only when present.
+     */
+    val procshimLib: File get() = File(engineLibDir, "libprocshim.so")
 
     /** Android cannot exec files from app storage directly. */
     val droidcCommand: List<String>
