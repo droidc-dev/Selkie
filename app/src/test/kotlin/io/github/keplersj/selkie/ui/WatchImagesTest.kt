@@ -27,8 +27,8 @@ class WatchImagesTest {
         assertEquals("Monk", WatchImages.nameOf("ghcr.io/pinniped-os/monk:forky"))
     }
 
-    @Test fun `Baikal waits on both`() {
-        assertEquals(null, ImageCatalog.tuned.first { it.name == "Baikal" }.ref)
-        assertEquals(null, WatchImages.tuned.first { it.name == "Baikal" }.ref)
+    @Test fun `Baikal waits only on a 32-bit watch`() {
+        assertEquals("ghcr.io/pinniped-os/baikal:debian-droidc", WatchImages.tuned.first { it.name == "Baikal" }.ref)
+        assertEquals(null, WatchImages.tuned32.first { it.name == "Baikal" }.ref)
     }
 }
