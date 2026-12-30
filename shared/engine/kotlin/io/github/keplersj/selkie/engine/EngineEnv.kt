@@ -19,6 +19,12 @@ data class EngineEnv(
     val rootMode: Boolean = false,
     /** Path of `su`, when one was found. */
     val su: String? = null,
+    /**
+     * This container's terminals and root commands use droidc's direct launcher in place of proot
+     * ([io.github.keplersj.selkie.proot.DirectLauncher]). A setting: it is used only where it also passes
+     * its check, and never in root mode.
+     */
+    val directLauncher: Boolean = false,
     /** The device's time zone id (`America/Denver`), passed to the guest as `TZ` and `/etc/localtime`. */
     val timeZone: String = "UTC",
     /** The device's locale as `ll` or `ll_CC` (`en_US`), the base of the guest's `LANG`. Empty: unknown. */
@@ -45,7 +51,7 @@ data class EngineEnv(
      * The same app, acting on another container. Root mode is per container, so it starts off here;
      * on Android, `engineEnvFrom(context, name)` reads that container's own setting.
      */
-    fun forContainer(name: String): EngineEnv = copy(container = name, rootMode = false)
+    fun forContainer(name: String): EngineEnv = copy(container = name, rootMode = false, directLauncher = false)
 
     val isDownloadedEngine: Boolean
         get() = engineDir != null
@@ -80,6 +86,12 @@ data class EngineEnv(
      * supervise. Engines older than droidc's `crates/bufshim` do not have it, so it is used only when present.
      */
     val bufshimLib: File get() = File(engineLibDir, "libbufshim.so")
+    /**
+     * glibc LD_PRELOAD shim that tells the guest's portals which Flatpak a process belongs to (droidc #344),
+     * which `/proc` cannot say under proot. Preloaded by supervise. Engines older than droidc's
+     * `crates/procshim` do not have it, so it is used only when present.
+     */
+    val procshimLib: File get() = File(engineLibDir, "libprocshim.so")
 
     /** Android cannot exec files from app storage directly. */
     val droidcCommand: List<String>
@@ -140,6 +152,16 @@ data class EngineEnv(
      */
     val prootFailLog: File get() = File(gpuDir, "proot-fail.log")
     val prootBin: File get() = File(nativeLibDir, "libproot.so")
+    /**
+     * droidc's direct launcher (`droidc-launch`): it maps each guest program itself and answers its path
+     * and identity system calls in the same process, where proot stops the program for each. Always the
+     * one in the app: a static program cannot be started through the linker, as a downloaded engine's
+     * droidc is. Not in engines from before it: check [hasDirectLauncher].
+     */
+    val launchBin: File get() = File(nativeLibDir, "libdroidc-launch.so")
+    /** The launcher's glibc hook, which answers the commonest calls without a trap. Beside [launchBin], as the two talk to each other. */
+    val guesthookLib: File get() = File(nativeLibDir, "libguesthook.so")
+    val hasDirectLauncher: Boolean get() = launchBin.isFile && guesthookLib.isFile
     val prootLoader: File get() = File(nativeLibDir, "libproot-loader.so")
     /** proot's loader for 32-bit x86 programs (Steam's client, Wine); built for x86_64 only. */
     val prootLoader32: File get() = File(nativeLibDir, "libproot-loader32.so")

@@ -53,6 +53,7 @@ import io.github.keplersj.selkie.engine.apps
 import io.github.keplersj.selkie.engine.containers
 import io.github.keplersj.selkie.engine.engineEnvFrom
 import io.github.keplersj.selkie.engine.engineUpdaterFrom
+import io.github.keplersj.selkie.engine.setDirectLauncherEnabled
 import io.github.keplersj.selkie.engine.setRootModeEnabled
 import io.github.keplersj.selkie.engine.shellSpec
 import io.github.keplersj.selkie.engine.launchAvailabilityProblem
@@ -93,6 +94,7 @@ import io.github.keplersj.selkie.trust.TrustLevel
 import io.github.keplersj.selkie.platform.PhantomProcessCheck
 import io.github.keplersj.selkie.platform.RootAccess
 import io.github.keplersj.selkie.proot.EnterCommandBuilder
+import io.github.keplersj.selkie.proot.DirectLauncher
 import io.github.keplersj.selkie.proot.GuestFiles
 import io.github.keplersj.selkie.proot.GuestRuntime
 import io.github.keplersj.selkie.proot.Invocation
@@ -205,7 +207,8 @@ class SessionService : Service() {
         val saved = prefs.getString(KEY_CONTAINER, null)?.takeIf { EngineEnv.isValidContainerName(it) }
         if (saved != null) _state.update { it.copy(container = saved) }
         val env = newEnv()
-        _state.update { it.copy(rootMode = env.rootMode, suFound = env.su != null) }
+        _state.update { it.copy(rootMode = env.rootMode, suFound = env.su != null,
+            directOffered = env.hasDirectLauncher, directLauncher = env.directLauncher) }
         // OpenXR apps in containers reach the headset here. An engine from before xrshim has nothing to connect.
         if (env.xrshimLib.isFile) xrHost = io.github.keplersj.selkie.platform.XrHost(env.xrSocket) {
             packageManager.hasSystemFeature("android.software.xr.api.spatial")
@@ -423,9 +426,11 @@ class SessionService : Service() {
 
     private fun showContainer(name: String) {
         prefs.edit().putString(KEY_CONTAINER, name).apply()
-        val root = newEnv(name).rootMode
+        val env = newEnv(name)
+        val root = env.rootMode
         _state.update { it.copy(container = name, status = null, statusError = null, statusLoaded = false, graphical = null, graphicalSessions = emptyList(),
-            apps = null, appsError = null, rootMode = root, rootSession = false, rootMessage = null) }
+            apps = null, appsError = null, rootMode = root, rootSession = false, rootMessage = null,
+            directLauncher = env.directLauncher, directNote = directNotes[name]) }
         refreshRootSession()
     }
 
@@ -470,6 +475,8 @@ class SessionService : Service() {
                 StateAccess.forget(prefs, name)
                 io.github.keplersj.selkie.files.ContainerDocuments.setShown(this@SessionService, name, true)
                 setRootModeEnabled(this@SessionService, name, false)
+                setDirectLauncherEnabled(this@SessionService, name, false)
+                directNotes.remove(name)
                 SessionChoice.forget(prefs, name)
                 setPortalWithoutDesktop(name, false)
                 rememberDesktop(name, null)
@@ -943,9 +950,9 @@ class SessionService : Service() {
                         seal = sealed(env, _state.value.takeIf { it.container == env.container }?.status?.current?.id)).interactiveShell(pidFile)
                 } else {
                     val b = ensureServices(env) {
-                        ProotCommandBuilder(env, spec, GuestFiles.prepare(env, spec, extraBinds = storage.binds),
+                        withDirect(env, ProotCommandBuilder(env, spec, GuestFiles.prepare(env, spec, extraBinds = storage.binds),
                             overlays = GuestFiles.prepareIdentity(env, spec) + GuestFiles.prepareSelinuxHiding(env) + portalOverlay(env, spec),
-                            guestEnv = GuestFiles.guestEnv(env, spec), storage = storage.binds, gpu = allows(env.container, Bridge.Gpu))
+                            guestEnv = GuestFiles.guestEnv(env, spec), storage = storage.binds, gpu = allows(env.container, Bridge.Gpu)))
                     }
                     b.interactiveShell()
                 }
@@ -3087,9 +3094,60 @@ class SessionService : Service() {
             return ProotCommandBuilder(env, spec, overlays = GuestFiles.prepareSelinuxHiding(env) + portalOverlay(env, spec),
                 guestEnv = GuestFiles.guestEnv(env, spec), root = launcher)
         }
-        return ProotCommandBuilder(env, spec, GuestFiles.prepare(env, spec, extraBinds = storage.binds),
+        return withDirect(env, ProotCommandBuilder(env, spec, GuestFiles.prepare(env, spec, extraBinds = storage.binds),
             overlays = GuestFiles.prepareIdentity(env, spec) + GuestFiles.prepareSelinuxHiding(env) + portalOverlay(env, spec),
-            guestEnv = GuestFiles.guestEnv(env, spec), storage = storage.binds, gpu = allows(env.container, Bridge.Gpu))
+            guestEnv = GuestFiles.guestEnv(env, spec), storage = storage.binds, gpu = allows(env.container, Bridge.Gpu)))
+    }
+
+    /** Whether a container's deployment passed the direct launcher's check, by container and what the launcher is given. */
+    private val directChecks = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    /** What became of the direct launcher the last time each container's commands were made ([ServiceState.directNote]). */
+    private val directNotes = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /**
+     * [b] with droidc's direct launcher for the container's terminals and root commands, where the
+     * container is set to use it ([EngineEnv.directLauncher]), the engine has it and it passes its
+     * check on this deployment ([DirectLauncher.selfTest]); [b] as it is, all proot, otherwise. The
+     * check runs once for each deployment. Blocking: call on IO.
+     */
+    private fun withDirect(env: EngineEnv, b: ProotCommandBuilder): ProotCommandBuilder {
+        if (!env.directLauncher) return b
+        val container = env.container
+        fun note(text: String) {
+            if (directNotes.put(container, text) != text) noteTerminal(container, text)
+            _state.update { if (it.container == container) it.copy(directNote = text) else it }
+        }
+        DirectLauncher.unavailable(env, featuresOf(env))?.let { note("$it. Using proot."); return b }
+        val spec = (kotlinx.coroutines.runBlocking { DroidcClient(env).directShellSpec() } as? DroidcOutcome.Success)
+            ?.let { runCatching { it.shellSpec() }.getOrNull() }?.takeIf { DirectLauncher.usable(it) }
+        if (spec == null) { note("The engine could not prepare the direct launcher for this container. Using proot."); return b }
+        val key = "$container/${spec.rootfs}/${spec.binds.hashCode()}"
+        val ok = directChecks[key] ?: run {
+            val (passed, output) = DirectLauncher.check(b.directSelfTest(spec))
+            if (!passed) android.util.Log.w(TAG, "$container: the direct launcher failed its check: $output")
+            passed.also { directChecks[key] = it }
+        }
+        if (!ok) { note("The direct launcher did not pass its check on this device. Using proot."); return b }
+        note("Terminals and root commands use the direct launcher.")
+        return b.withDirect(spec)
+    }
+
+    /**
+     * Sets whether the selected container's terminals and root commands use the direct launcher.
+     * Refused while that container runs: its root commands are served by one launcher at a time.
+     */
+    fun setDirectLauncher(on: Boolean) {
+        val st = _state.value
+        val container = st.container
+        if (st.operation is Operation.Running || on == st.directLauncher) return
+        if (terminals.values.any { it.container == container && it.session.isRunning } ||
+            (desktopActive() && st.desktopContainer == container)) {
+            _state.update { it.copy(directNote = "Close this container's terminals and desktop before changing this.") }
+            return
+        }
+        setDirectLauncherEnabled(this, container, on)
+        directNotes.remove(container)
+        _state.update { if (it.container == container) it.copy(directLauncher = on, directNote = null) else it }
     }
 
     /**

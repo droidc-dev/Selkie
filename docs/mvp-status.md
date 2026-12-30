@@ -259,7 +259,7 @@ From Samsung's own pages, retrieved 2026-11-17 (the US spec table renders only i
    discarding it.
 10. **Blob cache is kept** for current + previous (GC removes the rest). This roughly adds the
     compressed image size again to disk use; a purge option would help phones.
-11. **proot** is termux/proot `4dba3afb` plus DroidDeck's 28 patches (`6fe7b4ec`), built by our own
+11. **proot** is termux/proot `4dba3afb` plus DroidDeck's 30 patches (`6fe7b4ec`), built by our own
     script that downloads DroidDeck's patches at build time; no DroidDeck file is committed. The
     corresponding source tarball is attached to the release.
 12. **Terminal libraries** from JitPack `v0.118.3`; Apache-2.0 per the exception in termux-app's

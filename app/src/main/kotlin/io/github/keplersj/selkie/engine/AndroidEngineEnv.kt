@@ -28,6 +28,7 @@ fun engineEnvFrom(
         dns = dns,
         container = container,
         rootMode = rootModeEnabled(app, container),
+        directLauncher = directLauncherEnabled(app, container),
         su = RootShell.findSu(),
         timeZone = java.util.TimeZone.getDefault().id,
         locale = java.util.Locale.getDefault().let { if (it.country.isEmpty()) it.language else "${it.language}_${it.country}" },
@@ -94,6 +95,21 @@ fun rootModeEnabled(context: Context, container: String = EngineEnv.DEFAULT_CONT
 fun setRootModeEnabled(context: Context, container: String, on: Boolean) {
     val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
     if (on) prefs.putBoolean(rootModeKey(container), true) else prefs.remove(rootModeKey(container))
+    prefs.apply()
+}
+
+private const val DIRECT_LAUNCHER = "direct_launcher"
+
+private fun directLauncherKey(container: String) =
+    if (container == EngineEnv.DEFAULT_CONTAINER) DIRECT_LAUNCHER else "$DIRECT_LAUNCHER:$container"
+
+/** Whether the container's terminals use droidc's direct launcher where it works; set per container, off by default. */
+fun directLauncherEnabled(context: Context, container: String = EngineEnv.DEFAULT_CONTAINER): Boolean =
+    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(directLauncherKey(container), false)
+
+fun setDirectLauncherEnabled(context: Context, container: String, on: Boolean) {
+    val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+    if (on) prefs.putBoolean(directLauncherKey(container), true) else prefs.remove(directLauncherKey(container))
     prefs.apply()
 }
 

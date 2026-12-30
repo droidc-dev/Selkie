@@ -47,6 +47,9 @@
 #     host refuses it, as Android does (libudev's monitor, so KWin).
 # 14. exec32 (x86_64 only): a 32-bit program starts, reads a file of the rootfs
 #     and executes itself, and doesn't start without PROOT_LOADER_32.
+# 15. chromium: the dumpable flag, a hard-linked program that executes itself
+#     through /proc/self/exe, and stat through /proc/self/fd, natively and in
+#     each proot mode, also as Selkie runs proot (droidc #344).
 set -euo pipefail
 OUT=$(cd "${1:?usage: $0 <outdir> [rootfs]}" && pwd)
 ROOTFS=${2:-}
@@ -126,6 +129,11 @@ if "$WORK/link2symlink-stat" --null-probe; then export SELKIE_STATX_NULL_SUPPORT
 mkdir "$WORK/stat-native"
 "$WORK/link2symlink-stat" "$WORK/stat-native" || rc=1
 
+echo "== chromium (native)"
+"$CC" -static -O2 -Wall -Wextra -Werror -o "$WORK/chromium" "$HERE/chromium.c"
+mkdir "$WORK/chromium-native"
+"$WORK/chromium" "$WORK/chromium-native" || rc=1
+
 # Interface order within a dump, and IPv6 addresses within a link, may differ: compare sorted.
 echo "== netlink (native)"
 "$CC" -static -O2 -Wall -Wextra -Werror -o "$WORK/netlink" "$HERE/netlink.c"
@@ -171,6 +179,11 @@ for mode in plain l2s l2s-dir android; do
   echo "== unix-dgram (proot, $mode)"
   PROOT_L2S_DIR=$([[ $mode == l2s-dir ]] && echo "$WORK/l2s") \
     "${run[@]}" "${args[@]}" /unix-dgram /tmp/dgram || rc=1
+  cp "$WORK/chromium" "$R/"
+  mkdir "$R/tmp/chromium"
+  echo "== chromium (proot, $mode)"
+  PROOT_L2S_DIR=$([[ $mode == l2s-dir ]] && echo "$WORK/l2s") \
+    "${run[@]}" "${args[@]}" /chromium /tmp/chromium || rc=1
   cp "$WORK/new-mount-api" "$R/"
   echo "== new-mount-api (proot, $mode)"
   PROOT_L2S_DIR=$([[ $mode == l2s-dir ]] && echo "$WORK/l2s") \
@@ -215,6 +228,12 @@ echo "== link2symlink stat (proot -i 1000:1000)"
 mkdir "$R/tmp/stat-id"
 "$PROOT" -i 1000:1000 --link2symlink -w / -r "$R" -b /proc \
   /link2symlink-stat /tmp/stat-id || rc=1
+
+echo "== chromium (proot -i 1000:1000 --sysvipc --link2symlink, as Selkie runs it)"
+mkdir "$R/tmp/chromium-id" "$R/tmp/chromium-ptrace"
+"$PROOT" -i 1000:1000 --sysvipc --link2symlink -w / -r "$R" -b /proc /chromium /tmp/chromium-id || rc=1
+echo "== chromium (proot --link2symlink, PROOT_NO_SECCOMP=1)"
+PROOT_NO_SECCOMP=1 "$PROOT" --link2symlink -w / -r "$R" -b /proc /chromium /tmp/chromium-ptrace || rc=1
 
 echo "== link2symlink stat (statx ENOSYS fallback)"
 mkdir "$R/tmp/stat-fallback"

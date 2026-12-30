@@ -37,7 +37,7 @@ build fails unless seccomp filtering and `process_vm` support were enabled.
 | Input | Source | Pin |
 |-------|--------|-----|
 | proot | `https://github.com/termux/proot` (Termux fork) | commit `4dba3afbf3a63af89b4d9c1a59bf2bda10f4d10f` (Termux package 5.1.107-70); tarball `https://github.com/termux/proot/archive/<commit>.tar.gz` sha256 `de94f648547d1b62431073b82dc99d56ef0ddcef6da022e0dfffe2bf661cc34e` |
-| patches | `https://github.com/Droid-Deck/DroidDeck`, directory `tools/proot/` (28 patches to proot, `statx_mnt_id.h`, `profile.h`, `talloc-config.h`) | commit `6fe7b4ec1109169c71c10b77c648eb649ee97423`; tarball `https://codeload.github.com/Droid-Deck/DroidDeck/tar.gz/<commit>` (sha256 not yet pinned, see below) |
+| patches | `https://gitlab.com/droiddeck/DroidDeck` (on GitHub until December 2026), directory `tools/proot/` (30 patches to proot, `statx_mnt_id.h`, `profile.h`, `talloc-config.h`) | commit `6fe7b4ec1109169c71c10b77c648eb649ee97423` |
 | talloc | `https://www.samba.org/ftp/talloc/talloc-2.4.3.tar.gz` | sha256 `dc46c40b9f46bb34dd97fe41f548b0e8b247b77a918576733c528e83abd854dd` (fallback: Samba git tag `talloc-2.4.3`, commit `77229f73c20af69ab0f3c96efbb229ff64a9dfe4`) |
 
 | Selkie patches | [`patches/`](patches) in this directory, applied after DroidDeck's | this repository |
@@ -47,12 +47,10 @@ are derivative works of GPL-2 proot) and the small headers they need are used,
 and they are **downloaded at build time**, never copied into this repository.
 `build.sh` is Selkie's own script.
 
-Download integrity: the script tries the tarball and verifies the pinned sha256;
-if the tarball cannot be fetched (or no hash is pinned, as for DroidDeck so far)
-it fetches the exact pinned commit with `git`, where the commit id is the
-integrity check. To pin DroidDeck's tarball hash, run
-`curl -L https://codeload.github.com/Droid-Deck/DroidDeck/tar.gz/6fe7b4ec1109169c71c10b77c648eb649ee97423 | sha256sum`
-and put it in `DD_SHA256`.
+Download integrity: for termux/proot the script tries the tarball and verifies
+the pinned sha256; if the tarball cannot be fetched it fetches the exact pinned
+commit with `git`. DroidDeck is always fetched with `git`. The commit id
+verifies what `git` fetches, whichever host serves it.
 
 Set `PROOT_NO_PATCH=1` to build plain termux/proot at the same commit.
 
@@ -86,6 +84,9 @@ The build's version string ends in `-selkie<N>`, the number of them applied.
 | `0020-fail-log-every-call.patch` | A file `<log>.every` beside the log of 0014, present when PRoot starts, makes PRoot stop at every system call (as `PROOT_NO_SECCOMP=1`), so the log also gets failing calls PRoot does not translate (`mmap`, `futex`, ...). Slow; for a diagnosis. |
 | `0021-sendto-sendmsg-unix-path.patch` | Translates a UNIX socket's path given to `sendto(2)` or `sendmsg(2)` without connecting first, as `bind` and `connect` already were. `sd_notify` sends that way, so every `Type=notify` unit of the guest's `systemd --user` timed out, and Pinniped OS Hooded's Phosh session with it (Selkie #359). Where the host path is too long for `sun_path` and the socket exists, all four calls go through a temporary symbolic link; proot used to bind such a path to a new, unused name, which hid a socket made outside the guest. Not covered: `sendmmsg(2)`, and 32-bit x86 guests that go through `socketcall(2)`. |
 | `0022-netlink-uevent.patch` | Gives the guest a `NETLINK_KOBJECT_UEVENT` socket where the host denies netlink. Android refuses it with `EACCES`, so libudev had no device monitor and KWin 6.8 crashed at start (Selkie #356). It becomes an `AF_UNIX` one, as in 0005, and never receives an event; sending on it fails with `EPERM`. |
+| `0023-prctl-dumpable.patch` | `PR_SET_DUMPABLE` and `PR_GET_DUMPABLE` answer as the kernel does. PRoot must not let a program clear the flag, because it could not read its memory any more, but it failed the call and still reported 1. Chromium's zygote checks both and stopped (droidc #344). |
+| `0024-proc-self-exe-exec.patch` | A hard-linked program that executes itself through `/proc/self/exe` keeps its name. With `--link2symlink` it got the hidden `.l2s.` one, so `$ORIGIN` pointed elsewhere and Electron's network process did not find `libffmpeg.so` in a Flatpak. |
+| `0025-link2symlink-stat-proc-fd.patch` | `stat(2)` of `/proc/self/fd/N` works for a file with hard links. It failed with `EPERM`, and Chromium's renderers and GPU process stat every descriptor that way before they seal themselves. |
 
 ## Tests
 
@@ -111,6 +112,7 @@ the CentOS guest and in Pinniped OS Monk 45 (`GlibcGuestE2ETest`).
 For 0008, `new-mount-api.c` calls the four syscalls by number and expects `ENOSYS` in each proot mode and with `PROOT_NO_SECCOMP=1`; without the patch, `open_tree(AT_FDCWD, "/")` returns a descriptor for the host root.
 For 0009, `statx-fd.c` compares `statx` on file descriptors, directory descriptors and paths with `fstat`/`stat`, natively, under proot, and under proot with `android-seccomp --statx-trap` (the filter answers `statx` with `SIGSYS`). The register aliasing is ARM-only, so the test cannot fail on an x86_64 host with or without the patch; it covers proot's SIGSYS path for `statx` and fails on an ARM host without the patch.
 For 0010, `evdev.c` is both ends: as `host` it writes a controller's description, listens on its socket and plays Selkie, and as `client` under proot it uses `/dev/input/event0` as a program uses a real device (the stat family, every ioctl answered, events read with `poll`, a rumble uploaded, played, changed and erased, a child that inherits the descriptor, and devices whose socket has no listener or whose file is not a description). It runs in each proot mode, with and without seccomp, and must fail without `PROOT_EVDEV`. Stock `evtest` and SDL 2's joystick and game-controller APIs were also run against it by hand on x86_64.
+For 0023 to 0025, `chromium.c` makes the calls of Chromium's zygote and sandboxed processes, natively and in each proot mode; each part fails without its patch. Chrome 143 and Electron 39, packed as Flatpaks with zypak, were also run by hand on x86_64 under a host build and droidc's `bwrap`.
 For 0022, `uevent.c` opens the socket as libudev's monitor does, on a host that refuses it (`android-seccomp --no-uevent`, with proot's own seccomp filter off so that proot sees the call first). It fails without the patch.
 For 0021, `unix-dgram.c` sends datagrams to a socket's path with `sendto` and `sendmsg` (absolute, relative, through a link, abstract, missing, with a descriptor along) natively and in each proot mode, and to a socket made outside the guest whose host path is longer than `sun_path`. It fails without the patch. The published `hooded:45-droidc` was also run by hand under a host build: without the patch `gnome-session-monitor.service` times out and Phosh never starts, with it Phosh stays up.
 For 0007, `hostname.c` checks raw `uname` and libc `gethostname` in a static binary

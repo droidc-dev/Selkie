@@ -83,24 +83,31 @@ curl_get() { # url dest
   curl -fsSL --connect-timeout 15 --max-time 300 --retry 3 --retry-all-errors -o "$2" "$1"
 }
 
-# fetch_github <name> <owner/repo> <commit> <sha256|""> <destdir>
-# Tries the codeload tarball (sha256-verified when a hash is pinned) and falls
-# back to fetching the exact commit with git (the commit id verifies content).
+# fetch_commit <name> <repo-url> <commit> <destdir>
+# Fetches exactly that commit with git; the commit id verifies the content.
+fetch_commit() {
+  local name=$1 url=$2 commit=$3 dest=$4
+  mkdir -p "$dest"
+  git init -q "$WORK/$name.git"
+  git -C "$WORK/$name.git" fetch -q --depth 1 "$url" "$commit"
+  [[ $(git -C "$WORK/$name.git" rev-parse FETCH_HEAD) == "$commit" ]] || { echo "commit mismatch for $name" >&2; exit 1; }
+  git -C "$WORK/$name.git" archive FETCH_HEAD | tar -x -C "$dest"
+  echo "fetched $name from $url (commit $commit)"
+}
+
+# fetch_github <name> <owner/repo> <commit> <sha256> <destdir>
+# Tries the codeload tarball (sha256-verified) and falls back to fetch_commit.
 fetch_github() {
   local name=$1 repo=$2 commit=$3 sha=$4 dest=$5 tgz="$WORK/$1.tar.gz"
   mkdir -p "$dest"
-  if [[ -n $sha ]] &&
-     curl_get "https://codeload.github.com/$repo/tar.gz/$commit" "$tgz" 2>/dev/null &&
+  if curl_get "https://codeload.github.com/$repo/tar.gz/$commit" "$tgz" 2>/dev/null &&
      sha_check "$tgz" "$sha"; then
     tar -xzf "$tgz" -C "$dest" --strip-components=1
     echo "fetched $name from codeload.github.com (sha256 $sha)"
     return 0
   fi
-  echo "codeload tarball for $name unavailable or unpinned; fetching $commit with git" >&2
-  git init -q "$WORK/$name.git"
-  git -C "$WORK/$name.git" fetch -q --depth 1 "https://github.com/$repo" "$commit"
-  [[ $(git -C "$WORK/$name.git" rev-parse FETCH_HEAD) == "$commit" ]] || { echo "commit mismatch for $name" >&2; exit 1; }
-  git -C "$WORK/$name.git" archive FETCH_HEAD | tar -x -C "$dest"
+  echo "codeload tarball for $name unavailable; fetching $commit with git" >&2
+  fetch_commit "$name" "https://github.com/$repo" "$commit" "$dest"
 }
 
 fetch_talloc() {
@@ -136,7 +143,7 @@ if [[ ${PROOT_NO_PATCH:-0} == 1 ]]; then
   PATCHED=no
   VERSION="${PROOT_COMMIT:0:8}"
 else
-  fetch_github droiddeck Droid-Deck/DroidDeck "$DD_COMMIT" "$DD_SHA256" "$DD_DIR"
+  fetch_commit droiddeck "$DD_REPO" "$DD_COMMIT" "$DD_DIR"
   DDP=$DD_DIR/tools/proot
   [[ -d $DDP/patches ]] || { echo "tools/proot/patches missing in DroidDeck $DD_COMMIT" >&2; exit 1; }
   cp "$DDP/statx_mnt_id.h" "$PROOT_DIR/src/tracee/statx_mnt_id.h"
@@ -160,7 +167,7 @@ else
 fi
 if [[ ! -f $WORK/proot-src/talloc-config.h ]]; then
   # plain build: reuse the config.h from the patch set if available, else error
-  fetch_github droiddeck Droid-Deck/DroidDeck "$DD_COMMIT" "$DD_SHA256" "$DD_DIR"
+  fetch_commit droiddeck "$DD_REPO" "$DD_COMMIT" "$DD_DIR"
   cp "$DD_DIR/tools/proot/talloc-config.h" "$WORK/proot-src/talloc-config.h"
 fi
 

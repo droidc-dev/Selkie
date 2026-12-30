@@ -222,6 +222,40 @@ proot creates a bound `/etc/ld.so.preload`, `/etc/hosts` or `/etc/hostname` in t
 lacks it, as an empty file with mode 000, and cannot delete it if it is killed. Selkie removes such leftovers
 before each start.
 
+### Direct launcher (experimental)
+
+A container's page has an Experimental switch, per container and off by default: run this
+container's terminals and root commands without proot. proot traces every system call of every guest
+process with ptrace; the direct launcher (`libdroidc-launch.so`, from the droidc engine, design in
+droidc's `docs/design/direct-launcher.md`) maps the guest's loader and program into its own process
+and answers only the calls Android's seccomp filter refuses or that carry a path. It is offered only
+where the APK has the launcher and the container's engine lists the `launcher-direct` feature, and
+never in root mode.
+
+- `DroidcClient.directShellSpec()` asks droidc for `shell-spec --launcher direct`: the same binds
+  plus a patched loader and libc that droidc keeps beside the deployment (`<root>/direct/`), and the
+  guest path of the hook (`libguesthook.so`) the launcher preloads. The deployment is not changed.
+- `ProotCommandBuilder.withDirect(spec)` builds the launcher's command line, which is proot's own
+  options and binds with `--hook` and `--l2s-dir` added and no `PROOT_*` environment.
+  `interactiveShell`, `spawnServer` and `command(..., direct = true)` use it; the desktop, the
+  per-container services and everything else stay on proot.
+- Before the first use for a deployment, `SessionService.withDirect` runs `DirectLauncher.selfTest`
+  (a shell that reads a file and starts a child) under the launcher. If it fails or takes more than
+  20 seconds, or the spec is unusable, the container stays on proot and the terminal says why. The
+  result is kept per container, deployment and bind set. The fallback is per container, not per
+  program.
+- Hard links made under either launcher are proot's link2symlink chains in `filesDir/proot-l2s`, so
+  a container can go back and forth.
+- `dnf` and Flatpak work as root in a direct terminal. `EngineE2ETest` installs Flatpak with dnf,
+  verifies it with rpm, and builds, installs, runs and removes a small Flatpak app. The script is a
+  copy of droidc's `tests/guest-packages.sh`.
+- Not under the direct launcher: System V IPC, game controllers, proot's netlink answers and
+  `--kill-on-exit` (Selkie ends the process group), 32-bit programs, and programs with a seccomp
+  sandbox of their own that traps path calls.
+
+The emulator test (`EngineE2ETest`) runs commands, rpm queries and hard links made by one launcher
+and read by the other. It has not been run on a phone or tablet.
+
 ### Per-container services
 
 A container's terminals and desktop share one session bus (or the image's `systemd --user`), so a bus a terminal

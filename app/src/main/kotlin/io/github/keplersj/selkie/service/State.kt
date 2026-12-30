@@ -152,6 +152,12 @@ data class ServiceState(
     val rootProbing: Boolean = false,
     /** Last root-mode message (grant result, errors). */
     val rootMessage: String? = null,
+    /** This build has droidc's direct launcher, so containers can be set to use it. */
+    val directOffered: Boolean = false,
+    /** The selected container is set to use the direct launcher for its terminals and root commands. */
+    val directLauncher: Boolean = false,
+    /** What became of that the last time the container started: in use, or why proot ran instead. */
+    val directNote: String? = null,
     /** Guest commands waiting for the person to allow them as root, oldest first. */
     val rootRequests: List<RootRequest> = emptyList(),
     /** The desktop each container was last seen to have, by container; one that has none, or was never read, is absent. */

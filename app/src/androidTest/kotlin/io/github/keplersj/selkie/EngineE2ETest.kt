@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.keplersj.selkie.engine.*
 import io.github.keplersj.selkie.platform.PhantomProcessCheck
+import io.github.keplersj.selkie.proot.DirectLauncher
 import io.github.keplersj.selkie.proot.GuestFiles
 import io.github.keplersj.selkie.proot.Invocation
 import io.github.keplersj.selkie.proot.ProotCommandBuilder
@@ -234,6 +235,78 @@ class EngineE2ETest {
         assertEquals("env -i hostname -I: $cleanOutput", 0, cleanExit)
         assertTrue("env -i hostname -I returned no addresses: $cleanOutput", cleanOutput.isNotBlank())
 
+        // The direct launcher (experimental, off by default): the same container without proot's
+        // ptrace. Programs are mapped in place by libdroidc-launch.so, which answers the calls
+        // Android's filter refuses; droidc keeps the patched loader and libc beside the deployment.
+        assertTrue("libdroidc-launch.so is not in this build", env.hasDirectLauncher)
+        val features = client.versionInfo()?.features.orEmpty()
+        assertTrue("engine lacks ${DirectLauncher.FEATURE}: $features", DirectLauncher.FEATURE in features)
+        val dspec = (client.directShellSpec() as DroidcOutcome.Success).shellSpec()
+        log("direct launcher: ${dspec.launcher}")
+        assertTrue("direct spec not usable: ${dspec.launcher}", DirectLauncher.usable(dspec))
+        assertEquals("direct launcher warnings", emptyList<String>(), dspec.launcher!!.warnings)
+        for (guest in dspec.launcher!!.patched) {
+            val host = dspec.binds.single { it.guest == guest }.host
+            assertTrue("patched $guest is not a file: $host", File(host).isFile)
+            assertTrue("patched $guest is inside the deployment: $host", !host.contains("/deployments/"))
+        }
+        val db = b.withDirect(dspec)
+        assertTrue(db.usesDirect)
+        val (selfOk, selfNote) = DirectLauncher.check(db.directSelfTest(dspec))
+        if (!selfOk) {
+            // Which step fails, for the log of a failed run.
+            val usr = File(dspec.rootfs, "usr/bin")
+            for (name in listOf("env", "cat", "bash")) {
+                val link = runCatching { java.nio.file.Files.readSymbolicLink(File(usr, name).toPath()).toString() }.getOrNull()
+                val inter = link?.let { runCatching { java.nio.file.Files.readSymbolicLink(File(it).toPath()).toString() }.getOrNull() }
+                log("direct: image usr/bin/$name -> $link -> $inter (${inter?.let { File(it).length() }} bytes)")
+            }
+            log("direct self-test argv tail: ${db.directSelfTest(dspec).argv.takeLast(40)}")
+            for (cmd in listOf(
+                listOf("/usr/bin/env", "true"),
+                listOf("/usr/bin/cat", "/etc/hostname"),
+                listOf("/bin/sh", "-c", "echo in-sh; ls -l /usr/bin/env /usr/bin/cat; /usr/bin/cat /etc/hostname; echo cat=\$?; /usr/bin/env true; echo env=\$?"),
+                listOf("/bin/sh", "-c", "exec /usr/bin/env true"),
+            )) {
+                val test = db.command(cmd, direct = true)
+                val (code, out) = inGuest(Invocation(test.argv, test.env))
+                log("direct probe $cmd exit=$code\n$out")
+            }
+        }
+        assertTrue("direct self-test: $selfNote", selfOk)
+        fun direct(vararg cmd: String) = inGuest(db.command(cmd.toList(), direct = true))
+        val (d1, dOs) = direct("/usr/bin/cat", "/etc/os-release")
+        assertEquals("direct cat: $dOs", 0, d1)
+        assertTrue("direct os-release: $dOs", dOs.contains("CentOS Stream"))
+        val (d2, dId) = direct("/bin/sh", "-c", "id -u; readlink /proc/self/exe; cd /etc && pwd -P && test -r os-release && echo relative-ok")
+        log("direct identity exit=$d2\n$dId")
+        assertEquals("direct identity: $dId", 0, d2)
+        assertEquals(listOf(env.uid.toString(), "/usr/bin/readlink", "/etc", "relative-ok"), dId.trim().lines())
+        val (d3, dPipe) = direct("/bin/bash", "-c", "seq 1 20000 | sort -n --parallel=4 | tail -1; (echo sub); ls /usr/bin | wc -l")
+        assertEquals("direct pipeline: $dPipe", 0, d3)
+        assertEquals("direct pipeline: $dPipe", listOf("20000", "sub"), dPipe.trim().lines().take(2))
+        val (d4, dRpm) = direct("/bin/sh", "-c", "rpm -q glibc bash && rpm -qa | wc -l")
+        log("direct rpm exit=$d4\n$dRpm")
+        assertEquals("direct rpm: $dRpm", 0, d4)
+        assertTrue("direct rpm: $dRpm", dRpm.contains("glibc-") && dRpm.trim().lines().last().trim().toInt() > 100)
+        // Hard links, which Android refuses an app: made as proot's link2symlink makes them, so the two
+        // launchers read each other's. proot makes the third name and takes the first away.
+        val hl = "/var/tmp/selkie-direct-hl"
+        val (d5, dLn) = direct("/bin/sh", "-c",
+            "rm -rf $hl && mkdir -p $hl && cd $hl && echo linked > a && ln a b && stat -c '%h %F' a b")
+        assertEquals("direct hard link: $dLn", 0, d5)
+        assertEquals("direct hard link: $dLn", listOf("2 regular file", "2 regular file"), dLn.trim().lines())
+        val (d6, pLn) = inGuest(b.command(listOf("/bin/sh", "-c", "cd $hl && stat -c '%h %F' b && ln b c && rm a && cat c")))
+        assertEquals("proot on the direct launcher's hard link: $pLn", 0, d6)
+        assertEquals("proot on the direct launcher's hard link: $pLn", listOf("2 regular file", "linked"), pLn.trim().lines())
+        val (d7, dLn2) = direct("/bin/sh", "-c", "cd $hl && stat -c '%h %F' c && rm b && stat -c %h c && rm c && ls -A && cd / && rmdir $hl && echo gone")
+        assertEquals("direct on proot's hard link: $dLn2", 0, d7)
+        assertEquals("direct on proot's hard link: $dLn2", listOf("2 regular file", "1", "gone"), dLn2.trim().lines())
+        // Root commands (sudo's spawn-server) run under it too.
+        val (d8, dRoot) = inGuest(db.command(listOf("/usr/bin/id", "-u"), rootMode = true, direct = true))
+        assertEquals("direct root: $dRoot", 0, d8)
+        assertEquals("0", dRoot.trim())
+
         // sudo (droidc's spawner): the shim asks Selkie's host spawn-server, which asks Selkie (here, this
         // test) over its stdin and stdout and, once allowed, runs the command under proot -0.
         assertTrue("shell-spec lists no sudo/su/pkexec shims", spec.shims.isNotEmpty())
@@ -290,6 +363,21 @@ class EngineE2ETest {
             assertEquals("sessions got different buses", addr(bus1), addr(bus2))
             assertTrue("the keeper ended with a session", keeper.isAlive)
         } finally { stopHost(keeper) }
+
+        // Package managers under the direct launcher, as root in a terminal has them: dnf installs Flatpak
+        // from the image's repositories, rpm verifies it, and a Flatpak app is built, installed, run and
+        // removed. Its sandboxes come from a spawner that starts the same launcher; they never ask.
+        val packages = InstrumentationRegistry.getInstrumentation().context.assets
+            .open("guest-packages.sh").bufferedReader().use { it.readText() }
+        val sandboxLog = File(env.cacheDir, "e2e-direct-spawner.log")
+        val sandboxes = startHost(db.spawnServer(ask = false), sandboxLog)
+        try {
+            val (c10, pkgs) = inGuest(db.command(listOf("/bin/bash", "-c", packages), rootMode = true, direct = true), 1200)
+            log("direct packages exit=$c10\n$pkgs")
+            if (c10 != 0) log("direct packages, spawner:\n${sandboxLog.readText().takeLast(3000)}")
+            assertEquals("direct packages: $pkgs", 0, c10)
+            assertEquals("direct packages: $pkgs", "PACKAGES-OK", pkgs.trim().lines().last())
+        } finally { stopHost(sandboxes) }
 
         // 3. upgrade (no-op is fine)
         val up = client.run(listOf("upgrade"))

@@ -1,0 +1,45 @@
+A program that executes /proc/self/exe keeps its name.
+
+With --link2symlink a file that has hard links lives under a ".l2s." name,
+possibly in another directory.  /proc/self/exe already gave the name the
+program was started by, but not after the program executed itself through
+that link: the search for the visible name asked the kernel, which answers
+with the loader.  $ORIGIN then led to the wrong directory, and Electron's
+network process failed with "libffmpeg.so: cannot open shared object file"
+in a Flatpak, whose files are hard links (droidc #344).
+
+
+--- a/src/execve/enter.c
++++ b/src/execve/enter.c
+@@ -640,6 +640,8 @@
+ 	char target[PATH_MAX];
+ 	char *slash;
+ 	ssize_t length;
++	int count;
++	pid_t pid;
+ 	int i;
+ 
+ 	if (user_path[0] == '/') {
+@@ -656,6 +658,22 @@
+ 			return;
+ 		if (is_l2s_name(host))
+ 			break;
++
++		/* The kernel's answer for "/proc/<PID>/exe" is about the
++		 * loader.  A program that executes itself again through it,
++		 * as Chromium's zygote does for its processes, keeps the
++		 * name it was given the first time.  */
++		count = 0;
++		if (sscanf(host, "/proc/%d/exe%n", &pid, &count) == 1
++		    && count > 0 && host[count] == '\0') {
++			const Tracee *known_tracee = get_tracee(tracee, pid, false);
++
++			if (known_tracee != NULL && known_tracee->exe != NULL
++			    && strlen(known_tracee->exe) < PATH_MAX)
++				strcpy(exe, known_tracee->exe);
++			return;
++		}
++
+ 		length = readlink(host, target, PATH_MAX - 1);
+ 		if (length < 0)
+ 			return;

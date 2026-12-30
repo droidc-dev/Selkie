@@ -51,6 +51,7 @@ object GuestPreload {
             Triple("DROIDC_IFSHIM", ProotCommandBuilder.IFSHIM_GUEST_PATH, env.ifshimLib),
             Triple("DROIDC_USBSHIM", ProotCommandBuilder.USBSHIM_GUEST_PATH, env.usbshimLib),
             Triple("DROIDC_BUFSHIM", ProotCommandBuilder.BUFSHIM_GUEST_PATH, env.bufshimLib),
+            Triple("DROIDC_PROCSHIM", ProotCommandBuilder.PROCSHIM_GUEST_PATH, env.procshimLib),
         ).mapNotNull { (variable, default, library) ->
             val path = spec.env[variable] ?: default
             when {

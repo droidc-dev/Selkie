@@ -1,0 +1,106 @@
+prctl(2) says the dumpable flag is what the program set.
+
+PRoot does not let a program clear the flag, since it could no longer read
+the program's memory then, but it did not say so in a way programs expect:
+PR_SET_DUMPABLE failed with ENOSYS (or returned its argument), and
+PR_GET_DUMPABLE still said 1.  Chromium's zygote checks both and traps, so
+neither Chromium nor Electron could start with their sandbox (droidc #344).
+
+The call is still not made.  Its result is 0, or EINVAL for a value the
+kernel refuses, and PR_GET_DUMPABLE returns what was set.  The flag starts
+over with execve(2) and is copied by fork(2), as in the kernel.
+
+
+--- a/src/syscall/enter.c
++++ b/src/syscall/enter.c
+@@ -835,10 +835,27 @@
+ 
+ 	case PR_prctl:
+ 		/* Prevent tracees from setting dumpable flag.
+-		 * (Otherwise it could break tracee memory access)  */
+-		if (peek_reg(tracee, CURRENT, SYSARG_1) == PR_SET_DUMPABLE) {
++		 * (Otherwise it could break tracee memory access).
++		 * They are told it worked, and what they set: Chromium's
++		 * zygote checks both and stops itself otherwise.  The
++		 * result of a call that is not made is what this leaves
++		 * in SYSARG_RESULT, see translate_syscall_exit().  */
++		switch (peek_reg(tracee, CURRENT, SYSARG_1)) {
++		case PR_SET_DUMPABLE: {
++			word_t value = peek_reg(tracee, CURRENT, SYSARG_2);
++
++			if (value <= 1)
++				tracee->heap->undumpable = (value == 0);
++			set_sysnum(tracee, PR_void);
++			poke_reg(tracee, SYSARG_RESULT, value <= 1 ? 0 : (word_t) -EINVAL);
++			status = 0;
++			break;
++		}
++		case PR_GET_DUMPABLE:
+ 			set_sysnum(tracee, PR_void);
++			poke_reg(tracee, SYSARG_RESULT, tracee->heap->undumpable ? 0 : 1);
+ 			status = 0;
++			break;
+ 		}
+ 		break;
+ 
+--- a/src/syscall/seccomp.c
++++ b/src/syscall/seccomp.c
+@@ -236,6 +236,27 @@
+ 	return add_statements(program, LENGTH_TRACE_SYSCALL_IF_ARG, statements);
+ }
+ 
++/* Changing and reading the dumpable flag, see PR_prctl in syscall/enter.c.  */
++static int add_trace_prctl_dumpable(struct sock_fprog *program, word_t syscall, int flag)
++{
++	const size_t option_offset = offsetof(struct seccomp_data, args[0]);
++
++	#define LENGTH_TRACE_PRCTL_DUMPABLE 6
++	struct sock_filter statements[LENGTH_TRACE_PRCTL_DUMPABLE] = {
++		BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, syscall, 0, 5),
++		BPF_STMT(BPF_LD + BPF_W + BPF_ABS, option_offset),
++		BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, PR_GET_DUMPABLE, 1, 0),
++		BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, PR_SET_DUMPABLE, 0, 1),
++		BPF_STMT(BPF_RET + BPF_K, SECCOMP_RET_TRACE + flag),
++		BPF_STMT(BPF_RET + BPF_K, SECCOMP_RET_ALLOW)
++	};
++
++	DEBUG_FILTER("FILTER:     trace if syscall == %ld and it is about the dumpable flag\n",
++		syscall);
++
++	return add_statements(program, LENGTH_TRACE_PRCTL_DUMPABLE, statements);
++}
++
+ static int add_trace_prlimit_stack(struct sock_fprog *program, word_t syscall, int flag)
+ {
+ 	const size_t resource_offset = offsetof(struct seccomp_data, args[1]);
+@@ -315,6 +336,7 @@
+ {
+ 	switch (sysnum) {
+ 	case PR_prctl:
++		return LENGTH_TRACE_PRCTL_DUMPABLE;
+ 	case PR_setrlimit:
+ 		return LENGTH_TRACE_SYSCALL_IF_ARG;
+ 	case PR_prlimit64:
+@@ -337,7 +359,7 @@
+ 
+ 	switch (sysnum) {
+ 	case PR_prctl:
+-		return add_trace_syscall_if_arg(program, syscall, 0, PR_SET_DUMPABLE, flag);
++		return add_trace_prctl_dumpable(program, syscall, flag);
+ 	case PR_setrlimit:
+ 		return add_trace_syscall_if_arg(program, syscall, 0, RLIMIT_STACK, flag);
+ 	case PR_prlimit64:
+--- a/src/tracee/tracee.h
++++ b/src/tracee/tracee.h
+@@ -69,6 +69,11 @@
+ 	word_t base;
+ 	size_t size;
+ 	bool disabled;
++
++	/* The tracee asked not to be dumpable.  Kept here because the
++	 * kernel keeps it with the address space too: threads share it,
++	 * a child gets a copy, and execve(2) starts over.  */
++	bool undumpable;
+ } Heap;
+ 
+ /* Information related to a tracee process. */

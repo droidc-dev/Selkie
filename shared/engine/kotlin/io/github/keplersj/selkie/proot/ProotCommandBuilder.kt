@@ -47,13 +47,39 @@ class ProotCommandBuilder(
     gpu: Boolean = true,
     /** Root mode: every command goes through `su` and `droidc enter` instead of proot. */
     private val root: RootLauncher? = null,
+    /**
+     * The spec for droidc's direct launcher (`shell-spec --launcher direct`), once the container passed
+     * [DirectLauncher.selfTest]: terminals and root commands then run under it, the rest under proot.
+     */
+    direct: ShellSpec? = null,
 ) {
+    private val gpuAllowed = gpu
     private val gpu = gpu && env.hasVenus
+    private val direct: ShellSpec? = direct?.takeIf { root == null && DirectLauncher.usable(it) }
 
-    fun prootArgs(rootMode: Boolean = false): List<String> = buildList {
-        add(env.prootBin.path)
+    /** This builder with [direct] as its direct launcher's spec (null: none, everything under proot). */
+    fun withDirect(direct: ShellSpec?): ProotCommandBuilder =
+        ProotCommandBuilder(env, spec, fakeProc, resolvConf, overlays, guestEnv, storage, hostUsbDir, gpuAllowed, root, direct)
+
+    /** Whether this container's terminals and root commands run under the direct launcher. */
+    val usesDirect: Boolean get() = direct != null
+
+    fun prootArgs(rootMode: Boolean = false): List<String> = launcherArgs(rootMode, null)
+
+    /**
+     * The direct launcher's command line, which is proot's: the same options and the same binds, with
+     * the binds of [spec] (droidc's patched loader and libc among them) and the hook it preloads.
+     * `--kill-on-exit` and `--sysvipc` mean nothing to it and are accepted.
+     */
+    fun directArgs(spec: ShellSpec, rootMode: Boolean = false): List<String> = launcherArgs(rootMode, spec)
+
+    private fun launcherArgs(rootMode: Boolean, direct: ShellSpec?): List<String> = buildList {
+        val spec = direct ?: spec
+        add(if (direct != null) env.launchBin.path else env.prootBin.path)
         add("--kill-on-exit")
         add("--link2symlink")
+        // Where the files behind new hard links go: for proot, PROOT_L2S_DIR in its environment.
+        if (direct != null) { add("--l2s-dir"); add(env.prootL2s.path) }
         // Android's kernel has no System V IPC (semget, shmget, msgget give ENOSYS); proot plays it for the
         // processes of one proot. Steam's client stops on an assertion without it.
         add("--sysvipc")
@@ -71,6 +97,7 @@ class ProotCommandBuilder(
         bind(env.usbshimLib.path, USBSHIM_GUEST_PATH)
         if (env.xrshimLib.isFile) bind(env.xrshimLib.path, XRSHIM_GUEST_PATH)
         if (env.bufshimLib.isFile) bind(env.bufshimLib.path, BUFSHIM_GUEST_PATH)
+        if (env.procshimLib.isFile) bind(env.procshimLib.path, PROCSHIM_GUEST_PATH)
         bind(env.guestCgroup.path, "/sys/fs/cgroup")
         bind(env.guestTmp.path, "/tmp")
         bind(env.guestRun.path, "/run")
@@ -99,6 +126,10 @@ class ProotCommandBuilder(
         for (b in storage) bind(b.host, b.guest)
         // sudo/su/pkexec: the guest droidc again, which asks the container's spawn-server for root.
         for (shim in spec.shims) bind(env.droidcGuestBin.path, shim)
+        direct?.launcher?.hook?.let { hook ->
+            bind(env.guesthookLib.path, hook)
+            add("--hook"); add(hook)
+        }
     }
 
     /** Environment for the proot process; proot passes it through to the guest command. */
@@ -141,13 +172,27 @@ class ProotCommandBuilder(
         extra: Map<String, String> = emptyMap(),
         keeper: Boolean = false,
         pidFile: File? = null,
+        /** Under the direct launcher, where this container uses it ([usesDirect]); proot otherwise. */
+        direct: Boolean = false,
     ): Invocation {
         root?.let { return rootCommand(it, guestCmd, extra, keeper, pidFile) }
         val ld = (guestEnv + spec.env).filterKeys { it.startsWith("LD_") }
         val cmd = if (ld.isEmpty()) guestCmd else
             listOf("/usr/bin/env") + ld.map { (key, value) -> "$key=$value" } + guestCmd
-        return Invocation(guestCommand(prootArgs(rootMode) + cmd), environment() + extra)
+        val under = this.direct?.takeIf { direct }
+            ?: return Invocation(guestCommand(prootArgs(rootMode) + cmd), environment() + extra)
+        return Invocation(guestCommand(directArgs(under, rootMode) + cmd), directEnvironment() + extra)
     }
+
+    /** [environment] without what only proot reads. The guest's programs get the rest, as under proot. */
+    private fun directEnvironment(): Map<String, String> = environment().filterKeys { !it.startsWith("PROOT_") }
+
+    /**
+     * [DirectLauncher.selfTest] under the launcher with [spec], which is this container's
+     * `shell-spec --launcher direct`. Run it before giving that spec to a builder as `direct`.
+     */
+    fun directSelfTest(spec: ShellSpec): Invocation =
+        Invocation(guestCommand(directArgs(spec) + DirectLauncher.selfTest), directEnvironment())
 
     /**
      * `su -c` running `droidc enter` (droidc design doc, "`enter`"). The keeper's `enter` makes the
@@ -199,7 +244,8 @@ class ProotCommandBuilder(
      * `systemd --user`) from [userServices].
      */
     fun interactiveShell(pidFile: File? = null): Invocation =
-        command(listOf("/usr/bin/droidc", "supervise", "--", "/bin/bash", "-l"), extra = joinUserServices, pidFile = pidFile)
+        command(listOf("/usr/bin/droidc", "supervise", "--", "/bin/bash", "-l"), extra = joinUserServices, pidFile = pidFile,
+            direct = true)
 
     /**
      * The container's shared session bus or `systemd --user` (`droidc user-services`), which Selkie runs in
@@ -288,16 +334,16 @@ class ProotCommandBuilder(
      */
     fun spawnServer(ask: Boolean = true): Invocation = Invocation(
         guestCommand(env.droidcCommand + listOf("spawn-server", "--socket", env.spawnerSocket, "--uid", env.uid.toString(),
-            "--") + prootArgs(rootMode = true)),
-        linkedMapOf(
-            "HOME" to env.filesDir.path, "TMPDIR" to env.cacheDir.path, "PATH" to "/system/bin",
-            // The launcher it starts is proot, which needs these as every other proot does.
-            "PROOT_TMP_DIR" to env.prootTmp.path,
-            "PROOT_L2S_DIR" to env.prootL2s.path, "PROOT_HOSTNAME" to env.hostname,
-            "PROOT_EVDEV" to env.gamepadDir.path,
-            "PROOT_FAIL_LOG" to env.prootFailLog.path,
-        ).apply {
-            putAll(env.prootLoaderEnv)
+            "--") + (direct?.let { directArgs(it, rootMode = true) } ?: prootArgs(rootMode = true))),
+        linkedMapOf("HOME" to env.filesDir.path, "TMPDIR" to env.cacheDir.path, "PATH" to "/system/bin").apply {
+            if (direct == null) {
+                // The launcher it starts is proot, which needs these as every other proot does.
+                put("PROOT_TMP_DIR", env.prootTmp.path)
+                put("PROOT_L2S_DIR", env.prootL2s.path); put("PROOT_HOSTNAME", env.hostname)
+                put("PROOT_EVDEV", env.gamepadDir.path)
+                put("PROOT_FAIL_LOG", env.prootFailLog.path)
+                putAll(env.prootLoaderEnv)
+            }
             putAll(env.droidcLaunchEnv)
             if (ask) put(SPAWNER_ASK_ENV, "1")
         },
@@ -405,6 +451,8 @@ class ProotCommandBuilder(
         const val XRSHIM_GUEST_PATH = "/usr/lib/droidc/xrshim.so"
         /** Where `droidc supervise` looks for the udmabuf shim (DROIDC_BUFSHIM's default). */
         const val BUFSHIM_GUEST_PATH = "/usr/lib/droidc/bufshim.so"
+        /** Where `droidc supervise` looks for the Flatpak identity shim (DROIDC_PROCSHIM's default). */
+        const val PROCSHIM_GUEST_PATH = "/usr/lib/droidc/procshim.so"
         /** Makes `droidc spawn-server` ask the host before each root command (droidc's `spawn::ASK_ENV`). */
         const val SPAWNER_ASK_ENV = "DROIDC_SPAWNER_ASK"
     }
