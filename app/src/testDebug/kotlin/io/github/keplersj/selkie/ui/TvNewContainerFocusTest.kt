@@ -42,10 +42,8 @@ class TvNewContainerFocusTest {
 
     private val created = mutableListOf<Triple<String, String, Boolean>>()
 
-    // Every image published, as the online list will have them, which takes a second row.
-    private val published = ImageCatalog.tuned.map { v ->
-        if (v.name in setOf("Leopard", "Baikal")) v else v.copy(ref = PinnipedOs.droidcRef(v.name.lowercase()), signed = true)
-    }
+    // One the online list has dropped can't be installed, and focus passes over it.
+    private val withoutLeopard = ImageCatalog.tuned.map { if (it.name == "Leopard") it.copy(ref = null) else it }
 
     private fun show(existing: List<String> = emptyList(), variants: List<TunedVariant> = ImageCatalog.tuned) = compose.setContent {
         CompositionLocalProvider(LocalInputModeManager provides remote) {
@@ -72,10 +70,10 @@ class TvNewContainerFocusTest {
     }
 
     @Test fun focusStartsOnTheFirstInstallableImageAndFollowsTheDpad() {
-        show(variants = published)
+        show(variants = withoutLeopard)
         card("Elephant").assertIsFocused()
         press(Key.DirectionRight)
-        // Leopard, between them, can't be installed yet.
+        // Leopard is between them.
         card("Monk").assertIsFocused()
         press(Key.DirectionLeft)
         card("Elephant").assertIsFocused()

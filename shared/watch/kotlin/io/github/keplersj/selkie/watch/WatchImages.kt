@@ -12,21 +12,20 @@ data class WatchImage(val name: String, val note: String, val ref: String?, val 
  * has the same images under the same addresses; a test there holds the two together.
  */
 object WatchImages {
-    private val baikal = WatchImage("Baikal", "Fits · coming later", null)
-
     /** Pinniped OS, the watch's own variant first. */
     val tuned: List<WatchImage> = listOf(
-        baikal,
+        WatchImage("Baikal", "Fits · AsteroidOS's shell", "ghcr.io/pinniped-os/baikal:debian-droidc"),
         WatchImage("Monk", "Terminal only", "ghcr.io/pinniped-os/monk:fedora-droidc"),
     )
 
     /**
      * Pinniped OS for a watch whose programs are 32-bit ARM, as most Wear OS watches' are: Fedora has no
      * 32-bit ARM, so Monk is its Debian build, the one image published for `linux/arm/v7`. The phone's
-     * picker doesn't list it (a phone's engine is 64-bit). Nothing else in this file runs there.
+     * picker doesn't list it (a phone's engine is 64-bit). Baikal has no 32-bit build published yet
+     * (Pinniped-OS/factory#409). Nothing else in this file runs there.
      */
     val tuned32: List<WatchImage> = listOf(
-        baikal,
+        WatchImage("Baikal", "Fits · coming later", null),
         WatchImage("Monk", "Debian, terminal only", "ghcr.io/pinniped-os/monk:forky"),
     )
 
