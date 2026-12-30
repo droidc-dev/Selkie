@@ -1,0 +1,45 @@
+stat(2) of a game controller works on arm64.
+
+The input devices of extension/evdev have to look like character devices to
+stat(2) and lstat(2).  On arm64 libc makes those as fstatat, number 79, which
+PRoot knows as fstatat64 there and not as newfstatat, so programs saw a plain
+file.  Found when the host tests first ran on arm64.
+
+
+diff --git a/src/extension/evdev/evdev.c b/src/extension/evdev/evdev.c
+--- a/src/extension/evdev/evdev.c
++++ b/src/extension/evdev/evdev.c
+@@ -784,6 +784,7 @@ static int enter_end(Extension *extension, Tracee *tracee, int status)
+ 		config->stat_number = sysarg_event_number(tracee, SYSARG_1, path);
+ 		return 0;
+ 	case PR_newfstatat:
++	case PR_fstatat64: /* its name on arm64 */
+ 		config->stat_number = sysarg_event_number(tracee, SYSARG_2, path);
+ 		return 0;
+ 	default:
+@@ -797,7 +798,8 @@ static void fake_stat(Tracee *tracee, Sysnum sysnum, unsigned int number)
+ 	struct stat stat_;
+ 	word_t address;
+ 
+-	address = peek_reg(tracee, ORIGINAL, sysnum == PR_newfstatat ? SYSARG_3 : SYSARG_2);
++	address = peek_reg(tracee, ORIGINAL, sysnum == PR_newfstatat || sysnum == PR_fstatat64
++			? SYSARG_3 : SYSARG_2);
+ 	if (read_data(tracee, &stat_, address, sizeof(stat_)) < 0)
+ 		return;
+ 	stat_.st_mode = S_IFCHR | 0660;
+@@ -890,6 +892,7 @@ static int exit_end(Extension *extension, Tracee *tracee)
+ 		break;
+ 
+ 	case PR_newfstatat:
++	case PR_fstatat64:
+ 		if (number < 0 && (peek_reg(tracee, ORIGINAL, SYSARG_4) & AT_EMPTY_PATH) != 0) {
+ 			device = fd_device(tracee, (int) peek_reg(tracee, ORIGINAL, SYSARG_1));
+ 			number = device != NULL ? (int) device->number : -1;
+@@ -907,6 +910,7 @@ static int exit_end(Extension *extension, Tracee *tracee)
+ 
+ static FilteredSysnum filtered_sysnums[] = {
+ 	{ PR_fstat,		FILTER_SYSEXIT },
++	{ PR_fstatat64,		FILTER_SYSEXIT },
+ 	{ PR_ioctl,		FILTER_SYSEXIT },
+ 	{ PR_lstat,		FILTER_SYSEXIT },
+ 	{ PR_newfstatat,	FILTER_SYSEXIT },

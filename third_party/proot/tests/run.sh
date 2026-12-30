@@ -50,6 +50,10 @@
 # 15. chromium: the dumpable flag, a hard-linked program that executes itself
 #     through /proc/self/exe, and stat through /proc/self/fd, natively and in
 #     each proot mode, also as Selkie runs proot (droidc #344).
+# 16. guest-sigsys: a program with a seccomp filter and SIGSYS handler of its
+#     own, as Firefox's tabs have, keeps the handler when Android's policy
+#     traps the calls libc makes at a thread's start, natively (the kernel is
+#     the reference) and in each proot mode (Selkie #355).
 set -euo pipefail
 OUT=$(cd "${1:?usage: $0 <outdir> [rootfs]}" && pwd)
 ROOTFS=${2:-}
@@ -134,6 +138,17 @@ echo "== chromium (native)"
 mkdir "$WORK/chromium-native"
 "$WORK/chromium" "$WORK/chromium-native" || rc=1
 
+echo "== guest-sigsys (native)"
+"$CC" -static -O2 -Wall -Wextra -Werror -o "$WORK/guest-sigsys" "$HERE/guest-sigsys.c"
+"$WORK/guest-sigsys" || rc=1
+# proot's exit status doesn't always tell that a signal ended the program, so its last line must.
+guest_sigsys() {
+  local name=$1; shift
+  echo "== guest-sigsys ($name)"
+  "$@" /guest-sigsys --proot | tee "$WORK/guest-sigsys.out" || rc=1
+  grep -q '^guest-sigsys: all passed$' "$WORK/guest-sigsys.out" || { echo "FAIL: it did not finish"; rc=1; }
+}
+
 # Interface order within a dump, and IPv6 addresses within a link, may differ: compare sorted.
 echo "== netlink (native)"
 "$CC" -static -O2 -Wall -Wextra -Werror -o "$WORK/netlink" "$HERE/netlink.c"
@@ -184,6 +199,9 @@ for mode in plain l2s l2s-dir android; do
   echo "== chromium (proot, $mode)"
   PROOT_L2S_DIR=$([[ $mode == l2s-dir ]] && echo "$WORK/l2s") \
     "${run[@]}" "${args[@]}" /chromium /tmp/chromium || rc=1
+  cp "$WORK/guest-sigsys" "$R/"
+  PROOT_L2S_DIR=$([[ $mode == l2s-dir ]] && echo "$WORK/l2s") \
+    guest_sigsys "proot, $mode" "${run[@]}" "${args[@]}"
   cp "$WORK/new-mount-api" "$R/"
   echo "== new-mount-api (proot, $mode)"
   PROOT_L2S_DIR=$([[ $mode == l2s-dir ]] && echo "$WORK/l2s") \
@@ -234,6 +252,10 @@ mkdir "$R/tmp/chromium-id" "$R/tmp/chromium-ptrace"
 "$PROOT" -i 1000:1000 --sysvipc --link2symlink -w / -r "$R" -b /proc /chromium /tmp/chromium-id || rc=1
 echo "== chromium (proot --link2symlink, PROOT_NO_SECCOMP=1)"
 PROOT_NO_SECCOMP=1 "$PROOT" --link2symlink -w / -r "$R" -b /proc /chromium /tmp/chromium-ptrace || rc=1
+
+guest_sigsys "proot -i 1000:1000 --sysvipc --link2symlink, as Selkie runs it" \
+  "$PROOT" -i 1000:1000 --sysvipc --link2symlink -w / -r "$R" -b /proc
+guest_sigsys "proot, PROOT_NO_SECCOMP=1" env PROOT_NO_SECCOMP=1 "$PROOT" -w / -r "$R" -b /proc
 
 echo "== link2symlink stat (statx ENOSYS fallback)"
 mkdir "$R/tmp/stat-fallback"

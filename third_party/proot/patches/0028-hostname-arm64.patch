@@ -1,0 +1,21 @@
+uname(2) reports the container's hostname on arm64.
+
+PROOT_HOSTNAME is applied when the call returns, but the seccomp filter
+stopped at uname(2) on x86_64 only, for the machine name of 32-bit programs.
+On arm64 programs got the device's name.  Found when the host tests first ran
+on arm64.
+
+
+diff --git a/src/syscall/seccomp.c b/src/syscall/seccomp.c
+--- a/src/syscall/seccomp.c
++++ b/src/syscall/seccomp.c
+@@ -713,9 +713,7 @@ static FilteredSysnum proot_sysnums[] = {
+ 	{ PR_truncate64,	0 },
+ 	{ PR_umount,		0 },
+ 	{ PR_umount2,		0 },
+-#if defined(ARCH_X86_64)
+ 	{ PR_uname,		FILTER_SYSEXIT },
+-#endif
+ 	{ PR_unlink,		0 },
+ 	{ PR_unlinkat,		0 },
+ 	{ PR_uselib,		0 },
