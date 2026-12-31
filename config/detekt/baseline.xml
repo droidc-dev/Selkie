@@ -367,7 +367,6 @@
     <ID>MaxLineLength:Icons.kt$SelkieIcons$line</ID>
     <ID>MaxLineLength:ImageCatalog.kt$ImageCatalog$KnownImage("bluefin", "Bluefin LTS", Images.BLUEFIN, listOf("GNOME desktop", "Signed", "Not tuned"), signed = true)</ID>
     <ID>MaxLineLength:ImageCatalog.kt$ImageCatalog$KnownImage("centos", "CentOS Stream 10", Images.CENTOS, listOf("Terminal only", "Unsigned", "Not tuned"), signed = false)</ID>
-    <ID>MaxLineLength:ImageCatalog.kt$ImageCatalog$TunedVariant("Ringed", "Phosh or Plasma Mobile", "Phone", setOf(DeviceClass.Phone, DeviceClass.Foldable), ref = null)</ID>
     <ID>MaxLineLength:ImageCatalog.kt$ImageCatalog$fun</ID>
     <ID>MaxLineLength:ImageCatalog.kt$ImageCatalog$is ImageSelection.Known -&gt; known.firstOrNull { it.id == selection.id }?.let { Resolved(it.title, it.ref, it.signed) }</ID>
     <ID>MaxLineLength:ImageCatalog.kt$ImageCatalog$setOf(DeviceClass.Foldable, DeviceClass.Tablet, DeviceClass.Desktop, DeviceClass.Xr, DeviceClass.Car)</ID>
