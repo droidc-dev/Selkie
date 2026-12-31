@@ -25,6 +25,10 @@
 #ifndef __NR_openat2
 #define __NR_openat2 437
 #endif
+/* arm64 has no creat(2). */
+#ifndef __NR_creat
+#define __NR_creat __NR_openat2
+#endif
 
 int main(int argc, char **argv)
 {

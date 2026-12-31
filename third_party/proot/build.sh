@@ -5,7 +5,7 @@
 #
 # Outputs <outdir>/libproot.so and <outdir>/libproot-loader.so (stripped) plus
 # <outdir>/proot-src-<version>.tar.gz, the corresponding source (GPL-2).
-# "host" builds a glibc binary with gcc for the machine running the script
+# "host" builds a glibc binary with gcc (clang on arm64) for the machine running the script
 # (used for experiments only; outputs proot and proot-loader instead).
 #
 # Everything is downloaded at build time: termux/proot at a pinned commit,
@@ -53,9 +53,12 @@ case $ABI in
     OUT_PROOT=libproot.so; OUT_LOADER=libproot-loader.so; OUT_LOADER32=libproot-loader32.so
     ;;
   host)
-    # the loader link uses --rosegment, which GNU ld lacks: wrap gcc to use lld
+    # The loader link uses --rosegment, which GNU ld lacks: wrap the compiler to use lld.
+    # On arm64 that is clang, as in the NDK: proot starts the loader with a stack pointer that is only
+    # word-aligned, and gcc's code for it uses the stack, which arm64 answers with SIGBUS.
     mkdir -p "$WORK/bin"
-    printf '#!/bin/sh\nexec gcc -fuse-ld=lld "$@"\n' > "$WORK/bin/gcc-lld"; chmod +x "$WORK/bin/gcc-lld"
+    HOSTCC=gcc; [[ $(uname -m) != aarch64 ]] || HOSTCC=clang
+    printf '#!/bin/sh\nexec %s -fuse-ld=lld "$@"\n' "$HOSTCC" > "$WORK/bin/gcc-lld"; chmod +x "$WORK/bin/gcc-lld"
     CC="$WORK/bin/gcc-lld"; AR=ar
     STRIP=strip; OBJCOPY=objcopy; OBJDUMP=objdump; READELF=readelf
     EXTRA_CPP="-Wno-error=implicit-function-declaration"
@@ -171,6 +174,11 @@ if [[ ! -f $WORK/proot-src/talloc-config.h ]]; then
   cp "$DD_DIR/tools/proot/talloc-config.h" "$WORK/proot-src/talloc-config.h"
 fi
 
+# An arm64 host has no 32-bit headers for the loader for 32-bit programs; the NDK does.
+if [[ $ABI == host && $(uname -m) == aarch64 ]]; then
+  sed -i '/#define HAS_LOADER_32BIT/d' "$PROOT_DIR/src/arch.h"
+fi
+
 # --- talloc (static) -------------------------------------------------------
 mkdir -p "$TALLOC_DIR/config"
 cp "$WORK/proot-src/talloc-config.h" "$TALLOC_DIR/config/config.h"
@@ -211,7 +219,7 @@ NEEDED=$("$READELF" -d "$OUTDIR/$OUT_PROOT" | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/
 echo "$OUT_PROOT NEEDED: $NEEDED"
 for lib in $NEEDED; do
   case $ABI:$lib in
-    host:libc.so.6|host:libm.so.6|host:libdl.so.2) ;;
+    host:libc.so.6|host:libm.so.6|host:libdl.so.2|host:ld-linux-aarch64.so.1) ;;
     host:*) echo "ERROR: unexpected dependency $lib" >&2; exit 1 ;;
     *:libc.so|*:libdl.so|*:libm.so) ;;
     *) echo "ERROR: unexpected dependency $lib" >&2; exit 1 ;;
