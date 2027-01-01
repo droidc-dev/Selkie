@@ -379,6 +379,10 @@ internal fun loadAppIcon(path: String, format: String?, px: Int): Bitmap? {
             "png" -> BitmapFactory.decodeFile(path)?.let { Bitmap.createScaledBitmap(it, px, px, true) }
             "svg" -> File(path).inputStream().use { input ->
                 val svg = com.caverock.androidsvg.SVG.getFromInputStream(input)
+                // Without a viewBox nothing scales, and a 48 px icon is drawn in the corner. Breeze has many of those.
+                if (svg.documentViewBox == null && svg.documentWidth > 0 && svg.documentHeight > 0) {
+                    svg.setDocumentViewBox(0f, 0f, svg.documentWidth, svg.documentHeight)
+                }
                 svg.setDocumentWidth(px.toFloat())
                 svg.setDocumentHeight(px.toFloat())
                 Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888).also { svg.renderToCanvas(Canvas(it)) }
