@@ -23,7 +23,7 @@ with proot. The patched proot is distributed as its own GPL-2 work.
 | `libproot-loader32.so` | `proot-loader32` | the same for 32-bit x86 programs, x86_64 only; pass its path via `PROOT_LOADER_32` |
 
 `build.sh <outdir> <arm64-v8a|armeabi-v7a|x86_64|host>` (NDK r27c, API 26 for Android ABIs;
-`host` is a gcc/glibc build used for experiments, see `docs/systemd-user-spike.md`).
+`host` is a glibc build, by gcc or, on arm64, clang, used for experiments, see `docs/systemd-user-spike.md`).
 `armeabi-v7a` is for the watch app, on watches whose programs are 32-bit ARM; it runs 32-bit ARM
 images only. It is built in CI and has not run anywhere: the tests below run on the host build.
 DroidDeck's `PROOT_FASTPATH`, which Selkie doesn't set, maps its stub above 4 GiB and can't work there.
@@ -87,11 +87,14 @@ The build's version string ends in `-selkie<N>`, the number of them applied.
 | `0023-prctl-dumpable.patch` | `PR_SET_DUMPABLE` and `PR_GET_DUMPABLE` answer as the kernel does. PRoot must not let a program clear the flag, because it could not read its memory any more, but it failed the call and still reported 1. Chromium's zygote checks both and stopped (droidc #344). |
 | `0024-proc-self-exe-exec.patch` | A hard-linked program that executes itself through `/proc/self/exe` keeps its name. With `--link2symlink` it got the hidden `.l2s.` one, so `$ORIGIN` pointed elsewhere and Electron's network process did not find `libffmpeg.so` in a Flatpak. |
 | `0025-link2symlink-stat-proc-fd.patch` | `stat(2)` of `/proc/self/fd/N` works for a file with hard links. It failed with `EPERM`, and Chromium's renderers and GPU process stat every descriptor that way before they seal themselves. |
+| `0026-keep-guest-sigsys-handler.patch` | A program with a seccomp filter of its own keeps its `SIGSYS` handler. The kernel resets the handler when it traps a call made with `SIGSYS` blocked. Android's app policy traps two calls that libc makes at the start of every thread with every signal blocked (`set_robust_list`, `rseq`), so a Firefox content process died of the next trap of its own sandbox and every tab showed the crash reporter (Selkie #355). proot now takes `SIGSYS` out of every set of signals a program blocks. For that each `rt_sigprocmask(2)` that may block signals stops in proot, which makes starting a thread slower (0.4 ms instead of 0.16 on an x86_64 virtual machine). |
+| `0027-evdev-arm64-stat.patch` | `stat(2)` and `lstat(2)` say a controller of 0010 is a character device on arm64 too, where proot knows the call libc makes as `fstatat64`. Programs saw a plain file. |
+| `0028-hostname-arm64.patch` | The hostname of 0007 reaches programs on arm64 too. proot's seccomp filter stopped at `uname(2)` on x86_64 only, so arm64 programs got the device's name. |
 
 ## Tests
 
 `tests/run.sh <outdir> [<rootfs>]` tests a `host` build on the machine's own
-kernel: a unit test of the `openat2` argument checks, `proc-root.c` checks root-link
+kernel (CI runs it on x86_64 and on arm64): a unit test of the `openat2` argument checks, `proc-root.c` checks root-link
 opens and readlink for self and child processes (including no-follow and missing
 PID cases), then `openat2-resolve.c`
 natively (the kernel is the reference) and under proot with and without
@@ -113,6 +116,7 @@ For 0008, `new-mount-api.c` calls the four syscalls by number and expects `ENOSY
 For 0009, `statx-fd.c` compares `statx` on file descriptors, directory descriptors and paths with `fstat`/`stat`, natively, under proot, and under proot with `android-seccomp --statx-trap` (the filter answers `statx` with `SIGSYS`). The register aliasing is ARM-only, so the test cannot fail on an x86_64 host with or without the patch; it covers proot's SIGSYS path for `statx` and fails on an ARM host without the patch.
 For 0010, `evdev.c` is both ends: as `host` it writes a controller's description, listens on its socket and plays Selkie, and as `client` under proot it uses `/dev/input/event0` as a program uses a real device (the stat family, every ioctl answered, events read with `poll`, a rumble uploaded, played, changed and erased, a child that inherits the descriptor, and devices whose socket has no listener or whose file is not a description). It runs in each proot mode, with and without seccomp, and must fail without `PROOT_EVDEV`. Stock `evtest` and SDL 2's joystick and game-controller APIs were also run against it by hand on x86_64.
 For 0023 to 0025, `chromium.c` makes the calls of Chromium's zygote and sandboxed processes, natively and in each proot mode; each part fails without its patch. Chrome 143 and Electron 39, packed as Flatpaks with zypak, were also run by hand on x86_64 under a host build and droidc's `bwrap`.
+For 0026, `guest-sigsys.c` is such a program: it runs itself under a filter that traps `set_robust_list` and `rseq` as Android does, installs one of its own, and starts threads and children while others are trapped, natively and in each proot mode. Without the patch it dies of `SIGSYS` after its first thread. Firefox itself was also run by hand, headless, under a host build with that filter (x86_64 and arm64).
 For 0022, `uevent.c` opens the socket as libudev's monitor does, on a host that refuses it (`android-seccomp --no-uevent`, with proot's own seccomp filter off so that proot sees the call first). It fails without the patch.
 For 0021, `unix-dgram.c` sends datagrams to a socket's path with `sendto` and `sendmsg` (absolute, relative, through a link, abstract, missing, with a descriptor along) natively and in each proot mode, and to a socket made outside the guest whose host path is longer than `sun_path`. It fails without the patch. The published `hooded:45-droidc` was also run by hand under a host build: without the patch `gnome-session-monitor.service` times out and Phosh never starts, with it Phosh stays up.
 For 0007, `hostname.c` checks raw `uname` and libc `gethostname` in a static binary

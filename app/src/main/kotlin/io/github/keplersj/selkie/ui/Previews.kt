@@ -102,7 +102,7 @@ object Fixtures {
         configured = true, source = "label")
     val noSession = GraphicalSession(configured = false)
     /**
-     * What an image with several pocket sessions offers (Hooded has Phosh, Ringed will have Plasma Mobile):
+     * What an image with several pocket sessions offers (Hooded has Phosh, Harp has Plasma Mobile):
      * phone shells, and desktops for other devices.
      */
     val pocketSessions = listOf(

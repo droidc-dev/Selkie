@@ -1,0 +1,159 @@
+A program that answers its own seccomp traps keeps its SIGSYS handler.
+
+When a seccomp filter traps a call made while SIGSYS is blocked, the kernel
+can't leave the signal pending: it sets the process's action for SIGSYS back
+to the default one, then sends the signal.  PRoot answers the calls Android's
+app policy traps and drops that signal, but the handler was gone.  libc makes
+two such calls, set_robust_list(2) and rseq(2), at the start of every thread,
+with every signal blocked.  So as soon as a Firefox content process had started
+a thread, the next trap of its own sandbox ended it with SIGSYS, and each tab
+showed the crash reporter (Selkie #355).
+
+PRoot now takes SIGSYS out of every set of signals a program blocks; a new
+thread or child starts with its parent's mask, so SIGSYS is unblocked there
+too.  It does so whether or not the program has a handler yet: a thread that
+blocked its signals earlier may start others later.  Every rt_sigprocmask(2)
+that may block signals stops in PRoot for that.
+
+
+diff --git a/src/syscall/enter.c b/src/syscall/enter.c
+--- a/src/syscall/enter.c
++++ b/src/syscall/enter.c
+@@ -28,7 +28,9 @@
+ #include <fcntl.h>       /* AT_FDCWD, */
+ #include <limits.h>      /* PATH_MAX, */
+ #include <string.h>      /* strcpy */
++#include <signal.h>      /* SIGSYS, SIG_* */
+ #include <sys/prctl.h>   /* PR_SET_DUMPABLE */
++#include <sys/ptrace.h>  /* PTRACE_SYSCALL */
+ #include <termios.h>     /* TCSETS, TCSANOW */
+ 
+ #include "cli/note.h"
+@@ -222,6 +224,47 @@ int prepare_openat2(Tracee *tracee, char path[PATH_MAX], struct openat2_how *how
+ 	return 0;
+ }
+ 
++/**
++ * Keep SIGSYS unblocked.
++ *
++ * When a seccomp filter traps a call made while SIGSYS is blocked, the
++ * kernel can't leave the signal pending: it sets the action of the
++ * process for SIGSYS back to the default one, then sends the signal.
++ * PRoot sees it first and answers the call, but the process has lost its
++ * handler.  Under Android's app policy that happens whenever a thread
++ * starts: libc blocks every signal around that, and the first calls of
++ * the new thread, set_robust_list(2) and rseq(2), are ones the policy
++ * traps.  A sandboxed process that needs its handler for the traps of its
++ * own filter, such as a Firefox content process, then died of the next
++ * one.
++ *
++ * This can't wait until the process has a handler: a thread that blocked
++ * its signals before that may start others afterwards.
++ */
++static int translate_sigprocmask_enter(Tracee *tracee)
++{
++	const uint64_t sigsys = 1ULL << (SIGSYS - 1);
++	word_t address = peek_reg(tracee, CURRENT, SYSARG_2);
++	uint64_t set;
++	int status;
++
++	if (   address == 0
++	    || peek_reg(tracee, CURRENT, SYSARG_1) == SIG_UNBLOCK
++	    || peek_reg(tracee, CURRENT, SYSARG_4) != sizeof(set)
++	    || read_data(tracee, &set, address, sizeof(set)) < 0
++	    || (set & sigsys) == 0)
++		return 0;
++
++	set &= ~sigsys;
++	status = set_sysarg_data(tracee, &set, sizeof(set), SYSARG_2);
++	if (status < 0)
++		return status;
++
++	/* The exit stage puts the argument's register back.  */
++	tracee->restart_how = PTRACE_SYSCALL;
++	return 0;
++}
++
+ /**
+  * Translate the input arguments of the current @tracee's syscall in the
+  * @tracee->pid process area. This function sets @tracee->status to
+@@ -833,6 +876,10 @@ int translate_syscall_enter(Tracee *tracee)
+ 		);
+ 		break;
+ 
++	case PR_rt_sigprocmask:
++		status = translate_sigprocmask_enter(tracee);
++		break;
++
+ 	case PR_prctl:
+ 		/* Prevent tracees from setting dumpable flag.
+ 		 * (Otherwise it could break tracee memory access).
+diff --git a/src/syscall/seccomp.c b/src/syscall/seccomp.c
+--- a/src/syscall/seccomp.c
++++ b/src/syscall/seccomp.c
+@@ -36,6 +36,7 @@
+ #include <errno.h>         /* E*, */
+ #include <string.h>        /* memcpy(3), */
+ #include <stdlib.h>
++#include <signal.h>        /* SIG_UNBLOCK, */
+ #include <stddef.h>        /* offsetof(3), */
+ #include <stdint.h>        /* uint*_t, UINT*_MAX, */
+ #include <stdbool.h>
+@@ -257,6 +258,31 @@ static int add_trace_prctl_dumpable(struct sock_fprog *program, word_t syscall,
+ 	return add_statements(program, LENGTH_TRACE_PRCTL_DUMPABLE, statements);
+ }
+ 
++/* Blocking signals, see translate_sigprocmask_enter().  A call without a
++ * set only reads the mask.  */
++static int add_trace_sigprocmask(struct sock_fprog *program, word_t syscall, int flag)
++{
++	const size_t how_offset = offsetof(struct seccomp_data, args[0]);
++	const size_t set_offset = offsetof(struct seccomp_data, args[1]);
++
++	#define LENGTH_TRACE_SIGPROCMASK 9
++	struct sock_filter statements[LENGTH_TRACE_SIGPROCMASK] = {
++		BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, syscall, 0, 8),
++		BPF_STMT(BPF_LD + BPF_W + BPF_ABS, how_offset),
++		BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, SIG_UNBLOCK, 5, 0),
++		BPF_STMT(BPF_LD + BPF_W + BPF_ABS, set_offset),
++		BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, 0, 0, 2),
++		BPF_STMT(BPF_LD + BPF_W + BPF_ABS, set_offset + sizeof(uint32_t)),
++		BPF_JUMP(BPF_JMP + BPF_JEQ + BPF_K, 0, 1, 0),
++		BPF_STMT(BPF_RET + BPF_K, SECCOMP_RET_TRACE + flag),
++		BPF_STMT(BPF_RET + BPF_K, SECCOMP_RET_ALLOW)
++	};
++
++	DEBUG_FILTER("FILTER:     trace if syscall == %ld blocks signals\n", syscall);
++
++	return add_statements(program, LENGTH_TRACE_SIGPROCMASK, statements);
++}
++
+ static int add_trace_prlimit_stack(struct sock_fprog *program, word_t syscall, int flag)
+ {
+ 	const size_t resource_offset = offsetof(struct seccomp_data, args[1]);
+@@ -337,6 +363,8 @@ static size_t trace_length_raw(Sysnum sysnum)
+ 	switch (sysnum) {
+ 	case PR_prctl:
+ 		return LENGTH_TRACE_PRCTL_DUMPABLE;
++	case PR_rt_sigprocmask:
++		return LENGTH_TRACE_SIGPROCMASK;
+ 	case PR_setrlimit:
+ 		return LENGTH_TRACE_SYSCALL_IF_ARG;
+ 	case PR_prlimit64:
+@@ -360,6 +388,8 @@ static int add_trace(struct sock_fprog *program, Sysnum sysnum, word_t syscall,
+ 	switch (sysnum) {
+ 	case PR_prctl:
+ 		return add_trace_prctl_dumpable(program, syscall, flag);
++	case PR_rt_sigprocmask:
++		return add_trace_sigprocmask(program, syscall, flag);
+ 	case PR_setrlimit:
+ 		return add_trace_syscall_if_arg(program, syscall, 0, RLIMIT_STACK, flag);
+ 	case PR_prlimit64:
+@@ -664,6 +694,7 @@ static FilteredSysnum proot_sysnums[] = {
+ 	{ PR_renameat,		FILTER_SYSEXIT },
+ 	{ PR_renameat2,		FILTER_SYSEXIT },
+ 	{ PR_rmdir,		0 },
++	{ PR_rt_sigprocmask,	0 },
+ 	{ PR_setrlimit,		FILTER_SYSEXIT },
+ 	{ PR_sendmsg,		0 },
+ 	{ PR_sendto,		0 },
