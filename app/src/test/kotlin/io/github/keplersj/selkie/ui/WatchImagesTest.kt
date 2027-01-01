@@ -22,13 +22,13 @@ class WatchImagesTest {
     }
 
     @Test fun `a 32-bit watch is offered Pinniped OS only, which the engine trusts by default`() {
-        assertEquals(listOf(null, "ghcr.io/pinniped-os/monk:forky"), WatchImages.tuned32.map { it.ref })
+        assertEquals(listOf("ghcr.io/pinniped-os/baikal:debian-droidc", "ghcr.io/pinniped-os/monk:forky"), WatchImages.tuned32.map { it.ref })
         assertEquals(WatchImages.tuned.map { it.name }, WatchImages.tuned32.map { it.name })
         assertEquals("Monk", WatchImages.nameOf("ghcr.io/pinniped-os/monk:forky"))
     }
 
-    @Test fun `Baikal waits only on a 32-bit watch`() {
+    @Test fun `Baikal is the same image on a 32-bit watch`() {
         assertEquals("ghcr.io/pinniped-os/baikal:debian-droidc", WatchImages.tuned.first { it.name == "Baikal" }.ref)
-        assertEquals(null, WatchImages.tuned32.first { it.name == "Baikal" }.ref)
+        assertEquals(WatchImages.tuned.first { it.name == "Baikal" }, WatchImages.tuned32.first { it.name == "Baikal" })
     }
 }

@@ -30,10 +30,11 @@ class WatchLocalTest {
         assertEquals("b", WatchImages.nameOf("ghcr.io/a/b@sha256:" + "0".repeat(64)))
     }
 
-    @Test fun `only a 32-bit watch still waits for Baikal`() {
-        assertEquals(listOf("Baikal"), WatchImages.tuned32.filter { it.ref == null }.map { it.name })
-        assertEquals(emptyList<String>(), WatchImages.tuned.filter { it.ref == null }.map { it.name })
-        assertEquals("Baikal", WatchImages.tuned.first().name)
+    @Test fun `every watch is offered Baikal, first`() {
+        for (list in listOf(WatchImages.tuned, WatchImages.tuned32)) {
+            assertEquals(emptyList<String>(), list.filter { it.ref == null }.map { it.name })
+            assertEquals("Baikal", list.first().name)
+        }
     }
 
     @Test fun `the container's lines`() {

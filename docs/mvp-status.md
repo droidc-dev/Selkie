@@ -124,8 +124,8 @@ refused, so use the Developer options toggle.
   Android 17): Monk's Debian build downloaded and unpacked in about five minutes, the terminal gave
   an armhf shell, it was still running after 15 minutes with the screen off, and stopping and
   reopening worked. Not run: a 64-bit watch, a watch emulator, typing on the watch itself, and
-  anything longer than that. Baikal, the watch-sized image, is published for 64-bit watches only and
-  has not run on a watch; Leopard, the TV's game mode image, is published and has not run on a device.
+  anything longer than that. Baikal, the watch-sized image, is published for 64-bit and 32-bit watches
+  and has not run on a watch; Leopard, the TV's game mode image, is published and has not run on a device.
 - OpenXR apps on a headset: droidc's runtime in the container (`xrshim`) hands an app's session to
   Selkie, which asks before every start, shows the app's frames on a picture that follows the head in
   Full Space in place of the panels, brings its own controls up on the back (menu) button, and says

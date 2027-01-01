@@ -20,12 +20,11 @@ object WatchImages {
 
     /**
      * Pinniped OS for a watch whose programs are 32-bit ARM, as most Wear OS watches' are: Fedora has no
-     * 32-bit ARM, so Monk is its Debian build, the one image published for `linux/arm/v7`. The phone's
-     * picker doesn't list it (a phone's engine is 64-bit). Baikal has no 32-bit build published yet
-     * (Pinniped-OS/factory#409). Nothing else in this file runs there.
+     * 32-bit ARM, so Monk is its Debian build, which the phone's picker doesn't list (a phone's engine is
+     * 64-bit). Baikal is one address for both kinds of watch. Nothing else in this file runs there.
      */
     val tuned32: List<WatchImage> = listOf(
-        WatchImage("Baikal", "Fits · coming later", null),
+        WatchImage("Baikal", "Fits · AsteroidOS's shell", "ghcr.io/pinniped-os/baikal:debian-droidc"),
         WatchImage("Monk", "Debian, terminal only", "ghcr.io/pinniped-os/monk:forky"),
     )
 
