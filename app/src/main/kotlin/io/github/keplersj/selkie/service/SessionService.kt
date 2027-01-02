@@ -1,6 +1,15 @@
 package io.github.keplersj.selkie.service
 
-import io.github.keplersj.selkie.platform.endNow
+import dev.droidc.portal.CameraChoice
+import dev.droidc.portal.CameraGate
+import dev.droidc.portal.GuestCamera
+import dev.droidc.portal.GuestPrint
+import dev.droidc.portal.GuestScreen
+import dev.droidc.portal.GuestWallpaper
+import dev.droidc.portal.ScreenShare
+import dev.droidc.portal.ScreenShareActivity
+import dev.droidc.portal.endNow
+import io.github.keplersj.selkie.platform.command
 import io.github.keplersj.selkie.platform.Gamepads
 import io.github.keplersj.selkie.platform.Gamepads.Reply
 import android.app.ActivityManager
@@ -24,7 +33,6 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.termux.terminal.TerminalSession
 import com.termux.terminal.TerminalSessionClient
-import io.github.keplersj.selkie.FilePickerActivity
 import io.github.keplersj.selkie.MainActivity
 import io.github.keplersj.selkie.audio.GuestAudio
 import io.github.keplersj.selkie.engine.rootModeEnabled
@@ -67,7 +75,7 @@ import io.github.keplersj.selkie.link.AndroidStateWatcher
 import io.github.keplersj.selkie.link.Appearance
 import io.github.keplersj.selkie.link.AppearanceWatcher
 import io.github.keplersj.selkie.link.BatteryWatcher
-import io.github.keplersj.selkie.link.FilePicker
+import dev.droidc.portal.FilePicker
 import io.github.keplersj.selkie.link.DoNotDisturbWatcher
 import io.github.keplersj.selkie.link.LockStateWatcher
 import io.github.keplersj.selkie.link.MemoryWatcher
@@ -80,8 +88,8 @@ import io.github.keplersj.selkie.link.GuestVisibility
 import io.github.keplersj.selkie.link.NetworkWatcher
 import io.github.keplersj.selkie.link.SensorWatcher
 import io.github.keplersj.selkie.link.SensorsWanted
-import io.github.keplersj.selkie.link.OpenUri
-import io.github.keplersj.selkie.link.PortalAsks
+import dev.droidc.portal.OpenUri
+import dev.droidc.portal.PortalAsks
 import io.github.keplersj.selkie.engine.status
 import io.github.keplersj.selkie.media.GuestMedia
 import io.github.keplersj.selkie.media.GuestMediaSnapshot
@@ -1169,15 +1177,15 @@ class SessionService : Service() {
     /** The desktop's sound on Android, while the desktop runs. */
     @Volatile private var audio: GuestAudio? = null
     /** Android's camera for the desktop, off until a program opens it and the person allows it. */
-    @Volatile private var camera: io.github.keplersj.selkie.camera.GuestCamera? = null
-    private var cameraGate = io.github.keplersj.selkie.camera.CameraGate()
+    @Volatile private var camera: GuestCamera? = null
+    private var cameraGate = CameraGate()
     private var cameraOwner: String? = null
     /** Android's microphone for the desktop, only while the person allows it. */
     @Volatile private var mic: io.github.keplersj.selkie.audio.GuestMic? = null
     /** What the foreground service last declared to Android. */
     private var declaredTypes = 0
     /** Sharing the screen with [screenOwner]'s desktop; [screenWanted] while it is being set up too. */
-    @Volatile private var screen: io.github.keplersj.selkie.screen.GuestScreen? = null
+    @Volatile private var screen: GuestScreen? = null
     @Volatile private var screenWanted = false
     /** Declared to Android as sharing the screen: only once the person said yes, never while asked. */
     @Volatile private var screenDeclared = false
@@ -1477,7 +1485,7 @@ class SessionService : Service() {
                         if (allows(env.container, Bridge.Sound)) audio = GuestAudio(b.audioOut(), env.audioLog).apply { start() }
                         screenOwner = env.container
                         screenLog = env.cameraLog
-                        screenIn = { w, h -> b.screenIn(w, h, io.github.keplersj.selkie.screen.ScreenShare.FPS) }
+                        screenIn = { w, h -> b.screenIn(w, h, ScreenShare.FPS) }
                         if (allows(env.container, Bridge.Camera) &&
                             packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_ANY)) startCamera(b, env)
                         if (allows(env.container, Bridge.Sound) && AndroidState.Access.Microphone in stateAccessFor(env.container))
@@ -1687,7 +1695,7 @@ class SessionService : Service() {
                 Unit
             }
         }
-        val link = GuestLink(b.hostLink(io.github.keplersj.selkie.link.PortalAsks.ANSWERS), env.hostLinkLog, onEngineFailure) { m -> onLinkMessage(container, env, m) }
+        val link = GuestLink(b.hostLink(PortalAsks.ANSWERS), env.hostLinkLog, onEngineFailure) { m -> onLinkMessage(container, env, m) }
             .apply { start() }
         scope.launch(Dispatchers.Main) {
             if (appearanceWatcher == null)
@@ -1768,7 +1776,7 @@ class SessionService : Service() {
                 val on = allows(container, Bridge.KeepAwake) && m.body["on"]?.jsonPrimitive?.booleanOrNull == true
                 _keepAwake.update { was -> if (on) was?.takeIf { it.container == container } ?: KeptAwake(container, System.currentTimeMillis()) else null }
             }
-            "open-uri" -> if (allows(container, Bridge.Links)) OpenUri.uriFrom(m)?.let { uri ->
+            "open-uri" -> if (allows(container, Bridge.Links)) OpenUri.uriFrom(m.body)?.let { uri ->
                 scope.launch(Dispatchers.Main) { OpenUri.open(this@SessionService, uri) }
             }
             "notify" -> if (allows(container, Bridge.Notifications)) GuestNotification.parse(m.body)?.let {
@@ -1777,7 +1785,7 @@ class SessionService : Service() {
             "close-notification" -> (m.body["key"] as? kotlinx.serialization.json.JsonPrimitive)?.content
                 ?.let { guestNotifier.cancel(GuestNotification.scopedKey(container, it)) }
             "file-chooser" -> FilePicker.parse(m.body)?.let { r ->
-                if (allows(container, Bridge.Files)) pickFile(container, env, r)
+                if (allows(container, Bridge.Files)) FilePicker.ask(this, env.guestRun, r, env.prootL2s) { linkOf(container)?.send(it) }
                 else linkOf(container)?.send(FilePicker.errorLine(r.id, NOT_CONNECTED))
             }
             "access" -> PortalAsks.parseAccess(m.body)?.let { portalAccess(container, it) }
@@ -1826,43 +1834,32 @@ class SessionService : Service() {
             }
             // The ScreenCast portal: a Linux app asked to share the screen. Android's own question is the
             // answer; only the desktop that is running, connected to Android, may raise it.
-            "screen-share" -> when (io.github.keplersj.selkie.screen.ScreenShare.parse(m.body)) {
+            "screen-share" -> when (ScreenShare.parse(m.body)) {
                 true -> if (allows(container, Bridge.ScreenShare) && container == screenOwner && screenIn != null &&
                     screen == null && !screenWanted) {
                     screenWanted = true
-                    runCatching { overImmersive(); startActivity(io.github.keplersj.selkie.ScreenShareActivity.intent(this)) }
-                        .onFailure { screenWanted = false }
+                    scope.launch(Dispatchers.Main) {
+                        overImmersive()
+                        ScreenShareActivity.ask(this@SessionService) { grant ->
+                            if (grant != null) startScreenShare(grant.resultCode, grant.data) else refuseScreenShare()
+                        }
+                    }
                 }
                 false -> if (container == screenOwner) stopScreenShare()
                 null -> {}
             }
             // The Wallpaper portal: a Linux app's "Set as wallpaper", for a container connected to Android.
-            "print" -> io.github.keplersj.selkie.link.GuestPrint.parse(m.body)?.let { r -> printFor(container, env, r) }
+            "print" -> GuestPrint.parse(m.body)?.let { r -> printFor(container, env, r) }
             "set-wallpaper" -> if (allows(container, Bridge.DeviceControls))
-                io.github.keplersj.selkie.link.GuestWallpaper.parse(m.body)?.let { r ->
+                GuestWallpaper.parse(m.body)?.let { r ->
                     scope.launch(Dispatchers.IO) {
-                        io.github.keplersj.selkie.link.GuestWallpaper.apply(this@SessionService, env.guestRun, r)
+                        GuestWallpaper.apply(this@SessionService, env.guestRun, r)
                     }
                 }
             "file-saved" -> if (allows(container, Bridge.Files)) scope.launch(Dispatchers.IO) { FilePicker.saved(contentResolver, m.body) }
             "usb-list", "usb-ask" -> if (allows(container, Bridge.Devices))
                 io.github.keplersj.selkie.link.UsbRequests.handle(usbBridge, m) { line -> linkOf(container)?.send(line) }
             else -> if (allows(container, Bridge.Devices)) AdbRequests.handle(this, container, m) { line -> linkOf(container)?.send(line) }
-        }
-    }
-
-    /** Shows Android's document picker for a desktop dialog; the answer goes back on [container]'s link. */
-    private fun pickFile(container: String, env: EngineEnv, r: FilePicker.Request) {
-        val answer = { line: String -> linkOf(container)?.send(line); Unit }
-        if (!FilePicker.begin(env.guestRun, r, env.prootL2s, answer)) {
-            answer(FilePicker.errorLine(r.id, "not a directory Selkie writes picks to"))
-            return
-        }
-        scope.launch(Dispatchers.Main) {
-            FilePickerActivity.start(this@SessionService, r.id)
-            // Android may not let a background start through; the dialog shouldn't wait forever on that.
-            delay(PICKER_START_TIMEOUT_MS)
-            FilePicker.abandonUnshown(r.id, "Android didn't show the document picker")
         }
     }
 
@@ -1957,19 +1954,14 @@ class SessionService : Service() {
      * are the same for all of them, but only trusted images are told.
      */
     /** Opens Android's print screen for a Linux app, or says why not: the app itself was only told that it's on its way. */
-    private fun printFor(container: String, env: EngineEnv, r: io.github.keplersj.selkie.link.GuestPrint.Request) {
+    private fun printFor(container: String, env: EngineEnv, r: GuestPrint.Request) {
         val allowed = allows(container, Bridge.Printing)
         scope.launch {
-            val file = if (allowed) withContext(Dispatchers.IO) {
-                io.github.keplersj.selkie.link.GuestPrint.take(this@SessionService, env.guestRun, r)
-            } else null
-            val opened = file != null && runCatching {
-                overImmersive()
-                startActivity(io.github.keplersj.selkie.PrintActivity.intent(this@SessionService, file,
-                    io.github.keplersj.selkie.link.GuestPrint.jobTitle(r, container)))
-            }.isSuccess
+            if (allowed) overImmersive()
+            val opened = allowed && withContext(Dispatchers.IO) {
+                GuestPrint.show(this@SessionService, env.guestRun, r, GuestPrint.jobTitle(r, container))
+            }
             if (!opened) {
-                file?.delete()
                 android.widget.Toast.makeText(this@SessionService,
                     if (allowed) "Couldn't print from $container" else "$container isn't allowed to print through Android",
                     android.widget.Toast.LENGTH_LONG).show()
@@ -2192,12 +2184,12 @@ class SessionService : Service() {
     }
 
     private fun startCamera(b: ProotCommandBuilder, env: EngineEnv) {
-        cameraGate = io.github.keplersj.selkie.camera.CameraGate()
+        cameraGate = CameraGate()
         cameraOwner = env.container
         val gate = cameraGate
-        camera = io.github.keplersj.selkie.camera.GuestCamera(this,
-            b.cameraIn(io.github.keplersj.selkie.camera.GuestCamera.WIDTH, io.github.keplersj.selkie.camera.GuestCamera.HEIGHT,
-                io.github.keplersj.selkie.camera.GuestCamera.FPS), env.cameraLog) { wanted ->
+        camera = GuestCamera(this,
+            b.cameraIn(GuestCamera.WIDTH, GuestCamera.HEIGHT,
+                GuestCamera.FPS).command(), env.cameraLog) { wanted ->
             synchronized(gate) { applyCamera(gate, gate.onWanted(wanted)) }
         }.apply { start() }
     }
@@ -2205,35 +2197,35 @@ class SessionService : Service() {
     /** A question is about to show: an immersive app would cover it, so the headset goes back to the panels first. */
     private fun overImmersive() { io.github.keplersj.selkie.platform.XrHost.current?.hide(true) }
 
-    private fun applyCamera(gate: io.github.keplersj.selkie.camera.CameraGate, action: io.github.keplersj.selkie.camera.CameraGate.Action) {
+    private fun applyCamera(gate: CameraGate, action: CameraGate.Action) {
         if (gate !== cameraGate) return
         when (action) {
-            io.github.keplersj.selkie.camera.CameraGate.Action.Send ->
+            CameraGate.Action.Send ->
                 if (checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED)
                 {
                     camera?.send(true); cameraSending = camera != null
                     cameraOwner?.let { prefs.edit().putLong(KEY_CAMERA_USED + it, System.currentTimeMillis()).apply() }
                     updateForeground(force = true) }
-            io.github.keplersj.selkie.camera.CameraGate.Action.Stop -> { camera?.send(false); cameraSending = false; updateForeground(force = true) }
-            io.github.keplersj.selkie.camera.CameraGate.Action.Ask -> {
+            CameraGate.Action.Stop -> { camera?.send(false); cameraSending = false; updateForeground(force = true) }
+            CameraGate.Action.Ask -> {
                 val owner = cameraOwner ?: return
                 val image = _state.value.containers.firstOrNull { it.name == owner }?.current?.imageRef
                     ?.let { io.github.keplersj.selkie.ui.imageTitle(it) }
                 // From the background Android refuses the screen; the camera then stays off, as if nobody answered.
                 runCatching { overImmersive(); startActivity(io.github.keplersj.selkie.CameraAskActivity.intent(this, owner, image, sealed = sealedName(owner) != null)) }
-                    .onFailure { synchronized(gate) { gate.answer(io.github.keplersj.selkie.camera.CameraChoice.Deny); gate.forget() } }
+                    .onFailure { synchronized(gate) { gate.answer(CameraChoice.Deny); gate.forget() } }
                 val question = gate.questions
                 scope.launch { delay(PICKER_START_TIMEOUT_MS); synchronized(gate) { gate.abandonUnshown(question) } }
             }
-            io.github.keplersj.selkie.camera.CameraGate.Action.Nothing -> {}
+            CameraGate.Action.Nothing -> {}
         }
     }
 
     /** The person said no to Android's screen-sharing question, or left it. */
-    fun refuseScreenShare() { if (screen == null) screenWanted = false }
+    private fun refuseScreenShare() { if (screen == null) screenWanted = false }
 
     /** The person said yes to Android's screen-sharing question: [resultCode] and [data] are its answer. */
-    fun startScreenShare(resultCode: Int, data: Intent) {
+    private fun startScreenShare(resultCode: Int, data: Intent) {
         val make = screenIn
         val log = screenLog
         if (!screenWanted || screen != null || make == null || log == null) { screenWanted = false; return }
@@ -2247,8 +2239,8 @@ class SessionService : Service() {
             getSystemService(android.media.projection.MediaProjectionManager::class.java).getMediaProjection(resultCode, data)
         }.getOrNull() ?: run { screenWanted = false; screenDeclared = false; updateForeground(force = true); return }
         val metrics = resources.displayMetrics
-        val (w, h) = io.github.keplersj.selkie.screen.ScreenShare.size(metrics.widthPixels, metrics.heightPixels)
-        val s = io.github.keplersj.selkie.screen.GuestScreen(make(w, h), log, projection, w, h, metrics.densityDpi) {
+        val (w, h) = ScreenShare.size(metrics.widthPixels, metrics.heightPixels)
+        val s = GuestScreen(make(w, h).command(), log, projection, w, h, metrics.densityDpi) {
             scope.launch(Dispatchers.Main) { stopScreenShare() }
         }
         screen = s
@@ -2269,7 +2261,7 @@ class SessionService : Service() {
     fun cameraAskShown() { val gate = cameraGate; synchronized(gate) { gate.onShown() } }
 
     /** The person's answer to the camera question. [remember] false: only close the question. */
-    fun answerCamera(choice: io.github.keplersj.selkie.camera.CameraChoice, remember: Boolean = true) {
+    fun answerCamera(choice: CameraChoice, remember: Boolean = true) {
         val gate = cameraGate
         synchronized(gate) {
             val action = gate.answer(choice)
@@ -2277,7 +2269,7 @@ class SessionService : Service() {
             applyCamera(gate, action)
         }
         // An app that asked ahead has this long to open the camera.
-        if (choice == io.github.keplersj.selkie.camera.CameraChoice.Once)
+        if (choice == CameraChoice.Once)
             scope.launch { delay(CAMERA_AHEAD_MS); synchronized(gate) { gate.expireUnused() } }
     }
 
@@ -2839,7 +2831,7 @@ class SessionService : Service() {
                 batteryWatcher?.stop(); batteryWatcher = null
                 powerSaveWatcher?.stop(); powerSaveWatcher = null
                 memoryWatcher?.stop(); memoryWatcher = null
-                io.github.keplersj.selkie.link.GuestPrint.clear(this@SessionService)
+                GuestPrint.clear(this@SessionService)
                 lockStateWatcher?.stop(); lockStateWatcher = null
                 doNotDisturbWatcher?.stop(); doNotDisturbWatcher = null
                 networkWatcher?.stop(); networkWatcher = null
@@ -3424,7 +3416,7 @@ class SessionService : Service() {
 
     companion object {
         /** How long the document picker has to come up before its dialog is answered with an error. */
-        private const val PICKER_START_TIMEOUT_MS = 15_000L
+        private const val PICKER_START_TIMEOUT_MS = dev.droidc.portal.START_TIMEOUT_MS
         /** What a Linux app's file dialog is told while its container isn't connected. */
         private const val NOT_TRUSTED = "Selkie keeps containers with an unsigned image away from Android."
         private const val CAMERA_AHEAD_MS = 60_000L

@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
-import io.github.keplersj.selkie.camera.CameraChoice
+import dev.droidc.portal.CameraChoice
 import io.github.keplersj.selkie.service.SessionService
 import io.github.keplersj.selkie.ui.CameraAskScreen
 import io.github.keplersj.selkie.ui.SelkieTheme

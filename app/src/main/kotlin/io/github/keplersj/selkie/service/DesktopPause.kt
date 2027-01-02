@@ -30,5 +30,5 @@ object DesktopPause {
         enabled && running && !shown && !busy
 
     /** The process's id, or null where Android's `Process` doesn't give one. */
-    fun pidOf(p: Process): Int? = io.github.keplersj.selkie.platform.ProcessEnd.pidOf(p)
+    fun pidOf(p: Process): Int? = dev.droidc.portal.ProcessEnd.pidOf(p)
 }

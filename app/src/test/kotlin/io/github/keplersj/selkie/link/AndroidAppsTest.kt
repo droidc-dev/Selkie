@@ -13,19 +13,6 @@ import java.nio.file.Files
 class AndroidAppsTest {
     @get:Rule val tmp = TemporaryFolder()
 
-    @Test fun an_app_link_names_a_package_and_nothing_else() {
-        assertEquals("org.example.app", AndroidApps.packageFrom("android-app://org.example.app"))
-        assertEquals("org.example.app", AndroidApps.packageFrom("android-app://org.example.app/"))
-        assertNull(AndroidApps.packageFrom("android-app://org.example.app/http/evil.example/x"))
-        assertNull(AndroidApps.packageFrom("android-app://org.example.app#Intent;end"))
-        assertNull(AndroidApps.packageFrom("android-app://nodots"))
-        assertNull(AndroidApps.packageFrom("https://org.example.app"))
-        assertTrue(OpenUri.allowed("android-app://org.example.app"))
-        assertFalse(OpenUri.allowed("android-app://org.example.app?x=1"))
-        assertTrue(OpenUri.allowed("https://example.org/a"))
-        assertFalse(OpenUri.allowed("intent://x"))
-    }
-
     @Test fun an_entry_opens_the_app_and_a_label_cannot_add_lines() {
         val e = AndroidApps.desktopEntry(AndroidApps.Launcher("org.example.app", "Maps\nExec=rm -rf ~"))
         assertTrue(e.contains("Name=MapsExec=rm -rf ~\n"))
@@ -59,33 +46,6 @@ class AndroidAppsTest {
         val home3 = tmp.newFolder("home3"); File(home3, "kepler").mkdirs()
         AndroidApps.clear(AndroidApps.appsDir(home3)!!)
         assertFalse(File(home3, "kepler/.local").exists())
-    }
-
-    @Test fun a_staged_wallpaper_is_read_only_as_a_plain_file_in_its_folder() {
-        val base = tmp.newFolder("guest"); val run = File(base, "run")
-        val dir = File(run, "droidc-files/wallpaper"); dir.mkdirs()
-        File(dir, "image").writeBytes(byteArrayOf(1, 2, 3))
-        assertEquals(3, FilePicker.readStaged(run, "wallpaper", "image", 10)!!.size)
-        assertNull("over the limit", FilePicker.readStaged(run, "wallpaper", "image", 2))
-        assertNull(FilePicker.readStaged(run, "wallpaper", "../image", 10))
-        assertNull(FilePicker.readStaged(run, "wallpaper", "missing", 10))
-        // A link in place of the file, or of the folder, is not followed.
-        val secret = tmp.newFile("secret"); secret.writeText("x")
-        Files.createSymbolicLink(File(dir, "linked").toPath(), secret.toPath())
-        assertNull(FilePicker.readStaged(run, "wallpaper", "linked", 10))
-        val elsewhere = tmp.newFolder("elsewhere"); File(elsewhere, "image").writeText("x")
-        Files.createSymbolicLink(File(run, "droidc-files/other").toPath(), elsewhere.toPath())
-        assertNull(FilePicker.readStaged(run, "other", "image", 10))
-    }
-
-    @Test fun a_wallpaper_request_names_droidcs_one_file() {
-        fun body(s: String) = kotlinx.serialization.json.Json.parseToJsonElement(s) as kotlinx.serialization.json.JsonObject
-        assertEquals(GuestWallpaper.Request("image", 1), GuestWallpaper.parse(body("""{"kind":"set-wallpaper","name":"image","on":"background"}""")))
-        assertEquals(3, GuestWallpaper.parse(body("""{"name":"image","on":"both"}"""))!!.which)
-        assertEquals(2, GuestWallpaper.which("lockscreen"))
-        assertEquals(1, GuestWallpaper.which(null))
-        assertNull(GuestWallpaper.parse(body("""{"name":"../../etc/passwd"}""")))
-        assertNull(GuestWallpaper.parse(body("""{"on":"both"}""")))
     }
 
     /** Root mode's sync, run by this machine's shell as whoever runs the tests. */

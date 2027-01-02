@@ -2,7 +2,7 @@
 # .github/workflows/qa.yml with this file and baseline.xml, which lists the findings main already had,
 # so only new findings are reported. Regenerate the baseline after a cleanup with:
 #   java -jar detekt-cli-all.jar --config config/detekt/detekt.yml --build-upon-default-config \
-#     --input app/src,wear/src,shared --baseline config/detekt/baseline.xml --create-baseline
+#     --input app/src,wear/src,shared,portal --baseline config/detekt/baseline.xml --create-baseline
 
 naming:
   FunctionNaming:

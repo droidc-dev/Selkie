@@ -16,6 +16,9 @@ MainActivity (Compose) --binds--> SessionService (foreground, specialUse)
 - `usb/` `UsbBridge` (USB devices for the guest), `UsbTree` and `UsbProtocol` (pure, unit-tested).
 - `gamepad/` `GamepadBridge` (game controllers for the guest), `GamepadProtocol`, `GamepadMap`, `PadState` and `RumbleEffects` (pure, unit-tested).
 - `gpu/` `VenusServer` (runs the GPU render server; experimental).
+- `:portal` (`dev.droidc.portal`, its own Gradle module; see `portal/README.md`): the picker, printing, the
+  camera, screen sharing, links and the portals' questions, with no Selkie types, so that another app can use
+  it. Which container may ask for what is decided in `SessionService`, before anything there is called.
 - `platform/PhantomProcessCheck` the one class that decides whether "Disable child process restrictions" is on.
 - `service/` `SessionService`, `ServiceState`/`Operation` state.
 - `display/` `NativeCompositor` (JNI to the Rust compositor), `CompositorView` (SurfaceView + touch/mouse/key input),

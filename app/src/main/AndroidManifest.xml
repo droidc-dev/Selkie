@@ -172,24 +172,6 @@
             android:excludeFromRecents="true"
             android:theme="@android:style/Theme.NoDisplay" />
 
-        <!-- A Linux app asked to share the screen (ScreenShareActivity): Android's own question, with no window of its own. -->
-        <activity
-            android:name=".ScreenShareActivity"
-            android:exported="false"
-            android:excludeFromRecents="true"
-            android:taskAffinity=""
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
-
-        <!-- A Linux app printed something (PrintActivity): Android's print screen, with no window of its own. It stays
-             through a turn or fold, since the print screen goes with it. -->
-        <activity
-            android:name=".PrintActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode|keyboard|keyboardHidden|navigation|locale|layoutDirection|fontScale"
-            android:exported="false"
-            android:excludeFromRecents="true"
-            android:taskAffinity=""
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
-
         <!-- A Linux program asked for a fingerprint (VerifyActivity): Android's own prompt, with no window of its own.
              It handles every size change itself: being started again, as a freeform window is when it
              gets its bounds, cancels the prompt before anyone sees it. -->
@@ -276,13 +258,9 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"
             android:windowSoftInputMode="adjustResize" />
 
-        <!-- Android's document picker for an Open or Save dialog from the desktop (FilePicker), with no window of its own. -->
-        <activity
-            android:name=".FilePickerActivity"
-            android:exported="false"
-            android:excludeFromRecents="true"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- The portal library (:portal) brings the picker, the print screen and the screen-sharing question. Its own
+             question page is for apps without one: here that is PortalAskActivity, which knows each container. -->
+        <activity android:name="dev.droidc.portal.AskActivity" tools:node="remove" />
 
         <!-- Each container's home folder in Android's Files app and in apps' open and save choosers
              (ContainerDocuments). Only Android's own picker may ask it; an app gets the document a

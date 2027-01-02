@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import io.github.keplersj.selkie.link.AndroidState
-import io.github.keplersj.selkie.link.PortalAsks
+import dev.droidc.portal.PortalAsks
 import io.github.keplersj.selkie.link.StateAccess
 import io.github.keplersj.selkie.ui.PortalAskScreen
 import io.github.keplersj.selkie.ui.SelkieTheme

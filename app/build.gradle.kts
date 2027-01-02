@@ -243,6 +243,8 @@ if ((findProperty("selkie.pitest") as String?) == "true") {
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 
 dependencies {
+    // The portals' Android side: the picker, printing, the camera, screen sharing and their questions.
+    implementation(project(":portal"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)

@@ -3,6 +3,8 @@ package io.github.keplersj.selkie.link
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import dev.droidc.portal.OpenUri
+import dev.droidc.portal.OpenUri.validPackage
 import io.github.keplersj.selkie.files.HomeFiles
 import java.io.File
 import java.nio.file.Files
@@ -16,27 +18,17 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
  * activity, so an entry can't carry data into an app.
  */
 object AndroidApps {
-    const val SCHEME = "android-app"
     /** What the engine's `ready` line lists when it passes these links. */
     const val CAPABILITY = "open-android-app"
     /** Every file Selkie writes starts with this, and it removes only those. */
     const val PREFIX = io.github.keplersj.selkie.engine.ANDROID_APP_PREFIX
     private const val PREF = "androidapps."
-    private val PACKAGE = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
 
     data class Launcher(val pkg: String, val label: String)
 
     fun enabled(prefs: SharedPreferences, container: String): Boolean = prefs.getBoolean(PREF + container, false)
     fun set(prefs: SharedPreferences, container: String, on: Boolean) =
         prefs.edit().apply { if (on) putBoolean(PREF + container, true) else remove(PREF + container) }.apply()
-
-    fun validPackage(pkg: String): Boolean = pkg.length <= 255 && PACKAGE.matches(pkg)
-
-    /** The package an `android-app://<package>` link names, or null for anything more than that. */
-    fun packageFrom(uri: String): String? {
-        val rest = uri.substringAfter("$SCHEME://", "").takeIf { uri.lowercase().startsWith("$SCHEME://") } ?: return null
-        return rest.trimEnd('/').takeIf(::validPackage)
-    }
 
     /** The apps Android's launcher shows, but for Selkie itself. */
     fun installed(context: Context): List<Launcher> {
@@ -58,7 +50,7 @@ object AndroidApps {
         append("[Desktop Entry]\nType=Application\n")
         append("Name=").append(clean(app.label).ifEmpty { app.pkg }).append('\n')
         append("Comment=Android app\n")
-        append("Exec=droidc open $SCHEME://").append(app.pkg).append('\n')
+        append("Exec=droidc open ${OpenUri.APP_SCHEME}://").append(app.pkg).append('\n')
         append("Icon=phone\nTerminal=false\nCategories=Android;\nX-Selkie-Android=true\n")
     }
 
