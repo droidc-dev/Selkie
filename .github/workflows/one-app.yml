@@ -47,7 +47,8 @@ jobs:
           gh release download -R droidc-dev/droidc -p "droidc-$ARCH-linux-musl" -D bin
           chmod +x "bin/droidc-$ARCH-linux-musl"
           value() { sed -n "s/^appimage\.$ABI\.$1=//p" "one-app/$APP.properties"; }
-          one-app/test-base.sh "bin/droidc-$ARCH-linux-musl" one-app-base "$(value url)" "$(value sha256)" "out/window-$ABI.png"
+          one-app/test-base.sh "bin/droidc-$ARCH-linux-musl" one-app-base "$(value url)" "$(value sha256)" "out/window-$ABI.png" \
+            "$(sed -n "s/^says=//p" "one-app/$APP.properties")"
       - name: As an OCI image layout
         run: |
           mkdir -p out/assets

@@ -35,6 +35,7 @@ import io.github.keplersj.selkie.engine.DroidcClient
 import io.github.keplersj.selkie.engine.DroidcOutcome
 import io.github.keplersj.selkie.engine.EngineEnv
 import io.github.keplersj.selkie.engine.engineEnvFrom
+import io.github.keplersj.selkie.engine.shellSpec
 import io.github.keplersj.selkie.platform.AppShortcuts
 import io.github.keplersj.selkie.proot.GuestFiles
 import io.github.keplersj.selkie.proot.ProotCommandBuilder

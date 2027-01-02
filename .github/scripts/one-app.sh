@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Runs on the CI emulator: installs an APK that carries one Linux app, starts it from its icon, and waits for the
-# app's window. usage: one-app.sh <apk-dir> <out-dir>
+# app to show its first window. usage: one-app.sh <apk-dir> <out-dir>
 set -u
 APKS=${1:?apk dir} OUT=${2:?out dir}
 PKG=$(sed -n 's/^applicationId=//p' one-app/modrinth.properties)
+SAYS=$(sed -n 's/^says=//p' one-app/modrinth.properties)
 mkdir -p "$OUT"
 
 adb shell settings put global settings_enable_monitor_phantom_procs false
@@ -23,11 +24,12 @@ start=$SECONDS rc=1
 while ((SECONDS - start < 2400)); do
   sleep 20
   shot now
-  if adb shell dumpsys activity activities | grep -q "topResumedActivity.*$PKG.*AppActivity"; then
-    [[ -f $OUT/opened.png ]] || { echo "installed after $((SECONDS - start)) s"; cp "$OUT/now.png" "$OUT/opened.png"; opened=$SECONDS; }
-    # Time for the app itself to draw: emulated, and with no GPU.
-    if ((SECONDS - opened > 240)); then rc=0; break; fi
+  if [[ ! -f $OUT/opened.png ]] && adb shell dumpsys activity activities | grep -q "topResumedActivity.*$PKG.*AppActivity"; then
+    echo "installed after $((SECONDS - start)) s"; cp "$OUT/now.png" "$OUT/opened.png"
   fi
+  said=$(tesseract "$OUT/now.png" - 2>/dev/null)
+  if grep -q "didn't work" <<<"$said"; then break; fi
+  if grep -qF "$SAYS" <<<"$said"; then echo "the app is there after $((SECONDS - start)) s"; rc=0; break; fi
 done
 shot final
 echo "--- the screen says"
@@ -37,4 +39,8 @@ adb shell ps -A -o PID,USER,RSS,ARGS | tee "$OUT/ps.txt" | grep squashfs-root ||
 for log in desktop droidc user-services host-link; do own cat "cache/$log.log" >"$OUT/$log.log" 2>&1 || true; done
 own du -sm files cache | tee "$OUT/du.txt"
 kill "$LOGCAT"
+if ((rc)); then
+  grep -E " OneApp |AndroidRuntime" "$OUT/logcat.txt" | tail -n 40
+  for log in desktop droidc host-link; do echo "--- $log"; tail -n 40 "$OUT/$log.log"; done
+fi
 exit "$rc"

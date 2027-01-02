@@ -2,17 +2,18 @@
 # One AppImage in one-app/base (droidc-dev/droidc#412, step 7): it installs, starts under `droidc supervise`, and draws
 # a window on a Wayland compositor with no GPU, which is what an APK that carries it has.
 #
-# Usage: one-app/test-base.sh DROIDC IMAGE URL SHA256 [PICTURE]
+# Usage: one-app/test-base.sh DROIDC IMAGE URL SHA256 [PICTURE [SAYS]]
 #   DROIDC   a droidc binary the guest can run (the static musl build)
 #   IMAGE    one-app/base, built
 #   URL      the AppImage, for this machine's architecture
 #   PICTURE  where to put a picture of the window
+#   SAYS     words the window has to have
 #
 # Needs docker.
 set -euo pipefail
 
-[[ $# -ge 4 ]] || { sed -n '5,9p' "$0"; exit 2; }
-D=$(readlink -f "$1") IMAGE=$2 URL=$3 SUM=$4 PICTURE=${5:-}
+[[ $# -ge 4 ]] || { sed -n '5,10p' "$0"; exit 2; }
+D=$(readlink -f "$1") IMAGE=$2 URL=$3 SUM=$4 PICTURE=${5:-} SAYS=${6:-}
 NAME=droidc-app-base-test
 WAIT=${WAIT:-90}
 trap 'docker rm -f "$NAME" >/dev/null 2>&1 || true' EXIT
@@ -49,7 +50,7 @@ docker exec -d -u 1000 -e HOME=/home/app -e XDG_RUNTIME_DIR=/run/app -e WAYLAND_
   -e LIBGL_ALWAYS_SOFTWARE=1 "$NAME" sh -c 'droidc supervise -- "$0" >/run/app/app.log 2>&1; echo "exited with $?" >>/run/app/app.log' "$exec"
 
 # Drawn: more than a few colours, which an empty window or weston's own background doesn't have.
-colours=0
+colours=0 said=
 for _ in $(seq "$WAIT"); do
   sleep 1
   guest sh -c 'cd /run/app && rm -f wayland-screenshot*.png && weston-screenshooter >/dev/null 2>&1' || continue
@@ -61,10 +62,12 @@ if [[ -n $PICTURE ]]; then
   sleep 10
   guest sh -c 'cd /run/app && rm -f wayland-screenshot*.png && weston-screenshooter && cat wayland-screenshot*.png' >"$PICTURE"
   echo "--- the window says"
-  guest sh -c 'tesseract /run/app/wayland-screenshot*.png - 2>/dev/null' | grep -v '^[[:space:]]*$' || true
+  said=$(guest sh -c 'tesseract /run/app/wayland-screenshot*.png - 2>/dev/null' | grep -v '^[[:space:]]*$' || true)
+  echo "$said"
 fi
 echo "--- the app says"
 guest tail -n 40 /run/app/app.log
 if guest grep -q '^exited with' /run/app/app.log; then echo "FAIL: the app is gone" >&2; exit 1; fi
 [[ $colours -gt 64 ]] || { echo "FAIL: nothing drawn in $WAIT s ($colours colours)" >&2; exit 1; }
+[[ -z $SAYS || $said == *"$SAYS"* ]] || { echo "FAIL: the window doesn't say '$SAYS'" >&2; exit 1; }
 echo "ok: $id draws a window ($colours colours)"

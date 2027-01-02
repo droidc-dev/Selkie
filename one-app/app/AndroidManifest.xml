@@ -2,7 +2,7 @@
 <!-- Over Selkie's own manifest in a one-app build (one-app/README.md): the app's name, and its icon opens the app. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
-    <application android:label="${oneAppLabel}" tools:replace="android:label">
+    <application android:label="${oneAppLabel}" android:allowBackup="false" tools:replace="android:label,android:allowBackup">
         <activity
             android:name=".oneapp.OneAppActivity"
             android:exported="true"
