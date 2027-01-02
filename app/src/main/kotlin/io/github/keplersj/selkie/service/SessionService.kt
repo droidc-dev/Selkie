@@ -1749,7 +1749,7 @@ class SessionService : Service() {
         runCatching {
             stage.listFiles()?.forEach { it.delete() }
             stage.mkdirs()
-            val staged = (if (on) apps.installed(this) else emptyList()).filter { apps.validPackage(it.pkg) }.associate { app ->
+            val staged = (if (on) apps.installed(this) else emptyList()).filter { OpenUri.validPackage(it.pkg) }.associate { app ->
                 apps.fileName(app.pkg) to File(stage, apps.fileName(app.pkg)).apply { writeText(apps.desktopEntry(app)) }
             }
             val script = apps.rootScript(io.github.keplersj.selkie.files.HomeFiles.homeDir(env.droidcRoot, container), staged)
