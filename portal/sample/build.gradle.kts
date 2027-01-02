@@ -31,6 +31,8 @@ kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarg
 dependencies {
     implementation(project(":portal"))
 
+    // The library keeps to itself what its activities are made of, and the test opens one.
+    testImplementation(libs.androidx.activity)
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
 }
