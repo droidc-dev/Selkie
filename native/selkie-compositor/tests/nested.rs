@@ -8,8 +8,8 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 use wayland_client::protocol::{
-    wl_buffer, wl_compositor, wl_pointer, wl_registry, wl_seat, wl_subcompositor, wl_subsurface,
-    wl_surface,
+    wl_buffer, wl_callback, wl_compositor, wl_pointer, wl_registry, wl_seat, wl_subcompositor,
+    wl_subsurface, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle};
 use wayland_protocols::wp::linux_dmabuf::zv1::client::{
@@ -48,6 +48,8 @@ struct Client {
     /// `presented` events: (seconds, refresh in nanoseconds).
     presented: Vec<(u64, u32)>,
     discarded: u32,
+    /// Frame callbacks completed.
+    frames_done: u32,
     /// Buffers released, by the name each was created with.
     released: Vec<&'static str>,
     created: u32,
@@ -276,6 +278,19 @@ impl Dispatch<wl_buffer::WlBuffer, &'static str> for Client {
         if let wl_buffer::Event::Release = e {
             c.released.push(name);
         }
+    }
+}
+
+impl Dispatch<wl_callback::WlCallback, ()> for Client {
+    fn event(
+        c: &mut Self,
+        _: &wl_callback::WlCallback,
+        _: wl_callback::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        c.frames_done += 1;
     }
 }
 
@@ -667,6 +682,59 @@ fn feedback_for_a_frame_never_shown_is_discarded() {
     surface.commit();
     until(&mut s.q, &mut s.c, "discarded", |c| c.discarded == 1);
     assert!(s.c.presented.is_empty());
+    s.h.stop();
+}
+
+/// wlroots commits without a buffer when only its output's settings change (a scale set with
+/// wlr-randr), and draws nothing more until that commit's frame callback is done.
+#[test]
+fn a_commit_without_a_buffer_gets_its_frame_callback_at_the_display_s_pace() {
+    let mut s = connect(64, 48);
+    let (surface, _viewport) = toplevel(&mut s, 64, 48);
+    surface.frame(&s.qh, ());
+    surface.commit();
+    until(&mut s.q, &mut s.c, "the first frame", |c| {
+        c.frames_done == 1
+    });
+
+    s.c.presentation
+        .clone()
+        .unwrap()
+        .feedback(&surface, &s.qh, ());
+    surface.frame(&s.qh, ());
+    surface.commit();
+    until(&mut s.q, &mut s.c, "a callback with no buffer", |c| {
+        c.frames_done == 2 && c.presented.len() == 1
+    });
+
+    // A client that goes on like that is held to 60 Hz, and its unchanged picture isn't copied.
+    let start = Instant::now();
+    for n in 3..=32 {
+        surface.frame(&s.qh, ());
+        surface.commit();
+        while s.c.frames_done < n {
+            s.q.blocking_dispatch(&mut s.c).unwrap();
+        }
+    }
+    let took = start.elapsed();
+    assert!(took >= Duration::from_millis(480), "30 frames in {took:?}");
+    assert_eq!(s.h.stats.lock().unwrap().presented, 1);
+
+    // With nowhere to draw, the client waits as it does for a frame.
+    s.h.send(server::Command::Sink(None));
+    s.q.roundtrip(&mut s.c).unwrap();
+    surface.frame(&s.qh, ());
+    surface.commit();
+    let end = Instant::now() + Duration::from_millis(100);
+    while Instant::now() < end {
+        s.q.roundtrip(&mut s.c).unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(s.c.frames_done, 32);
+    s.h.send(server::Command::Sink(Some(Box::new(s.sink.clone()))));
+    until(&mut s.q, &mut s.c, "the sink's return", |c| {
+        c.frames_done == 33
+    });
     s.h.stop();
 }
 

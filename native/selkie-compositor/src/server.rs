@@ -6,7 +6,8 @@
 //! A toplevel with subsurfaces (gamescope shows each of its planes as one) is drawn with them into
 //! one output-sized frame; synchronized subsurfaces change with their parent's commit. Frame
 //! callbacks and `wp_presentation` feedback complete after the sink has shown the frame, so clients
-//! render at the sink's pace and stop while there is nowhere to draw.
+//! render at the sink's pace and stop while there is nowhere to draw. A commit that changes nothing
+//! drawn completes them too, at 60 Hz at most and without showing the frame again.
 //!
 //! [`nested`] has the protocols nested compositors need on top: dma-buf and single-pixel buffers,
 //! presentation feedback, pointer locking with relative motion, and server-side decoration.
@@ -24,7 +25,7 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use wayland_protocols::wp::fractional_scale::v1::server::{
     wp_fractional_scale_manager_v1, wp_fractional_scale_v1,
 };
@@ -303,7 +304,10 @@ fn run(
                 rustix::event::PollFlags::IN,
             ),
         ];
-        match rustix::event::poll(&mut fds, None) {
+        let timeout = state
+            .next_tick()
+            .map(|d| rustix::event::Timespec::try_from(d).unwrap());
+        match rustix::event::poll(&mut fds, timeout.as_ref()) {
             Ok(_) | Err(rustix::io::Errno::INTR) => {}
             Err(e) => {
                 eprintln!("selkie-compositor: poll: {e}");
@@ -342,6 +346,9 @@ fn run(
                 Command::TextInput(u) => state.text_input_update(u),
                 Command::Keymap(l) => state.set_keymap(l),
             }
+        }
+        if state.next_tick() == Some(Duration::ZERO) {
+            state.frame_done();
         }
         state.update_stats();
         let _ = display.flush_clients();
@@ -512,6 +519,8 @@ pub struct State {
     summary: Option<crate::FrameSummary>,
     /// Frame callbacks of the shown surface, completed once its frame is shown.
     waiting: Vec<wl_callback::WlCallback>,
+    /// When frame callbacks were last completed for the shown surface.
+    last_done: Option<Instant>,
     mods_depressed: u32,
     mods_locked: u32,
     commits: u64,
@@ -573,6 +582,7 @@ impl State {
             frame: None,
             summary: None,
             waiting: Vec::new(),
+            last_done: None,
             mods_depressed: 0,
             mods_locked: 0,
             commits: 0,
@@ -754,11 +764,32 @@ impl State {
         sink.present(frame);
         self.presented += 1;
         self.summary = Some(frame.summary());
+        self.frame_done();
+    }
+
+    /// Completes the shown surface's waiting frame callbacks and presentation feedback.
+    fn frame_done(&mut self) {
+        self.last_done = Some(Instant::now());
         let t = self.time();
         for cb in self.waiting.drain(..) {
             cb.done(t);
         }
         self.feedback_presented();
+    }
+
+    /// How long until what still waits after a commit is to be completed; `None` when nothing waits
+    /// or there is nowhere to draw. Only a commit that changed nothing drawn leaves something
+    /// waiting: wlroots makes one without a buffer when its output's settings change, and draws
+    /// nothing more until its frame callback. The sink doesn't pace these, so the refresh rate does.
+    fn next_tick(&self) -> Option<Duration> {
+        if self.sink.is_none()
+            || (self.waiting.is_empty() && self.nested.feedback_waiting.is_empty())
+        {
+            return None;
+        }
+        Some(self.last_done.map_or(Duration::ZERO, |t| {
+            nested::REFRESH.saturating_sub(t.elapsed())
+        }))
     }
 
     /// Applies what `id` committed, and what its synchronized subsurfaces committed since its last

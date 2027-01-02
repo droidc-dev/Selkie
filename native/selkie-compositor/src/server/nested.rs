@@ -11,6 +11,7 @@ use super::{BufferInfo, State};
 use std::collections::HashMap;
 use std::os::fd::{AsFd, OwnedFd};
 use std::sync::Arc;
+use std::time::Duration;
 use wayland_protocols::wp::linux_dmabuf::zv1::server::{
     zwp_linux_buffer_params_v1, zwp_linux_dmabuf_feedback_v1, zwp_linux_dmabuf_v1,
 };
@@ -53,6 +54,7 @@ const MODIFIERS: [u64; 2] = [DRM_FORMAT_MOD_INVALID, DRM_FORMAT_MOD_LINEAR];
 /// What `wp_presentation_feedback.presented` reports as the time to the next refresh: 60 Hz, as
 /// `wl_output.mode` says.
 const REFRESH_NS: u32 = 16_666_667;
+pub(super) const REFRESH: Duration = Duration::from_nanos(REFRESH_NS as u64);
 /// `CLOCK_MONOTONIC`, the clock presentation times are on.
 const CLOCK_MONOTONIC: u32 = 1;
 

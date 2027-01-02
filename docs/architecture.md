@@ -329,7 +329,9 @@ with `WAYLAND_DISPLAY=wayland-0` and `LIBGL_ALWAYS_SOFTWARE=1` (no GPU path yet:
 `cacheDir/desktop.log` (`desktop-<name>.log` for a named container), whose tail is shown if the session exits with an error. The compositor shows the most
 recently mapped toplevel full screen: it copies each committed `wl_shm` buffer into the window
 (RGBX at the client's size, scaled by SurfaceFlinger) and completes frame callbacks after that, so the
-session pauses while no Surface exists (activity in the background). Input arrives in view pixels and is
+session pauses while no Surface exists (activity in the background). A commit without a new buffer, which
+wlroots sessions (labwc) make when only their output's settings change, gets its callback at 60 Hz at most,
+and the picture isn't copied again. Input arrives in view pixels and is
 scaled onto the client. The session belongs to the foreground service, like terminals, and keeps running
 when the screen is left; Stop ends it.
 
