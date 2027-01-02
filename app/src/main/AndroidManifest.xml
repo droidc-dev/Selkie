@@ -209,6 +209,14 @@
             android:taskAffinity=""
             android:theme="@style/Theme.Selkie" />
 
+        <!-- A Linux app's portal asks something (PortalAskActivity): Selkie's own screen, started by the service. -->
+        <activity
+            android:name=".PortalAskActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Selkie" />
+
         <!-- Android's share sheet (ShareActivity): copies what is shared into a container's home folder. -->
         <activity
             android:name=".ShareActivity"

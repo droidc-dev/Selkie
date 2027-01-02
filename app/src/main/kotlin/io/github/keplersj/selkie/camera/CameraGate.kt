@@ -19,6 +19,12 @@ class CameraGate {
     /** Whether a question is on screen, so a second program doesn't raise a second one. */
     var asking = false
         private set
+    /** How many questions there were, and which one's page did come up. */
+    var questions = 0
+        private set
+    private var shown = 0
+    /** The portal's questions, each from an app that hasn't opened the camera yet. */
+    private val askedAhead = mutableListOf<(Boolean) -> Unit>()
 
     fun onWanted(now: Boolean): Action {
         if (now == wanted) return Action.Nothing
@@ -28,18 +34,45 @@ class CameraGate {
             return Action.Stop
         }
         return when (choice) {
-            null -> if (asking) Action.Nothing else { asking = true; Action.Ask }
+            null -> if (asking) Action.Nothing else ask()
             CameraChoice.Deny -> Action.Nothing
             else -> Action.Send
         }
     }
 
+    /**
+     * An app asks through the Camera portal, before it opens the camera: the same question, with the same
+     * answers. [answer] gets the person's, now or when they give it.
+     */
+    fun onAsked(answer: (Boolean) -> Unit): Action {
+        choice?.let { answer(it != CameraChoice.Deny); return Action.Nothing }
+        askedAhead += answer
+        return if (asking) Action.Nothing else ask()
+    }
+
     fun answer(c: CameraChoice): Action {
         asking = false
-        // "Only this time" for a program that already left is used up.
-        choice = if (c == CameraChoice.Once && !wanted) null else c
+        val ahead = askedAhead.toList()
+        askedAhead.clear()
+        // "Only this time" for a program that already left is used up, and one for an app that asked ahead
+        // holds until it has had the camera ([expireUnused]).
+        choice = if (c == CameraChoice.Once && !wanted && ahead.isEmpty()) null else c
+        ahead.forEach { it(c != CameraChoice.Deny) }
         return if (wanted && c != CameraChoice.Deny) Action.Send else Action.Nothing
     }
+
+    private fun ask(): Action { asking = true; questions++; return Action.Ask }
+
+    /** The page with the question is up. */
+    fun onShown() { shown = questions }
+
+    /** Android didn't let the page with [question] start: as if nobody answered. */
+    fun abandonUnshown(question: Int) {
+        if (asking && question == questions && shown != question) { answer(CameraChoice.Deny); forget() }
+    }
+
+    /** The app that was allowed this time never opened the camera: the next one is asked about again. */
+    fun expireUnused() { if (choice == CameraChoice.Once && !wanted) choice = null }
 
     /** Drops the answer, so the next program to open the camera raises the question again. */
     fun forget() { choice = null }

@@ -42,6 +42,58 @@ class CameraGateTest {
         assertEquals(Action.Ask, g.onWanted(true))
     }
 
+    @Test fun an_app_that_asks_ahead_is_asked_about_once() {
+        val g = CameraGate()
+        val told = mutableListOf<Boolean>()
+        assertEquals(Action.Ask, g.onAsked { told += it })
+        assertEquals("one page for two apps", Action.Nothing, g.onAsked { told += it })
+        assertEquals(Action.Nothing, g.answer(CameraChoice.Once))
+        assertEquals(listOf(true, true), told)
+        // It opens the camera now, and that doesn't ask again. The next time does.
+        assertEquals(Action.Send, g.onWanted(true))
+        assertEquals(Action.Stop, g.onWanted(false))
+        assertEquals(Action.Ask, g.onWanted(true))
+    }
+
+    @Test fun an_answer_given_before_holds_for_the_portal_too() {
+        val g = CameraGate()
+        val told = mutableListOf<Boolean>()
+        g.onWanted(true)
+        g.answer(CameraChoice.WhileRunning)
+        assertEquals(Action.Nothing, g.onAsked { told += it })
+        g.forget()
+        g.onAsked { told += it }
+        g.answer(CameraChoice.Deny)
+        assertEquals(Action.Nothing, g.onAsked { told += it })
+        assertEquals(listOf(true, false, false), told)
+    }
+
+    @Test fun this_time_runs_out_when_the_app_never_opens_the_camera() {
+        val g = CameraGate()
+        g.onAsked { }
+        g.answer(CameraChoice.Once)
+        g.expireUnused()
+        assertEquals(Action.Ask, g.onWanted(true))
+        // In use, it holds until the app lets go.
+        g.answer(CameraChoice.Once)
+        g.expireUnused()
+        assertEquals(CameraChoice.Once, g.choice)
+    }
+
+    @Test fun a_page_android_never_showed_leaves_nothing_behind() {
+        val g = CameraGate()
+        val told = mutableListOf<Boolean>()
+        g.onAsked { told += it }
+        g.abandonUnshown(g.questions)
+        assertEquals(listOf(false), told)
+        assertEquals(Action.Ask, g.onWanted(true))
+        g.abandonUnshown(g.questions - 1)
+        assertTrue("an older question's wait", g.asking)
+        g.onShown()
+        g.abandonUnshown(g.questions)
+        assertTrue(g.asking)
+    }
+
     @Test fun only_the_engines_two_lines_are_read() {
         assertEquals(true, CameraGate.parse("wanted 1"))
         assertEquals(false, CameraGate.parse(" wanted 0 "))

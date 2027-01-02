@@ -2,6 +2,7 @@ package io.github.keplersj.selkie.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -51,8 +53,33 @@ internal object CameraAskText {
 fun CameraAskScreen(container: String, image: String?, onAnswer: (CameraChoice) -> Unit, awake: Boolean = false,
                     /** Sealed off in root mode: the answer is this container's alone. */
                     sealed: Boolean = false) {
-    var ready by remember(container) { mutableStateOf(awake) }
-    LaunchedEffect(container) { if (!ready) { delay(ROOT_BUTTONS_WAKE_MS); ready = true } }
+    AskPage(container, SelkieIcons.Camera,
+        title = if (sealed) CameraAskText.titleSealed(container) else CameraAskText.TITLE,
+        body = if (sealed) CameraAskText.bodySealed(container) else CameraAskText.body(container), awake = awake) { ready ->
+        Group {
+            DetailItem("Asked by", listOfNotNull(container, image).joinToString(" · "))
+            GroupItem("Which program asked",
+                supporting = "Selkie can't tell: it only sees that something in $container opened the camera.",
+                muted = true)
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Answer(CameraAskText.whileRunning(container), AskShapes.first, ready) { onAnswer(CameraChoice.WhileRunning) }
+            Answer("Only this time", AskShapes.middle, ready) { onAnswer(CameraChoice.Once) }
+            Answer("Don't allow", AskShapes.last, ready) { onAnswer(CameraChoice.Deny) }
+        }
+        MutedText(CameraAskText.foot(container))
+    }
+}
+
+/**
+ * A question from a container on a page of its own. [content] gets whether the answers are awake, which
+ * they are [ROOT_BUTTONS_WAKE_MS] after the page for [key] shows.
+ */
+@Composable
+internal fun AskPage(key: Any, icon: ImageVector, title: String, body: String, awake: Boolean,
+                     content: @Composable ColumnScope.(ready: Boolean) -> Unit) {
+    var ready by remember(key) { mutableStateOf(awake) }
+    LaunchedEffect(key) { if (!ready) { delay(ROOT_BUTTONS_WAKE_MS); ready = true } }
     HideOverlays()
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 16.dp),
@@ -64,30 +91,26 @@ fun CameraAskScreen(container: String, image: String?, onAnswer: (CameraChoice) 
                 Text("Selkie", style = MaterialTheme.typography.titleLarge)
             }
             Mark(style = MarkStyle.Tertiary, size = 72.dp) {
-                Icon(SelkieIcons.Camera, contentDescription = null, Modifier.size(32.dp))
+                Icon(icon, contentDescription = null, Modifier.size(32.dp))
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(if (sealed) CameraAskText.titleSealed(container) else CameraAskText.TITLE, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
-                MutedText(if (sealed) CameraAskText.bodySealed(container) else CameraAskText.body(container), style = MaterialTheme.typography.bodyLarge)
+                Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+                MutedText(body, style = MaterialTheme.typography.bodyLarge)
             }
-            Group {
-                DetailItem("Asked by", listOfNotNull(container, image).joinToString(" · "))
-                GroupItem("Which program asked",
-                    supporting = "Selkie can't tell: it only sees that something in $container opened the camera.",
-                    muted = true)
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                val big = 24.dp; val small = 6.dp
-                Answer(CameraAskText.whileRunning(container), RoundedCornerShape(big, big, small, small), ready) { onAnswer(CameraChoice.WhileRunning) }
-                Answer("Only this time", RoundedCornerShape(small), ready) { onAnswer(CameraChoice.Once) }
-                Answer("Don't allow", RoundedCornerShape(small, small, big, big), ready) { onAnswer(CameraChoice.Deny) }
-            }
-            MutedText(CameraAskText.foot(container))
+            content(ready)
         }
     }
 }
 
+/** The answers' shapes: one rounded block, split into rows. */
+internal object AskShapes {
+    val first = RoundedCornerShape(24.dp, 24.dp, 6.dp, 6.dp)
+    val middle = RoundedCornerShape(6.dp)
+    val last = RoundedCornerShape(6.dp, 6.dp, 24.dp, 24.dp)
+    val whole = RoundedCornerShape(24.dp)
+}
+
 @Composable
-private fun Answer(text: String, shape: RoundedCornerShape, enabled: Boolean, onClick: () -> Unit) {
+internal fun Answer(text: String, shape: RoundedCornerShape, enabled: Boolean, onClick: () -> Unit) {
     FilledTonalButton(onClick, Modifier.fillMaxWidth().height(56.dp), enabled = enabled, shape = shape) { Text(text) }
 }
