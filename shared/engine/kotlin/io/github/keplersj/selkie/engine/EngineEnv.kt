@@ -92,6 +92,12 @@ data class EngineEnv(
      * `crates/procshim` do not have it, so it is used only when present.
      */
     val procshimLib: File get() = File(engineLibDir, "libprocshim.so")
+    /**
+     * Upstream's portal frontend for images that have none (droidc #411): a packed archive, whose name only makes
+     * Android unpack it beside the others. droidc uses it where the image has no frontend of its own. Engines
+     * older than droidc's `bundles/portal` do not have it, and there is none for 32-bit ARM.
+     */
+    val portalBundle: File get() = File(engineLibDir, "libportal.so")
 
     /** Android cannot exec files from app storage directly. */
     val droidcCommand: List<String>

@@ -98,6 +98,7 @@ class ProotCommandBuilder(
         if (env.xrshimLib.isFile) bind(env.xrshimLib.path, XRSHIM_GUEST_PATH)
         if (env.bufshimLib.isFile) bind(env.bufshimLib.path, BUFSHIM_GUEST_PATH)
         if (env.procshimLib.isFile) bind(env.procshimLib.path, PROCSHIM_GUEST_PATH)
+        if (env.portalBundle.isFile) bind(env.portalBundle.path, PORTAL_GUEST_PATH)
         bind(env.guestCgroup.path, "/sys/fs/cgroup")
         bind(env.guestTmp.path, "/tmp")
         bind(env.guestRun.path, "/run")
@@ -455,6 +456,8 @@ class ProotCommandBuilder(
         const val BUFSHIM_GUEST_PATH = "/usr/lib/droidc/bufshim.so"
         /** Where `droidc supervise` looks for the Flatpak identity shim (DROIDC_PROCSHIM's default). */
         const val PROCSHIM_GUEST_PATH = "/usr/lib/droidc/procshim.so"
+        /** Where droidc looks for the portal frontend it gives an image without one (DROIDC_PORTAL's default). */
+        const val PORTAL_GUEST_PATH = "/usr/lib/droidc/portal.tar.zst"
         /** Makes `droidc spawn-server` ask the host before each root command (droidc's `spawn::ASK_ENV`). */
         const val SPAWNER_ASK_ENV = "DROIDC_SPAWNER_ASK"
     }

@@ -59,6 +59,20 @@ class GuestPreloadTest {
         }
     }
 
+    @Test fun thePortalBundleIsBoundOnlyWhenTheEngineHasIt() {
+        val dir = Files.createTempDirectory("selkie-portal").toFile()
+        try {
+            val env = TestEnv.env().copy(nativeLibDir = dir)
+            val spec = ShellSpec("/files/rootfs", emptyList(), emptyMap(), "/")
+            val bind = "${dir.path}/libportal.so:/usr/lib/droidc/portal.tar.zst"
+            assertFalse(bind in ProotCommandBuilder(env, spec).interactiveShell().argv)
+            File(dir, "libportal.so").writeText("")
+            assertTrue(bind in ProotCommandBuilder(env, spec).interactiveShell().argv)
+        } finally {
+            dir.deleteTree()
+        }
+    }
+
     @Test fun glibcPreloadPreservesImageAndIsBoundOnlyInsideProot() {
         val dir = Files.createTempDirectory("selkie-preload").toFile()
         try {

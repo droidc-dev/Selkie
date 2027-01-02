@@ -71,6 +71,7 @@ fun AboutContent(
         Text("Termux terminal-view / terminal-emulator: Apache-2.0 (Termux terminal library exception).")
         Text("proot: GPL-2.0-or-later. Corresponding source is attached to the Selkie GitHub release.")
         TextButton(onClick = onOpenSource) { Text("proot source (GPL-2, on this release)") }
+        Text("Desktop portal for images without one: xdg-desktop-portal, GLib and the libraries they need, mostly LGPL-2.1-or-later. The licenses and where to get the sources are in the bundle, in the container under ~/.cache/droidc/portal once an app has used it.")
         Text("GPU render server (in builds that have it): virglrenderer, MIT license, copyright Red Hat and the virglrenderer authors; libepoxy, MIT license, copyright Intel Corporation and others.")
         Text("Terminal font: JetBrains Mono Nerd Font Mono (no ligatures), SIL Open Font License 1.1. Copyright 2020 The JetBrains Mono Project Authors; patched by Nerd Fonts.")
         Text("kotlinx.serialization, kotlinx.coroutines, AndroidX, Jetpack Compose: Apache-2.0.")
