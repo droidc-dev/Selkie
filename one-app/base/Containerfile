@@ -1,0 +1,10 @@
+# What an AppImage expects of a distribution, and nothing else: an APK that carries one app starts from this
+# (droidc-dev/droidc#412, step 7). An AppImage brings its toolkit; it leaves the C library, the GL and font stack, D-Bus,
+# PipeWire and the portal to the system (the AppImage project's exclude list).
+#
+# The packages are those of the day the base image was made, as in droidc's bundles/portal.
+FROM docker.io/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+COPY setup.sh /tmp/
+# For a network that only a proxy with a certificate of its own reaches; empty otherwise.
+RUN --mount=type=secret,id=ca,mode=0444 sh /tmp/setup.sh && rm /tmp/setup.sh
+COPY install-appimage /usr/libexec/droidc/
