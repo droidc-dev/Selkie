@@ -177,7 +177,7 @@ jobs:
         run: |
           status=0
           java -jar detekt-cli.jar --config config/detekt/detekt.yml --build-upon-default-config \
-            --input app/src,wear/src,shared --baseline config/detekt/baseline.xml \
+            --input app/src,wear/src,shared,portal --baseline config/detekt/baseline.xml \
             --report txt:detekt.txt --report md:detekt.md || status=$?
           {
             echo "### detekt: findings not in the baseline"
@@ -204,11 +204,11 @@ jobs:
       - name: lint
         run: |
           status=0
-          ./gradlew --no-daemon --continue :app:lintDebug :wear:lintDebug || status=$?
+          ./gradlew --no-daemon --continue :app:lintDebug :wear:lintDebug :portal:lintDebug || status=$?
           {
             echo "### Android lint"
             echo
-            for f in app/build/reports/lint-results-debug.xml wear/build/reports/lint-results-debug.xml; do
+            for f in {app,wear,portal}/build/reports/lint-results-debug.xml; do
               [ -f "$f" ] || { echo "- $f: no report"; continue; }
               printf -- '- %s: %s errors, %s warnings\n' "${f%%/*}" \
                 "$(grep -c 'severity="Error"' "$f" || true)" "$(grep -c 'severity="Warning"' "$f" || true)"
@@ -225,6 +225,7 @@ jobs:
           path: |
             app/build/reports/lint-results-debug.*
             wear/build/reports/lint-results-debug.*
+            portal/build/reports/lint-results-debug.*
           if-no-files-found: ignore
 
   ktfmt:
@@ -253,7 +254,7 @@ jobs:
         run: |
           # Lists the files that ktfmt would change. Kotlin's own style (4-space indents), the closest
           # to how the code is written now; once they're reformatted in one commit, ENFORCE keeps them so.
-          find app/src wear/src shared -name '*.kt' -o -name '*.kts' | sort > files.txt
+          find app/src wear/src shared portal -name '*.kt' -o -name '*.kts' | sort > files.txt
           java -jar ktfmt.jar --kotlinlang-style --dry-run $(cat files.txt) > unformatted.txt 2> ktfmt.log || true
           cat ktfmt.log
           n=$(grep -c . unformatted.txt || true)

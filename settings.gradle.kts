@@ -16,4 +16,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "Selkie"
-include(":app", ":wear")
+include(":app", ":wear", ":portal", ":portal:sample")

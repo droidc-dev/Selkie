@@ -244,7 +244,7 @@ jobs:
         # F-Droid-style builds pass -Pselkie.wear=false: the phone app must still compile, minus the watch remote.
         run: ./gradlew --no-daemon -Pselkie.wear=false :app:compileReleaseKotlin
       - name: Coverage (report-only)
-        # Kover line coverage of the release unit tests in :app and :wear. Report-only: it never fails the job.
+        # Kover line coverage of the release unit tests in :app, :wear and :portal. Report-only: it never fails the job.
         continue-on-error: true
         shell: bash
         env:
@@ -257,7 +257,7 @@ jobs:
           python3 - > coverage-totals/totals.json <<'PY'
           import glob, json, xml.etree.ElementTree as ET
           totals = {}
-          for mod in ("app", "wear"):
+          for mod in ("app", "wear", "portal"):
               for f in glob.glob(f"{mod}/build/reports/kover/*.xml"):
                   for c in ET.parse(f).getroot().findall("counter"):
                       if c.get("type") == "LINE":
@@ -346,6 +346,7 @@ jobs:
           path: |
             app/build/reports/kover
             wear/build/reports/kover
+            portal/build/reports/kover
           if-no-files-found: ignore
 
   # Only a real install shows whether Android takes a release over a `latest` build: the lineage can be

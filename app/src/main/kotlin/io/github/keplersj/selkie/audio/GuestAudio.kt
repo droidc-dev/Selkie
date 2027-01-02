@@ -1,6 +1,7 @@
 package io.github.keplersj.selkie.audio
 
-import io.github.keplersj.selkie.platform.endNow
+import dev.droidc.portal.RestartPolicy
+import dev.droidc.portal.endNow
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
@@ -137,20 +138,5 @@ fun pumpFrames(input: InputStream, frameBytes: Int, bufferBytes: Int = 4096, wri
             System.arraycopy(buf, whole, buf, 0, have - whole)
             have -= whole
         }
-    }
-}
-
-/**
- * When to start `audio-out` again. A run that lasted [healthyMs] or more resets the count; otherwise
- * each quick failure waits longer, and after [maxQuick] in a row it gives up (null).
- */
-class RestartPolicy(private val healthyMs: Long = 10_000, private val maxQuick: Int = 3,
-                    private val baseDelayMs: Long = 1_000) {
-    private var quick = 0
-    fun next(ranMs: Long): Long? {
-        if (ranMs >= healthyMs) quick = 0
-        quick++
-        if (quick > maxQuick) return null
-        return baseDelayMs * (1L shl (quick - 1))
     }
 }

@@ -6,8 +6,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
 import io.github.keplersj.selkie.link.AndroidState
-import io.github.keplersj.selkie.link.PortalAsks
-import io.github.keplersj.selkie.link.PortalAsks.Reply
+import dev.droidc.portal.PortalAsks
+import dev.droidc.portal.PortalAsks.Reply
 
 /** The words of the portal's questions. An app's name and what it opens are the container's own. */
 internal object PortalAskText {

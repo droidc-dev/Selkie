@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="portal_wallpaper_title">Let %1$s change the wallpaper?</string>
+    <string name="portal_allow">Allow</string>
+    <string name="portal_deny">Don\'t allow</string>
+    <string name="portal_open_with">Open with</string>
+    <string name="portal_open_this_with">Open %1$s with</string>
+    <string name="portal_cancel">Cancel</string>
+</resources>

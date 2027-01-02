@@ -1,6 +1,7 @@
 package io.github.keplersj.selkie.audio
 
-import io.github.keplersj.selkie.platform.endNow
+import dev.droidc.portal.RestartPolicy
+import dev.droidc.portal.endNow
 import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord

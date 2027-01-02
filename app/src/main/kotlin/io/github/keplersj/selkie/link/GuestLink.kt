@@ -1,8 +1,8 @@
 package io.github.keplersj.selkie.link
 
-import io.github.keplersj.selkie.platform.endNow
+import dev.droidc.portal.endNow
 import android.os.SystemClock
-import io.github.keplersj.selkie.audio.RestartPolicy
+import dev.droidc.portal.RestartPolicy
 import io.github.keplersj.selkie.engine.SelkieJson
 import io.github.keplersj.selkie.engine.isSupported
 import io.github.keplersj.selkie.proot.Invocation

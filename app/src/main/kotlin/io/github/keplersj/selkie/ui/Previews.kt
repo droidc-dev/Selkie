@@ -1,6 +1,6 @@
 package io.github.keplersj.selkie.ui
 
-import io.github.keplersj.selkie.link.PortalAsks
+import dev.droidc.portal.PortalAsks
 import io.github.keplersj.selkie.trust.Trust
 import android.content.res.Configuration
 import androidx.compose.foundation.background

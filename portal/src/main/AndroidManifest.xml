@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- No permissions here: the app that uses the library declares those its Linux apps may ask for. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Android's document picker for an Open or Save dialog (FilePicker), with no window of its own. -->
+        <activity
+            android:name=".FilePickerActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- A Linux app printed something (PrintActivity): Android's print screen, with no window of its own. It stays
+             through a turn or fold, since the print screen goes with it. -->
+        <activity
+            android:name=".PrintActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode|keyboard|keyboardHidden|navigation|locale|layoutDirection|fontScale"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- A Linux app asked to share the screen (ScreenShareActivity): Android's own question, with no window of its own. -->
+        <activity
+            android:name=".ScreenShareActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- A portal's question (AskActivity) for an app with no screen of its own for them: Android's permission
+             prompt, or a plain dialog. -->
+        <activity
+            android:name=".AskActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/PortalAsk" />
+    </application>
+</manifest>

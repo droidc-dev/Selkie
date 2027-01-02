@@ -1,6 +1,6 @@
 package io.github.keplersj.selkie.ui
 
-import io.github.keplersj.selkie.camera.CameraChoice
+import dev.droidc.portal.CameraChoice
 import io.github.keplersj.selkie.camera.CameraStanding
 import io.github.keplersj.selkie.engine.AppEntry
 import io.github.keplersj.selkie.engine.unavailableDescription

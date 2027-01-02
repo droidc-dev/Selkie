@@ -29,7 +29,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import io.github.keplersj.selkie.camera.CameraChoice
+import dev.droidc.portal.CameraChoice
 import kotlinx.coroutines.delay
 
 /** The words of the camera question. Without root mode containers can reach each other, and it says so. */
