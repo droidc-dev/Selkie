@@ -71,6 +71,7 @@ class PortalsTest {
         mayLocate = true
         portals.onLine("""{"kind":"access","id":"1","what":"location"}""")
         val ask = Robolectric.buildActivity(AskActivity::class.java, started()!!).setup().get()
+        assertEquals("android.content.pm.action.REQUEST_PERMISSIONS", started()?.action)
         ask.onRequestPermissionsResult(0, emptyArray(), intArrayOf(0))
         assertEquals(listOf(answerLine("\"allowed\":true")), lines)
         assertTrue(ask.isFinishing)
