@@ -293,9 +293,11 @@ class ProotCommandBuilder(
     /**
      * The desktop's channel to Android: `droidc host-link` under the supervisor (for the session bus and
      * the session's settings), JSON lines both ways. See [io.github.keplersj.selkie.link.GuestLink].
+     * [answers] are the portals' questions the host answers, which host-link offers apps only then.
      */
-    fun hostLink(): Invocation =
-        command(listOf("/usr/bin/droidc", "supervise", "--", "/usr/bin/droidc", "host-link"), extra = sessionDefaults + joinUserServices)
+    fun hostLink(answers: String? = null): Invocation =
+        command(listOf("/usr/bin/droidc", "supervise", "--", "/usr/bin/droidc", "host-link"),
+            extra = sessionDefaults + joinUserServices + listOfNotNull(answers?.let { "DROIDC_HOST_ANSWERS" to it }))
 
     /**
      * The guest's media players for Android: `droidc media` under the supervisor (for the session bus),

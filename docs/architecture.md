@@ -313,6 +313,24 @@ host-link, with no display) answers Open and Save with Android's picker. `PartOf
 stays, so the portal still stops with a desktop and starts afresh for the next one. It is read when the
 container's services start, so a change waits for the next start. Not yet run on a device.
 
+### A Linux app's questions
+
+Apps that go through xdg-desktop-portal (Flatpaks, and others that choose to) ask before they use the
+camera, the location or the wallpaper, and which app opens a file. In an image with GNOME's, KDE's or GTK's
+portal that question stays the desktop's own. In one without, droidc's host-link passes it on and Selkie asks
+on a page of its own (`PortalAsks`, `PortalAskActivity`). Selkie says it answers them with
+`DROIDC_HOST_ANSWERS`; older engines ignore that.
+
+- **Camera**: the question Selkie has anyway (`CameraGate`), asked once for both. "Only this time" given to the
+  portal holds for a minute, until the app opens the camera.
+- **Location**: the answer in "Android permissions", which then also feeds `/run/android/location`.
+- **Wallpaper**: asked once for each app, which the portal remembers.
+- **A no** is Selkie's to remember, until the container stops. The portal would keep it for good.
+- **Which app opens it**: a list of the Linux apps that can.
+
+It takes the same trust as what is asked for, and one question shows at a time. An app outside a sandbox
+isn't asked about the location by the portal: it gets what "Android permissions" says.
+
 ## Graphical session
 
 ```

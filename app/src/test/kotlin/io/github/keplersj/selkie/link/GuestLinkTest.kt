@@ -54,6 +54,9 @@ class GuestLinkTest {
         val inv = ProotCommandBuilder(TestEnv.env(), spec).hostLink()
         assertEquals(listOf("/usr/bin/droidc", "supervise", "--", "/usr/bin/droidc", "host-link"), inv.argv.takeLast(5))
         assertEquals(ProotCommandBuilder.USER_SERVICES_WAIT_SECONDS.toString(), inv.env["DROIDC_USER_SERVICES_WAIT"])
+        assertNull(inv.env["DROIDC_HOST_ANSWERS"])
+        assertEquals("access,choose-app",
+            ProotCommandBuilder(TestEnv.env(), spec).hostLink(PortalAsks.ANSWERS).env["DROIDC_HOST_ANSWERS"])
         assertTrue(TestEnv.env().hostLinkLog.name.startsWith("host-link"))
     }
 

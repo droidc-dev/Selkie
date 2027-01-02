@@ -1,5 +1,6 @@
 package io.github.keplersj.selkie.ui
 
+import io.github.keplersj.selkie.link.PortalAsks
 import io.github.keplersj.selkie.trust.Trust
 import android.content.res.Configuration
 import androidx.compose.foundation.background
@@ -757,6 +758,29 @@ fun RootRequestPreview() = PreviewFrame {
 @Composable
 fun CameraAskPreview() = PreviewFrame {
     CameraAskScreen("default", image = "Bluefin LTS", onAnswer = {}, awake = true)
+}
+
+private fun portalAsk(r: PortalAsks.Request) = PortalAsks.Question(r, "default", "Bluefin LTS")
+
+/** In an image with no desktop's portal: an app wants to know where the device is. */
+@PhonePreviews
+@Composable
+fun PortalAskLocationPreview() = PreviewFrame {
+    PortalAskScreen(portalAsk(PortalAsks.Access("1", "org.gnome.Maps", PortalAsks.What.Location)), onReply = {}, awake = true)
+}
+
+@PhonePreviews
+@Composable
+fun PortalAskWallpaperPreview() = PreviewFrame {
+    PortalAskScreen(portalAsk(PortalAsks.Access("1", null, PortalAsks.What.Wallpaper)), onReply = {}, awake = true)
+}
+
+@PhonePreviews @TabletPreview
+@Composable
+fun PortalAskOpenWithPreview() = PreviewFrame {
+    PortalAskScreen(portalAsk(PortalAsks.ChooseApp("1", "com.slack.Slack",
+        listOf(PortalAsks.AppChoice("org.gnome.Papers", "Papers"), PortalAsks.AppChoice("org.libreoffice.LibreOffice.draw", "LibreOffice Draw")),
+        last = "org.gnome.Papers", opens = "report.pdf")), onReply = {}, awake = true)
 }
 
 @PhonePreviews

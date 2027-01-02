@@ -31,7 +31,7 @@ class CameraAskActivity : ComponentActivity() {
     private var answered = false
     private val conn = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-            service = (binder as SessionService.LocalBinder).service
+            service = (binder as SessionService.LocalBinder).service.also { it.cameraAskShown() }
         }
         override fun onServiceDisconnected(name: ComponentName?) { service = null }
     }

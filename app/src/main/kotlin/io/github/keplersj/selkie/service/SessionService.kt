@@ -81,6 +81,7 @@ import io.github.keplersj.selkie.link.NetworkWatcher
 import io.github.keplersj.selkie.link.SensorWatcher
 import io.github.keplersj.selkie.link.SensorsWanted
 import io.github.keplersj.selkie.link.OpenUri
+import io.github.keplersj.selkie.link.PortalAsks
 import io.github.keplersj.selkie.engine.status
 import io.github.keplersj.selkie.media.GuestMedia
 import io.github.keplersj.selkie.media.GuestMediaSnapshot
@@ -1686,7 +1687,7 @@ class SessionService : Service() {
                 Unit
             }
         }
-        val link = GuestLink(b.hostLink(), env.hostLinkLog, onEngineFailure) { m -> onLinkMessage(container, env, m) }
+        val link = GuestLink(b.hostLink(io.github.keplersj.selkie.link.PortalAsks.ANSWERS), env.hostLinkLog, onEngineFailure) { m -> onLinkMessage(container, env, m) }
             .apply { start() }
         scope.launch(Dispatchers.Main) {
             if (appearanceWatcher == null)
@@ -1779,6 +1780,8 @@ class SessionService : Service() {
                 if (allows(container, Bridge.Files)) pickFile(container, env, r)
                 else linkOf(container)?.send(FilePicker.errorLine(r.id, NOT_CONNECTED))
             }
+            "access" -> PortalAsks.parseAccess(m.body)?.let { portalAccess(container, it) }
+            "choose-app" -> PortalAsks.parseChooseApp(m.body)?.let { portalChooseApp(container, it) }
             "sensors-wanted" -> if (allows(container, Bridge.Sensors)) SensorsWanted.parse(m.body).let { w ->
                 scope.launch(Dispatchers.Main) { sensorWatcher?.want(container, w) }
             }
@@ -1860,6 +1863,60 @@ class SessionService : Service() {
             // Android may not let a background start through; the dialog shouldn't wait forever on that.
             delay(PICKER_START_TIMEOUT_MS)
             FilePicker.abandonUnshown(r.id, "Android didn't show the document picker")
+        }
+    }
+
+    /** A Linux app asks a portal for the camera, the location or the wallpaper ([PortalAsks]). */
+    private fun portalAccess(container: String, r: PortalAsks.Access) {
+        val send = { line: String -> linkOf(container)?.send(line); Unit }
+        val ask = { what: PortalAsks.What, allowed: (PortalAsks.Reply) -> Unit ->
+            if (PortalAsks.isRefused(container, what)) send(r.answerLine(false))
+            else portalAsk(container, r, send) { reply ->
+                val yes = reply == PortalAsks.Reply.Allow || reply == PortalAsks.Reply.ThisTime
+                if (yes) allowed(reply)
+                send(r.answerLine(yes))
+            }
+        }
+        when (r.what) {
+            PortalAsks.What.Camera -> {
+                val gate = cameraGate
+                if (!allows(container, Bridge.Camera) || camera == null || cameraOwner != container) send(r.errorLine("no camera in $container"))
+                else synchronized(gate) { applyCamera(gate, gate.onAsked { ok -> send(r.answerLine(ok)) }) }
+            }
+            PortalAsks.What.Location -> when {
+                !allows(container, Bridge.StateFiles) -> send(r.errorLine(NOT_TRUSTED))
+                AndroidState.Access.Location in stateAccessFor(container) -> send(r.answerLine(true))
+                else -> ask(PortalAsks.What.Location) { reply ->
+                    setStateAccess(AndroidState.Access.Location, true, container, thisTime = reply == PortalAsks.Reply.ThisTime)
+                }
+            }
+            PortalAsks.What.Wallpaper -> 
+                if (allows(container, Bridge.DeviceControls)) ask(PortalAsks.What.Wallpaper) {}
+                else send(r.errorLine(NOT_CONNECTED))
+            null -> send(r.errorLine("not something Selkie asks about"))
+        }
+    }
+
+    /** Several Linux apps open the same link or file: the person picks one. On an error droidc takes the default. */
+    private fun portalChooseApp(container: String, r: PortalAsks.ChooseApp) {
+        val send = { line: String -> linkOf(container)?.send(line); Unit }
+        if (trustLevel(container) == TrustLevel.Unsigned) send(r.errorLine(NOT_TRUSTED))
+        else portalAsk(container, r, send) { reply -> send(r.answerLine((reply as? PortalAsks.Reply.App)?.id)) }
+    }
+
+    /** Puts [r] on a page of Selkie's own, unless one is up already or just was. */
+    private fun portalAsk(container: String, r: PortalAsks.Request, send: (String) -> Unit, answer: (PortalAsks.Reply) -> Unit) {
+        val image = _state.value.containers.firstOrNull { it.name == container }?.current?.imageRef
+            ?.let { io.github.keplersj.selkie.ui.imageTitle(it) }
+        val question = PortalAsks.Question(r, container, image, sealed = sealedName(container) != null)
+        val token = PortalAsks.begin(question, SystemClock.elapsedRealtime(), answer)
+            ?: return send(r.errorLine("Selkie is asking something else"))
+        scope.launch(Dispatchers.Main) {
+            runCatching { overImmersive(); startActivity(io.github.keplersj.selkie.PortalAskActivity.intent(this@SessionService, token)) }
+                .onFailure { PortalAsks.finish(token, PortalAsks.Reply.Dismissed) }
+            // Android may not let a page start from the background; the app shouldn't wait forever on that.
+            delay(PICKER_START_TIMEOUT_MS)
+            PortalAsks.abandonUnshown(token)
         }
     }
 
@@ -2165,6 +2222,8 @@ class SessionService : Service() {
                 // From the background Android refuses the screen; the camera then stays off, as if nobody answered.
                 runCatching { overImmersive(); startActivity(io.github.keplersj.selkie.CameraAskActivity.intent(this, owner, image, sealed = sealedName(owner) != null)) }
                     .onFailure { synchronized(gate) { gate.answer(io.github.keplersj.selkie.camera.CameraChoice.Deny); gate.forget() } }
+                val question = gate.questions
+                scope.launch { delay(PICKER_START_TIMEOUT_MS); synchronized(gate) { gate.abandonUnshown(question) } }
             }
             io.github.keplersj.selkie.camera.CameraGate.Action.Nothing -> {}
         }
@@ -2206,6 +2265,9 @@ class SessionService : Service() {
         if (s != null) updateForeground(force = true)
     }
 
+    /** The page with the camera's question is up. */
+    fun cameraAskShown() { val gate = cameraGate; synchronized(gate) { gate.onShown() } }
+
     /** The person's answer to the camera question. [remember] false: only close the question. */
     fun answerCamera(choice: io.github.keplersj.selkie.camera.CameraChoice, remember: Boolean = true) {
         val gate = cameraGate
@@ -2214,6 +2276,9 @@ class SessionService : Service() {
             if (!remember) gate.forget()
             applyCamera(gate, action)
         }
+        // An app that asked ahead has this long to open the camera.
+        if (choice == io.github.keplersj.selkie.camera.CameraChoice.Once)
+            scope.launch { delay(CAMERA_AHEAD_MS); synchronized(gate) { gate.expireUnused() } }
     }
 
     /** Taking the microphone back takes effect at once; giving it waits for the next desktop. */
@@ -2806,6 +2871,7 @@ class SessionService : Service() {
 
     private fun stopServices(s: ContainerServices, wait: Boolean, keepSpawner: Boolean = false) {
         s.link?.stop()
+        PortalAsks.forget(s.container)
         if (synchronized(services) { services[s.container] } == null) timerAlarms.unwatch(s.container)
         // The services that replace these have put their own tree in place by now.
         if (!keepSpawner && synchronized(services) { services[s.container] } == null) stateTrees.remove(s.container)?.remove()
@@ -3360,6 +3426,8 @@ class SessionService : Service() {
         /** How long the document picker has to come up before its dialog is answered with an error. */
         private const val PICKER_START_TIMEOUT_MS = 15_000L
         /** What a Linux app's file dialog is told while its container isn't connected. */
+        private const val NOT_TRUSTED = "Selkie keeps containers with an unsigned image away from Android."
+        private const val CAMERA_AHEAD_MS = 60_000L
         private const val NOT_CONNECTED = "Selkie isn't connected to Android. Turn that on in Selkie's settings."
         private const val CPU_GROUP_REFRESH_MS = 5_000L
         /** Longer than the three seconds a process gets to end by itself. */
