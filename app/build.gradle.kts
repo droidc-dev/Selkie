@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -34,12 +36,12 @@ val releaseKeystore: String? = System.getenv("SELKIE_KEYSTORE_FILE")?.takeIf { i
 // -Pselkie.oneApp.image=<directory>, whose image/ is the Linux system it brings, as an OCI image layout for
 // the one ABI that -Pselkie.oneApp.abi names.
 val oneApp = (findProperty("selkie.oneApp") as String?)?.let { path ->
-    java.util.Properties().apply { rootProject.file(path).inputStream().use(::load) }
+    Properties().apply { rootProject.file(path).inputStream().use { load(it) } }
 }
 val oneAppImage = oneApp?.let { rootProject.file(property("selkie.oneApp.image") as String) }
 /** The digest that image is installed by. Anything in the APK is as good as the APK, so the app trusts it. */
-val carriedImage = oneAppImage?.let { dir ->
-    val index = groovy.json.JsonSlurper().parse(File(dir, "image/index.json")) as Map<*, *>
+val carriedImage = oneAppImage?.let { dir: File ->
+    val index = groovy.json.JsonSlurper().parse(dir.resolve("image/index.json")) as Map<*, *>
     ((index["manifests"] as List<*>).single() as Map<*, *>)["digest"] as String
 }.orEmpty()
 val abis = oneApp?.let { listOf(property("selkie.oneApp.abi") as String) } ?: listOf("arm64-v8a", "x86_64")

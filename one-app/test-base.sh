@@ -26,7 +26,7 @@ RUN --mount=type=secret,id=ca,mode=0444 \
   if [ -s /run/secrets/ca ]; then \
     echo 'Acquire::https::CAInfo "/run/secrets/ca";' >/etc/apt/apt.conf.d/99ca; \
     sed -i 's|http://|https://|' /etc/apt/sources.list.d/*; fi; \
-  apt-get update -q && apt-get install -yq --no-install-recommends weston imagemagick
+  apt-get update -q && apt-get install -yq --no-install-recommends weston imagemagick tesseract-ocr
 RUN useradd -mu 1000 app
 END
 
@@ -60,6 +60,8 @@ if [[ -n $PICTURE ]]; then
   # A little longer, so the picture shows the app rather than how it starts.
   sleep 10
   guest sh -c 'cd /run/app && rm -f wayland-screenshot*.png && weston-screenshooter && cat wayland-screenshot*.png' >"$PICTURE"
+  echo "--- the window says"
+  guest sh -c 'tesseract /run/app/wayland-screenshot*.png - 2>/dev/null' | grep -v '^[[:space:]]*$' || true
 fi
 echo "--- the app says"
 guest tail -n 40 /run/app/app.log

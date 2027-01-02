@@ -30,6 +30,8 @@ while ((SECONDS - start < 2400)); do
   fi
 done
 shot final
+echo "--- the screen says"
+tesseract "$OUT/final.png" - 2>/dev/null | grep -v '^[[:space:]]*$' || true
 # The app has to be running, not only Selkie's window for it.
 adb shell ps -A -o PID,USER,RSS,ARGS | tee "$OUT/ps.txt" | grep squashfs-root || { echo "the app isn't running" >&2; rc=1; }
 for log in desktop droidc user-services host-link; do own cat "cache/$log.log" >"$OUT/$log.log" 2>&1 || true; done
