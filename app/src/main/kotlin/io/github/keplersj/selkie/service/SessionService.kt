@@ -33,6 +33,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.termux.terminal.TerminalSession
 import com.termux.terminal.TerminalSessionClient
+import io.github.keplersj.selkie.BuildConfig
 import io.github.keplersj.selkie.MainActivity
 import io.github.keplersj.selkie.audio.GuestAudio
 import io.github.keplersj.selkie.engine.rootModeEnabled
@@ -2099,7 +2100,9 @@ class SessionService : Service() {
     private fun imageCheck(container: String): ImageCheck? {
         val outcome = kotlinx.coroutines.runBlocking { client(container).status() } as? DroidcOutcome.Success ?: return null
         val current = runCatching { outcome.status() }.getOrNull()?.current ?: return null
-        val trusted = AndroidState.shared(current.insecure, current.signature?.verified)
+        // An image that came in this APK (one-app/README.md) is as good as the APK, which Android checked.
+        val carried = BuildConfig.CARRIED_IMAGE.isNotEmpty() && current.manifestDigest == BuildConfig.CARRIED_IMAGE
+        val trusted = carried || AndroidState.shared(current.insecure, current.signature?.verified)
         return ImageCheck(trusted, if (!trusted) null else current.signature?.let { s ->
             s.policyMatch?.let(io.github.keplersj.selkie.trust.Publishers::publisher) ?: s.subject })
     }

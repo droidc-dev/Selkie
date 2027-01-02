@@ -30,7 +30,19 @@ fun buildConfigString(value: String) = "\"" + value.replace("\\", "\\\\").replac
 // A private release key that only the release workflow has (from the GitHub environment `release`).
 // Without it, release builds keep the public MVP test key in keystore/, as debug and CI builds always do.
 val releaseKeystore: String? = System.getenv("SELKIE_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
-val abis = listOf("arm64-v8a", "x86_64")
+// A build that is one Linux app (one-app/README.md): -Pselkie.oneApp=<its properties file>, and
+// -Pselkie.oneApp.image=<directory>, whose image/ is the Linux system it brings, as an OCI image layout for
+// the one ABI that -Pselkie.oneApp.abi names.
+val oneApp = (findProperty("selkie.oneApp") as String?)?.let { path ->
+    java.util.Properties().apply { rootProject.file(path).inputStream().use(::load) }
+}
+val oneAppImage = oneApp?.let { rootProject.file(property("selkie.oneApp.image") as String) }
+/** The digest that image is installed by. Anything in the APK is as good as the APK, so the app trusts it. */
+val carriedImage = oneAppImage?.let { dir ->
+    val index = groovy.json.JsonSlurper().parse(File(dir, "image/index.json")) as Map<*, *>
+    ((index["manifests"] as List<*>).single() as Map<*, *>)["digest"] as String
+}.orEmpty()
+val abis = oneApp?.let { listOf(property("selkie.oneApp.abi") as String) } ?: listOf("arm64-v8a", "x86_64")
 val nativeLibs = listOf(
     "libdroidc.so", "libdroidc-guest.so", "libcgshim.so", "libifshim.so", "libusbshim.so", "libproot.so", "libproot-loader.so",
     // native/selkie-compositor (cargo ndk), the in-app Wayland compositor.
@@ -119,7 +131,7 @@ android {
     useLibrary("android.car")
 
     defaultConfig {
-        applicationId = "io.github.keplersj.selkie"
+        applicationId = oneApp?.getProperty("applicationId") ?: "io.github.keplersj.selkie"
         minSdk = 29
         targetSdk = 37
         versionCode = appVersionCode
@@ -129,6 +141,7 @@ android {
         buildConfigField("String", "SELKIE_COMMIT", buildConfigString(selkieCommit))
         buildConfigField("String", "DROIDC_REF", buildConfigString(droidcRef))
         buildConfigField("boolean", "ENGINE_UPDATES", (!playBuild).toString())
+        buildConfigField("String", "CARRIED_IMAGE", buildConfigString(carriedImage))
         buildConfigField("String", "BUNDLED_ENGINE_DIGEST", buildConfigString(droidcDigest))
         buildConfigField("String", "BUNDLED_ENGINE_REVISION", buildConfigString(droidcRevision.orEmpty()))
         buildConfigField("String", "BUNDLED_ENGINE_VERSION", buildConfigString(droidcVersion))
@@ -182,6 +195,19 @@ android {
     // The binding to Selkie's compositor, shared with :wear: a watch shows a graphical session too.
     sourceSets.getByName("main").kotlin.srcDir(rootProject.file("shared/display/kotlin"))
     sourceSets.getByName("main").kotlin.srcDir(if (wearRemote) "src/wear/kotlin" else "src/nowear/kotlin")
+    if (oneApp != null) {
+        val own = rootProject.file("one-app/app")
+        defaultConfig {
+            manifestPlaceholders["oneAppLabel"] = oneApp.getProperty("label")
+            for (key in listOf("url", "sha256"))
+                buildConfigField("String", "ONE_APP_${key.uppercase()}", buildConfigString(oneApp.getProperty("appimage.${abis.single()}.$key")))
+        }
+        sourceSets.getByName("main").kotlin.srcDir(File(own, "kotlin"))
+        sourceSets.getByName("main").assets.srcDir(oneAppImage!!)
+        // The image is compressed already, and too big to go through the packager's memory twice.
+        androidResources.noCompress += ""
+        for (type in listOf("debug", "release")) sourceSets.getByName(type).manifest.srcFile(File(own, "AndroidManifest.xml"))
+    }
     // Helpers for both unit and device tests.
     sourceSets.getByName("test").kotlin.srcDir("src/sharedTest/kotlin")
     sourceSets.getByName("androidTest").kotlin.srcDir("src/sharedTest/kotlin")

@@ -1,0 +1,36 @@
+#!/bin/sh
+# install-appimage <url> <sha256>: unpacks one AppImage into ~/.local/share/appimage, lists it as an app, and
+# prints its desktop entry's name.
+# An AppImage mounts itself with FUSE, which Android doesn't let an app do, so it runs unpacked.
+set -eu
+url=$1 sum=$2
+data=${XDG_DATA_HOME:-$HOME/.local/share}
+dir=$data/appimage
+if [ -f "$dir/$sum/.complete" ]; then
+  cat "$dir/$sum/.complete"
+  exit 0
+fi
+mkdir -p "$dir/$sum" "$data/applications"
+cd "$dir/$sum"
+curl -fL --retry 5 --retry-all-errors -C - -o app.part "$url"
+echo "$sum  app.part" | sha256sum -c - >&2 || { rm -f app.part; exit 1; }
+chmod +x app.part
+rm -rf squashfs-root
+./app.part --appimage-extract >/dev/null
+rm app.part
+
+# Its own entry, started the AppImage's way: through AppRun, which finds the rest from where it is.
+set -- squashfs-root/*.desktop
+id=$(basename "$1")
+run=$PWD/squashfs-root/AppRun
+# The entry's Exec names a program inside; its arguments stay.
+sed -e "s|^Exec=[^ ]*|Exec=\"$run\"|" -e '/^TryExec=/d' -e '/^DBusActivatable=/d' "$1" >"$data/applications/$id.new"
+icon=$(sed -n 's/^Icon=//p' "$1" | head -n 1)
+for file in "squashfs-root/$icon.png" "squashfs-root/$icon.svg" squashfs-root/.DirIcon; do
+  if [ -e "$file" ]; then
+    sed -i "s|^Icon=.*|Icon=$PWD/$file|" "$data/applications/$id.new"
+    break
+  fi
+done
+mv "$data/applications/$id.new" "$data/applications/$id"
+echo "$id" | tee .complete
