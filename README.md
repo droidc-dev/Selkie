@@ -33,9 +33,9 @@ image's signature separately before installing it.
 - **Versioned releases:** `v*` releases on the [Releases](https://github.com/droidc-dev/Selkie/releases) page, tagged and published by semantic-release once `main` passes CI. They carry `selkie-<version>.apk` and `selkie-watch-<version>.apk`, signed with Selkie's private release key.
 
 > **Moving from `latest` to a versioned release is one-way.** Releases carry a proof of key rotation
-> from the MVP key, so a release installs over a `latest` build and keeps your containers. After that,
-> a `latest` build won't install over the release: going back means uninstalling, which deletes every
-> container. See [docs/signing.md](docs/signing.md).
+> from the MVP key, so a release installs over a `latest` build and keeps your containers. (Android
+> refuses the first ones, v0.35.4 to v0.37.0, over `latest`; take a newer one.) After that, a `latest`
+> build won't install over the release: going back means uninstalling, which deletes every container. See [docs/signing.md](docs/signing.md).
 
 ## Building
 

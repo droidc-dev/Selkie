@@ -3,9 +3,13 @@
 # from the public MVP test key, so Android installs a signed release over a `latest`, `mvp` or local
 # build (which are signed with the MVP key) and keeps its data, containers included. See docs/signing.md.
 #
-# The MVP key may not be used to go back: the lineage gives it no rollback, permission or auth
-# capability, so once a device has a rotated release, an MVP-signed APK can't replace it or share
-# its signature permissions.
+# The lineage lets the MVP key hand over installed data and signature permissions. Without the second,
+# Android refuses the update with INSTALL_FAILED_DUPLICATE_PERMISSION: androidx.core declares a signature
+# permission in the app, and the installed build defined it under the MVP key (#416). The cost is that
+# an app signed with the public MVP key can be granted Selkie's signature permissions.
+#
+# It may not be used to go back: with no rollback or auth capability, an MVP-signed APK can't replace a
+# rotated release. install-over-mvp.sh checks both directions on an emulator.
 #
 # Usage: sign-rotated.sh <apk>...   (each APK is replaced in place)
 # Env:   SELKIE_KEYSTORE_FILE, SELKIE_KEYSTORE_PASSWORD, SELKIE_KEY_ALIAS, SELKIE_KEY_PASSWORD
@@ -28,7 +32,7 @@ new=(--ks "$SELKIE_KEYSTORE_FILE" --ks-key-alias "$SELKIE_KEY_ALIAS"
 
 "$apksigner" rotate --out "$work/lineage.0" --old-signer "${old[@]}" --new-signer "${new[@]}"
 "$apksigner" lineage --in "$work/lineage.0" --out "$work/lineage" --signer "${old[@]}" \
-  --set-installed-data true --set-shared-uid false --set-permission false --set-rollback false --set-auth false
+  --set-installed-data true --set-shared-uid false --set-permission true --set-rollback false --set-auth false
 "$apksigner" lineage --in "$work/lineage" --print-certs -v
 
 cert_of() { keytool -list -v "$@" 2>/dev/null | sed -n 's/^\s*SHA256: //p' | head -1 | tr -d ':' | tr '[:upper:]' '[:lower:]'; }
