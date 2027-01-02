@@ -230,6 +230,12 @@ jobs:
           mkdir -p "$RUNNER_TEMP/rotated"
           cp app/build/outputs/apk/release/app-release.apk wear/build/outputs/apk/release/wear-release.apk "$RUNNER_TEMP/rotated/"
           .github/scripts/sign-rotated.sh "$RUNNER_TEMP/rotated/app-release.apk" "$RUNNER_TEMP/rotated/wear-release.apk"
+      # Signed with a key that is gone after this job; only the install-over-mvp job uses them.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: rotated-apks
+          path: ${{ runner.temp }}/rotated/*.apk
+          retention-days: 3
       - name: Verify UI screenshots
         # Renders every @Preview with Robolectric and compares it to app/screenshots/ (docs/ui-previews.md).
         # If a change is intended, re-record with recordRoborazziDebug and commit the new PNGs.
@@ -341,6 +347,67 @@ jobs:
             app/build/reports/kover
             wear/build/reports/kover
           if-no-files-found: ignore
+
+  # Only a real install shows whether Android takes a release over a `latest` build: the lineage can be
+  # valid and the update still refused (#416). A failure here also stops the Release workflow.
+  install-over-mvp:
+    name: Install a release over an MVP build (${{ matrix.label }})
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: phone, API 29
+            api: 29
+            target: google_apis
+            profile: ""
+            artifact: selkie-apk
+            rotated: app-release.apk
+          - label: phone, API 34
+            api: 34
+            target: google_apis
+            profile: ""
+            artifact: selkie-apk
+            rotated: app-release.apk
+          - label: watch, API 34
+            api: 34
+            target: android-wear
+            profile: wearos_large_round
+            artifact: selkie-watch-apk
+            rotated: wear-release.apk
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: mvp
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: rotated-apks
+          path: rotated
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install the rotated APK over the MVP-signed one, and try to go back
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: x86_64
+          profile: ${{ matrix.profile }}
+          ram-size: 2048M
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: bash .github/scripts/install-over-mvp.sh mvp/selkie-*.apk rotated/${{ matrix.rotated }}
 
   emulator-e2e:
     name: Emulator E2E (${{ matrix.label }})
